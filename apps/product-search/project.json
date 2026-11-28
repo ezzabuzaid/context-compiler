@@ -1,0 +1,11 @@
+{
+  "name": "product-search",
+  "sourceRoot": "apps/product-search/src",
+  "projectType": "application",
+  "targets": {
+    "discover-shops": {
+      "dependsOn": ["^build"],
+      "command": "node apps/product-search/seeds/discover.ts"
+    }
+  }
+}

@@ -121,6 +121,9 @@
     },
     {
       "path": "./tsconfig.scripts.json"
+    },
+    {
+      "path": "./apps/product-search"
     }
   ]
 }
