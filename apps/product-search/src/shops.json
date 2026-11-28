@@ -1,0 +1,282 @@
+[
+  {
+    "input": "http://meccamall.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://100.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://action.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://alkotofaldanya.com.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://almajal.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://alyoum.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://amc.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://atelierrebul.com.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://bridgetravel.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://cableco.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://crocs.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://ctc.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://dara.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://drinkmate.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://exeedelectronics.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://extra.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://fbgroup.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://feedco.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://gcesoft.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://habibah.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://habibahsweets.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://hadalabotokyo.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://highhawks.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://ilpizzaiolo.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://iris.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://jansport.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://jolancer.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://jovet.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://jtt.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://lamis.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://lavina.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://leaders.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://madamecoco.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://majdalawi.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://masera.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://mes.edu.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://mumuso.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://murad.com.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://ncdr.org.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://newvision.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://petitbateau.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://pointcomfort.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://pttraining.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://recurring.alamanfund.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://rz.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://shop.bcse.org.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://shop.smi.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://shop.timecenter.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://siva.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://srd.edu.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://stone.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://thujamedical.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://timezone.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://usc.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://whitenights.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.bashservices.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.bloom.com.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.cbs.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.cgenomix.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://www.hypermax.com.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.iplaymc.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://www.jocom.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://www.pcstores.com.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.petmoon.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.philips.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.rhdc.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://www.stars.com.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.timemachine.jo/",
+    "kind": "pages"
+  },
+  {
+    "input": "https://www.tsb.com.jo/wp-json/wc/store/v1/products?per_page=100",
+    "kind": "store-api"
+  },
+  {
+    "input": "https://www.xmart.jo/",
+    "kind": "pages"
+  }
+]
