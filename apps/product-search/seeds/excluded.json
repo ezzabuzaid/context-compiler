@@ -1,0 +1,14 @@
+[
+  {
+    "website": "bridgetravel.com.jo",
+    "reason": "a travel agency: tours and tickets"
+  },
+  { "website": "cgenomix.jo", "reason": "a genomics lab: lab tests" },
+  { "website": "jolancer.jo", "reason": "a freelance marketplace: services" },
+  { "website": "mes.edu.jo", "reason": "a school: fees and courses" },
+  { "website": "pttraining.jo", "reason": "a training center: courses" },
+  {
+    "website": "recurring.alamanfund.jo",
+    "reason": "a donation fund: donations"
+  }
+]
