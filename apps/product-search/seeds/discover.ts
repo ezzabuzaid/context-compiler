@@ -8,8 +8,11 @@
 // ListingReader follows. One product page per website gives false
 // negatives, such as a category page or a timeout, so a run adds the shops
 // it verifies to those that shops.json holds and removes none, as Nutch's
-// injector merges seeds into its crawl database. Common Crawl misses some
-// shops, so a shop found in another way is added to shops.json by hand.
+// injector merges seeds into its crawl database. A website that
+// seeds/excluded.json names, such as a donation fund, is no retail shop: a
+// run skips it and drops it from shops.json, as Nutch's URL filters drop a
+// URL before the injector sees it. Common Crawl misses some shops, so a shop
+// found in another way is added to shops.json by hand.
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -114,19 +117,34 @@ const preferred = /\/products?\//i;
 // How much a URL looks like one product's page: a /product/ or /products/
 // path, then no query, then a longer last segment, since a product's slug,
 // such as 10m-high-speed-hdmi-cable, is longer than a list's, such as compare.
-const likeness = ({ pathname, search }: URL) => [
-  preferred.test(pathname) ? 1 : 0,
-  search === '' ? 1 : 0,
-  pathname.replace(/\/$/, '').split('/').at(-1)?.length ?? 0,
-];
+const likeness = ({ pathname, search }: URL) => ({
+  preferred: preferred.test(pathname),
+  plain: search === '',
+  slug: pathname.replace(/\/$/, '').replace(/^.*\//, '').length,
+});
 const likelier = (url: URL, than: URL) => {
   const [a, b] = [likeness(url), likeness(than)];
-  const differs = a.findIndex((value, at) => value !== b[at]);
-  return differs !== -1 && (a[differs] ?? 0) > (b[differs] ?? 0);
+  if (a.preferred !== b.preferred) return a.preferred;
+  if (a.plain !== b.plain) return a.plain;
+  return a.slug > b.slug;
 };
 // The website of a URL: www.<host> and <host> are one.
 const website = ({ hostname }: URL) =>
   hostname.toLowerCase().replace(/^www\./, '');
+const shopSite = ({ input }: Shop) => website(new URL(input));
+
+const Excluded = z.array(z.object({ website: z.string(), reason: z.string() }));
+const excluded = new Set(
+  Excluded.parse(
+    JSON.parse(
+      await readFile(join(import.meta.dirname, 'excluded.json'), 'utf8'),
+    ),
+  ).map((exclusion) => exclusion.website),
+);
+const shopsPath = join(import.meta.dirname, '../src/shops.json');
+const held = Shops.parse(JSON.parse(await readFile(shopsPath, 'utf8'))).filter(
+  (shop) => !excluded.has(shopSite(shop)),
+);
 // The likeliest product page of each website.
 const samples = new Map<string, URL>();
 const failedPages: number[] = [];
@@ -146,9 +164,10 @@ for (const page of Array(pages).keys()) {
     if (line === '') continue;
     const url = URL.parse(Capture.parse(JSON.parse(line)).url);
     if (url === null || !productPath.test(url.pathname)) continue;
-    const sample = samples.get(website(url));
-    if (sample === undefined || likelier(url, sample))
-      samples.set(website(url), url);
+    const site = website(url);
+    if (excluded.has(site)) continue;
+    const sample = samples.get(site);
+    if (sample === undefined || likelier(url, sample)) samples.set(site, url);
   }
   await delay(1_000, { clock: globalThis, signal: undefined });
 }
@@ -168,6 +187,14 @@ const get = (url: string) =>
 async function verify(host: string, sample: URL): Promise<Verdict> {
   // robots.txt names the origin that the host redirects to, such as www.
   const robotsResponse = await get(new URL('/robots.txt', sample).href);
+  // A robots.txt that answers a server error disallows the whole site (RFC
+  // 9309 2.3.1.4); Google reads a 429 the same way, and elt's crawler holds
+  // such an origin. A 4xx allows it all.
+  if (robotsResponse.status >= 500 || robotsResponse.status === 429)
+    return {
+      host,
+      skipped: `robots.txt answers ${robotsResponse.status}`,
+    };
   const origin = new URL(robotsResponse.url).origin;
   const rules = robotsParser(
     robotsResponse.url,
@@ -225,29 +252,21 @@ const verdicts = await Promise.all(
     try {
       return await verify(host, sample);
     } catch (error) {
-      const reason =
-        Error.isError(error) && Error.isError(error.cause)
-          ? error.cause
-          : error;
-      return {
-        host,
-        skipped: `unreachable: ${Error.isError(reason) ? reason.message : String(reason)}`,
-      };
+      // fetch fails with a TypeError whose cause names the network error,
+      // and AbortSignal.timeout with a TimeoutError; any other error is a
+      // fault of this program.
+      if (error instanceof TypeError)
+        return {
+          host,
+          skipped: `unreachable: ${Error.isError(error.cause) ? error.cause.message : error.message}`,
+        };
+      if (error instanceof DOMException && error.name === 'TimeoutError')
+        return { host, skipped: `unreachable: ${error.message}` };
+      throw error;
     }
   }),
 );
 
-const shopsPath = join(import.meta.dirname, '../src/shops.json');
-const held = Shops.parse(
-  JSON.parse(
-    await readFile(shopsPath, 'utf8').catch((error: unknown) => {
-      if (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
-        return '[]';
-      throw error;
-    }),
-  ),
-);
-const shopSite = ({ input }: Shop) => website(new URL(input));
 const shops = new Map(held.map((shop) => [shopSite(shop), shop]));
 const before = shops.size;
 for (const verdict of verdicts)

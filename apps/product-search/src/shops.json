@@ -32,10 +32,6 @@
     "kind": "pages"
   },
   {
-    "input": "https://bridgetravel.com.jo/wp-json/wc/store/v1/products?per_page=100",
-    "kind": "store-api"
-  },
-  {
     "input": "https://cableco.com.jo/wp-json/wc/store/v1/products?per_page=100",
     "kind": "store-api"
   },
@@ -104,10 +100,6 @@
     "kind": "store-api"
   },
   {
-    "input": "https://jolancer.jo/wp-json/wc/store/v1/products?per_page=100",
-    "kind": "store-api"
-  },
-  {
     "input": "https://jovet.com.jo/wp-json/wc/store/v1/products?per_page=100",
     "kind": "store-api"
   },
@@ -140,10 +132,6 @@
     "kind": "pages"
   },
   {
-    "input": "https://mes.edu.jo/wp-json/wc/store/v1/products?per_page=100",
-    "kind": "store-api"
-  },
-  {
     "input": "https://mumuso.jo/",
     "kind": "pages"
   },
@@ -165,14 +153,6 @@
   },
   {
     "input": "https://pointcomfort.jo/wp-json/wc/store/v1/products?per_page=100",
-    "kind": "store-api"
-  },
-  {
-    "input": "https://pttraining.jo/wp-json/wc/store/v1/products?per_page=100",
-    "kind": "store-api"
-  },
-  {
-    "input": "https://recurring.alamanfund.jo/wp-json/wc/store/v1/products?per_page=100",
     "kind": "store-api"
   },
   {
@@ -230,10 +210,6 @@
   {
     "input": "https://www.cbs.jo/",
     "kind": "pages"
-  },
-  {
-    "input": "https://www.cgenomix.jo/wp-json/wc/store/v1/products?per_page=100",
-    "kind": "store-api"
   },
   {
     "input": "https://www.hypermax.com.jo/",
