@@ -378,7 +378,7 @@ test('an import that keeps attachments, as setup does by default, makes the text
         fileURLToPath(
           import.meta.resolve('@eltjs/source-apple-macos/vision-worker'),
         ),
-        globalThis,
+        { env: process.env, clock: globalThis },
       ),
   });
   await using ocr = new Pool({

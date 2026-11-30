@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 import { Settings } from '@workspace/settings';
 
-test('the CLI saves an installed model in its chosen directory, rejects unknown models and can turn it off', async () => {
+test('the CLI saves an installed model in its chosen directory, rejects unknown models and can turn it off', async (t) => {
   await using scratch = await new TemporaryFiles().directory(
     'cli-transcription-',
   );
@@ -22,7 +22,7 @@ test('the CLI saves an installed model in its chosen directory, rejects unknown 
   await writeFile(join(snapshot, 'ggml-small.bin'), 'lmgg');
   const directory = join(scratch.path, 'imports');
   const run = (id: string) =>
-    spawnSync(
+    new Command(
       process.execPath,
       [
         join(import.meta.dirname, '../dist/main.js'),
@@ -32,19 +32,15 @@ test('the CLI saves an installed model in its chosen directory, rejects unknown 
         id,
         'status',
       ],
-      {
-        env: { ...process.env, HOME: scratch.path },
-        encoding: 'utf8',
-        timeout: 30_000,
-      },
-    );
-  const enabled = run('ggml-small.bin');
-  assert.equal(enabled.status, 0, enabled.stderr);
+      { env: { ...process.env, HOME: scratch.path }, clock: globalThis },
+    ).run({ signal: t.signal });
+  const enabled = await run('ggml-small.bin');
+  assert.equal(enabled.exitCode, 0, enabled.stderr);
   using settings = new Settings(directory);
   assert.equal(settings.transcription(), 'ggml-small.bin');
-  assert.equal(run('missing').status, 1);
+  assert.equal((await run('missing')).exitCode, 1);
   assert.equal(settings.transcription(), 'ggml-small.bin');
-  const disabled = run('off');
-  assert.equal(disabled.status, 0, disabled.stderr);
+  const disabled = await run('off');
+  assert.equal(disabled.exitCode, 0, disabled.stderr);
   assert.equal(settings.transcription(), null);
 });

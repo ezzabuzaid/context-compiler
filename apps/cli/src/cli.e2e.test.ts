@@ -31,6 +31,7 @@ import { deflateSync, gzipSync } from 'node:zlib';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Launchd } from '@zukhruf/launchd';
 import { Pool, WorkerKind, computerStore } from '@zukhruf/pool';
+import { Command, type End } from '@zukhruf/process';
 import {
   PersistentWriteAheadLog,
   RollbackJournal,
@@ -1046,47 +1047,45 @@ const homes = realpathSync('/tmp');
 
 // The CLI as a script runs it: no terminal, HOME pointing at a Mac whose
 // apps' stores the test wrote and whose shared import store the CLI uses.
-function cli(mac: string, ...args: string[]) {
-  const { status, signal, stdout, stderr } = spawnSync(
-    process.execPath,
-    [entry, ...args],
-    { cwd: mac, env: { ...process.env, HOME: mac }, encoding: 'utf8' },
-  );
-  return { status, signal, stdout, stderr };
-}
-
-// The CLI started alongside the test, as a second process a person or script
-// runs while another works; exited settles with how it ended. printed holds
-// the JSON lines it printed so far, and prints waits for one that matches.
-function started(mac: string, ...args: string[]) {
-  const child = spawn(process.execPath, [entry, ...args], {
+const cli = (mac: string, ...args: string[]) =>
+  new Command(process.execPath, [entry, ...args], {
     cwd: mac,
     env: { ...process.env, HOME: mac },
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-    stdout += chunk;
-  });
-  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-    stderr += chunk;
-  });
-  const exited = new Promise<{
-    status: number | null;
-    stderr: string;
-    stdout: string;
-  }>((resolve) =>
-    child.once('close', (status) => resolve({ status, stdout, stderr })),
-  );
+    clock: globalThis,
+  }).run();
+
+// The CLI started alongside the test, as a second process a person or script
+// runs while another works; exited settles with how it ended, and end holds
+// it once it has ended. printed holds the JSON lines it printed so far, and
+// prints waits for one that matches. Disposal stops it.
+async function started(mac: string, ...args: string[]) {
+  const running = await new Command(process.execPath, [entry, ...args], {
+    cwd: mac,
+    env: { ...process.env, HOME: mac },
+    clock: globalThis,
+  }).start();
   // Only whole lines: the one being written has no newline yet.
+  const stdout: string[] = [];
+  const read = (async () => {
+    for await (const line of running.lines()) stdout.push(line);
+  })();
+  let end: End | undefined;
+  void running.ended.then((ended) => {
+    end = ended;
+  });
+  const exited = Promise.all([running.ended, read]).then(([ended]) => ({
+    ...ended,
+    stdout: stdout.map((line) => `${line}\n`).join(''),
+    stderr: running.stderrTail(),
+  }));
   const printed = (): Record<string, unknown>[] =>
-    stdout
-      .split('\n')
-      .slice(0, -1)
-      .map((line) => JSON.parse(line));
+    stdout.map((line) => JSON.parse(line));
   return {
-    child,
+    process: running,
     exited,
+    get end() {
+      return end;
+    },
     printed,
     async prints(
       matches: (line: Record<string, unknown>) => boolean,
@@ -1096,11 +1095,12 @@ function started(mac: string, ...args: string[]) {
         () =>
           assert.ok(
             printed().some(matches),
-            `never printed it:\n${stdout}${stderr}`,
+            `never printed it:\n${stdout.join('\n')}\n${running.stderrTail()}`,
           ),
         { signal, interval: 100 },
       );
     },
+    [Symbol.asyncDispose]: () => running[Symbol.asyncDispose](),
   };
 }
 
@@ -1158,9 +1158,9 @@ function terminal(t: TestContext, mac: string, ...args: string[]) {
 // Polls status until the only selected connector's pass runs.
 async function passRunning(mac: string, signal: AbortSignal) {
   await waitFor(
-    () =>
+    async () =>
       assert.equal(
-        JSON.parse(cli(mac, 'status', '--json').stdout)[0]?.state,
+        JSON.parse((await cli(mac, 'status', '--json')).stdout)[0]?.state,
         'running',
         'the sync did not start its pass',
       ),
@@ -1204,22 +1204,30 @@ test(
     });
     await withNotes(mac.path);
     assert.equal(
-      cli(mac.path, 'setup', '--connector', 'notes', '--connector', 'messages')
-        .status,
+      (
+        await cli(
+          mac.path,
+          'setup',
+          '--connector',
+          'notes',
+          '--connector',
+          'messages',
+        )
+      ).exitCode,
       0,
     );
     using _withheld = withheld(join(mac.path, 'Library/Messages'));
 
-    const synced = cli(mac.path, 'sync');
+    const synced = await cli(mac.path, 'sync');
 
-    assert.equal(synced.status, 1);
+    assert.equal(synced.exitCode, 1);
     const passes = Object.fromEntries(
       lines(synced.stdout).map((pass) => [pass.connector, pass]),
     );
     assert.equal(passes.notes.status, 'succeeded');
     assert.equal(passes.messages.status, 'failed');
     assert.match(passes.messages.error, /Full Disk Access/);
-    const status = JSON.parse(cli(mac.path, 'status', '--json').stdout);
+    const status = JSON.parse((await cli(mac.path, 'status', '--json')).stdout);
     assert.deepEqual(
       status
         .filter(({ enabled }: { enabled: boolean }) => enabled)
@@ -1240,32 +1248,27 @@ test(
 // the one under this Mac's HOME and never the developer's.
 function withGoogleEnvironment(mac: string, ...args: string[]) {
   const { XDG_CONFIG_HOME: _, ...env } = process.env;
-  const { status, stdout, stderr } = spawnSync(
-    process.execPath,
-    [entry, ...args],
-    {
-      cwd: mac,
-      env: {
-        ...env,
-        HOME: mac,
-        GOOGLE_OAUTH_CLIENT_ID: 'environment.apps.googleusercontent.com',
-        GOOGLE_OAUTH_CLIENT_SECRET: 'environment-secret',
-      },
-      encoding: 'utf8',
+  return new Command(process.execPath, [entry, ...args], {
+    cwd: mac,
+    env: {
+      ...env,
+      HOME: mac,
+      GOOGLE_OAUTH_CLIENT_ID: 'environment.apps.googleusercontent.com',
+      GOOGLE_OAUTH_CLIENT_SECRET: 'environment-secret',
     },
-  );
-  return { status, stdout, stderr };
+    clock: globalThis,
+  }).run();
 }
 
 test('a Calendar import of attachments with no Google client file fails, naming the file to save, even with a client in the environment', async () => {
   await using mac = await new TemporaryFiles().directory('cli-e2e-', {
     parent: homes,
   });
-  withGoogleEnvironment(mac.path, 'setup', '--connector', 'calendar');
+  await withGoogleEnvironment(mac.path, 'setup', '--connector', 'calendar');
 
-  const synced = withGoogleEnvironment(mac.path, 'sync');
+  const synced = await withGoogleEnvironment(mac.path, 'sync');
 
-  assert.equal(synced.status, 1);
+  assert.equal(synced.exitCode, 1);
   const [pass] = lines(synced.stdout);
   assert.equal(pass.status, 'failed');
   const file = join(mac.path, '.config/context-compiler/client_secret.json');
@@ -1292,11 +1295,11 @@ test('a Calendar import of attachments reads the Google client file, and refuses
       },
     }),
   );
-  withGoogleEnvironment(mac.path, 'setup', '--connector', 'calendar');
+  await withGoogleEnvironment(mac.path, 'setup', '--connector', 'calendar');
 
-  const synced = withGoogleEnvironment(mac.path, 'sync');
+  const synced = await withGoogleEnvironment(mac.path, 'sync');
 
-  assert.equal(synced.status, 1);
+  assert.equal(synced.exitCode, 1);
   const [pass] = lines(synced.stdout);
   assert.equal(pass.status, 'failed');
   assert.ok(
@@ -1315,39 +1318,34 @@ test('a second sync of an import another sync is importing says so, waits for th
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'photos');
-  const first = started(mac.path, 'sync', '--json');
+  await cli(mac.path, 'setup', '--connector', 'photos');
+  await using first = await started(mac.path, 'sync', '--json');
+  await passRunning(mac.path, t.signal);
+  const second = terminal(t, mac.path, 'sync');
   try {
-    await passRunning(mac.path, t.signal);
-    const second = terminal(t, mac.path, 'sync');
-    try {
-      await second.shows('a sync is importing it');
+    await second.shows('a sync is importing it');
 
-      await writeFile(pictures, JSON.stringify([{ id: 'p1', title: 'Beach' }]));
-      const [led, waited] = await Promise.all([first.exited, second.exited]);
-      assert.equal(led.status, 0, led.stderr);
-      assert.deepEqual(
-        lines(led.stdout).map(({ connector, status }) => [connector, status]),
-        [['photos', 'succeeded']],
-      );
-      assert.equal(waited, 0, second.screen);
-      assert.match(second.screen, /Photos\s+1 row · 1 stream · \d+s/);
-      assert.match(second.screen, /All connectors current\./);
-      const attempts = cli(
-        mac.path,
-        'query',
-        'photos',
-        'SELECT count(*) AS n FROM sync_attempts',
-        '--json',
-      );
-      assert.deepEqual(JSON.parse(attempts.stdout), [{ n: 1 }]);
-    } finally {
-      second.child.kill('SIGKILL');
-      await second.exited;
-    }
+    await writeFile(pictures, JSON.stringify([{ id: 'p1', title: 'Beach' }]));
+    const [led, waited] = await Promise.all([first.exited, second.exited]);
+    assert.equal(led.exitCode, 0, led.stderr);
+    assert.deepEqual(
+      lines(led.stdout).map(({ connector, status }) => [connector, status]),
+      [['photos', 'succeeded']],
+    );
+    assert.equal(waited, 0, second.screen);
+    assert.match(second.screen, /Photos\s+1 row · 1 stream · \d+s/);
+    assert.match(second.screen, /All connectors current\./);
+    const attempts = await cli(
+      mac.path,
+      'query',
+      'photos',
+      'SELECT count(*) AS n FROM sync_attempts',
+      '--json',
+    );
+    assert.deepEqual(JSON.parse(attempts.stdout), [{ n: 1 }]);
   } finally {
-    first.child.kill('SIGKILL');
-    await first.exited;
+    second.child.kill('SIGKILL');
+    await second.exited;
   }
 });
 
@@ -1360,30 +1358,25 @@ test('a sync waiting on another sync whose pass is killed says the pass was inte
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'photos');
-  const first = started(mac.path, 'sync', '--json');
+  await cli(mac.path, 'setup', '--connector', 'photos');
+  await using first = await started(mac.path, 'sync', '--json');
+  await passRunning(mac.path, t.signal);
+  const second = terminal(t, mac.path, 'sync');
   try {
-    await passRunning(mac.path, t.signal);
-    const second = terminal(t, mac.path, 'sync');
-    try {
-      await second.shows('a sync is importing it');
+    await second.shows('a sync is importing it');
 
-      first.child.kill('SIGKILL');
-      const waited = await second.exited;
+    first.process.signal('SIGKILL');
+    const waited = await second.exited;
 
-      assert.equal(waited, 1, second.screen);
-      assert.match(
-        second.screen,
-        /Photos\s+interrupted · the sync importing it stopped/,
-      );
-      assert.match(second.screen, /Some connectors did not load completely\./);
-    } finally {
-      second.child.kill('SIGKILL');
-      await second.exited;
-    }
+    assert.equal(waited, 1, second.screen);
+    assert.match(
+      second.screen,
+      /Photos\s+interrupted · the sync importing it stopped/,
+    );
+    assert.match(second.screen, /Some connectors did not load completely\./);
   } finally {
-    first.child.kill('SIGKILL');
-    await first.exited;
+    second.child.kill('SIGKILL');
+    await second.exited;
   }
 });
 
@@ -1397,29 +1390,28 @@ test('a sync of one connector runs while another sync waits on a read of a diffe
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'photos', '--connector', 'notes');
-  const photos = started(mac.path, 'sync', '--json', '--connector', 'photos');
-  try {
-    await passRunning(mac.path, t.signal);
-    const notes = started(mac.path, 'sync', '--json', '--connector', 'notes');
-    try {
-      const synced = await notes.exited;
-      assert.equal(synced.status, 0, synced.stderr);
-      assert.deepEqual(
-        lines(synced.stdout).map(({ connector, status }) => [
-          connector,
-          status,
-        ]),
-        [['notes', 'succeeded']],
-      );
-    } finally {
-      notes.child.kill('SIGKILL');
-      await notes.exited;
-    }
-  } finally {
-    photos.child.kill('SIGKILL');
-    await photos.exited;
-  }
+  await cli(mac.path, 'setup', '--connector', 'photos', '--connector', 'notes');
+  await using photos = await started(
+    mac.path,
+    'sync',
+    '--json',
+    '--connector',
+    'photos',
+  );
+  await passRunning(mac.path, t.signal);
+  await using notes = await started(
+    mac.path,
+    'sync',
+    '--json',
+    '--connector',
+    'notes',
+  );
+  const synced = await notes.exited;
+  assert.equal(synced.exitCode, 0, synced.stderr);
+  assert.deepEqual(
+    lines(synced.stdout).map(({ connector, status }) => [connector, status]),
+    [['notes', 'succeeded']],
+  );
 });
 
 test('Ctrl-C stops a sync at once while a connector waits on a read', async (t) => {
@@ -1432,19 +1424,14 @@ test('Ctrl-C stops a sync at once while a connector waits on a read', async (t) 
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'photos');
-  const sync = started(mac.path, 'sync', '--json');
-  try {
-    await passRunning(mac.path, t.signal);
+  await cli(mac.path, 'setup', '--connector', 'photos');
+  await using sync = await started(mac.path, 'sync', '--json');
+  await passRunning(mac.path, t.signal);
 
-    sync.child.kill('SIGINT');
-    await sync.exited;
+  sync.process.signal('SIGINT');
+  const ended = await sync.exited;
 
-    assert.equal(sync.child.signalCode, 'SIGINT');
-  } finally {
-    sync.child.kill('SIGKILL');
-    await sync.exited;
-  }
+  assert.equal(ended.signal, 'SIGINT');
 });
 
 test('Ctrl-C typed in a terminal stops a sync at once while a connector waits on a read', async (t) => {
@@ -1456,7 +1443,7 @@ test('Ctrl-C typed in a terminal stops a sync at once while a connector waits on
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'photos');
+  await cli(mac.path, 'setup', '--connector', 'photos');
   const sync = terminal(t, mac.path, 'sync');
   try {
     await passRunning(mac.path, t.signal);
@@ -1481,7 +1468,7 @@ test('SIGTERM stops a sync in a terminal at once while its spinner shows', async
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'photos');
+  await cli(mac.path, 'setup', '--connector', 'photos');
   const sync = terminal(t, mac.path, 'sync');
   try {
     await passRunning(mac.path, t.signal);
@@ -1547,15 +1534,10 @@ test('only a command that reads files starts the OCR workers', async (t) => {
     await wizard.exited;
   }
 
-  cli(mac.path, 'setup', '--connector', 'photos');
-  const sync = started(mac.path, 'sync', '--json');
-  try {
-    await passRunning(mac.path, t.signal);
-    assert.notDeepEqual(await ocrWorkers(sync.child.pid!), []);
-  } finally {
-    sync.child.kill('SIGTERM');
-    await sync.exited;
-  }
+  await cli(mac.path, 'setup', '--connector', 'photos');
+  await using sync = await started(mac.path, 'sync', '--json');
+  await passRunning(mac.path, t.signal);
+  assert.notDeepEqual(await ocrWorkers(sync.process.pid), []);
 });
 
 test('a setup that removes a connector stops the sync importing it, while the rest loads, and the next sync removes its import', async (t) => {
@@ -1569,46 +1551,38 @@ test('a setup that removes a connector stops the sync importing it, while the re
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'notes', '--connector', 'photos');
-  const sync = started(mac.path, 'sync', '--json');
-  try {
-    const imported: string = await waitFor(
-      () => {
-        const photos = JSON.parse(
-          cli(mac.path, 'status', '--json').stdout,
-        ).find(
-          ({ connector }: { connector: string }) => connector === 'photos',
-        );
-        assert.equal(photos?.state, 'running', 'the Photos pass did not start');
-        return photos.database;
-      },
-      { signal: t.signal, interval: 100 },
-    );
+  await cli(mac.path, 'setup', '--connector', 'notes', '--connector', 'photos');
+  await using sync = await started(mac.path, 'sync', '--json');
+  const imported: string = await waitFor(
+    async () => {
+      const photos = JSON.parse(
+        (await cli(mac.path, 'status', '--json')).stdout,
+      ).find(({ connector }: { connector: string }) => connector === 'photos');
+      assert.equal(photos?.state, 'running', 'the Photos pass did not start');
+      return photos.database;
+    },
+    { signal: t.signal, interval: 100 },
+  );
 
-    const removed = cli(mac.path, 'setup', '--connector', 'notes');
-    // Longer than the sync takes to hear of the removal; then the Photos read
-    // gets its next message.
-    await sleep(3_000);
-    await writeFile(pictures, JSON.stringify([{ id: 'p1', title: 'Beach' }]));
-    const synced = await sync.exited;
+  const removed = await cli(mac.path, 'setup', '--connector', 'notes');
+  // Longer than the sync takes to hear of the removal; then the Photos read
+  // gets its next message.
+  await sleep(3_000);
+  await writeFile(pictures, JSON.stringify([{ id: 'p1', title: 'Beach' }]));
+  const synced = await sync.exited;
 
-    assert.equal(removed.status, 0, removed.stderr);
-    assert.equal(synced.status, 0, synced.stderr);
-    assert.deepEqual(
-      lines(synced.stdout).map(({ connector, status }) => [connector, status]),
-      [
-        ['notes', 'succeeded'],
-        ['photos', 'removed'],
-      ],
-    );
-    assert.equal(existsSync(dirname(String(imported))), true);
-    assert.equal(cli(mac.path, 'sync').status, 0);
-    assert.equal(existsSync(dirname(String(imported))), false);
-  } finally {
-    // A sync still waiting on the pipe exits only when killed.
-    sync.child.kill('SIGKILL');
-    await sync.exited;
-  }
+  assert.equal(removed.exitCode, 0, removed.stderr);
+  assert.equal(synced.exitCode, 0, synced.stderr);
+  assert.deepEqual(
+    lines(synced.stdout).map(({ connector, status }) => [connector, status]),
+    [
+      ['notes', 'succeeded'],
+      ['photos', 'removed'],
+    ],
+  );
+  assert.equal(existsSync(dirname(String(imported))), true);
+  assert.equal((await cli(mac.path, 'sync')).exitCode, 0);
+  assert.equal(existsSync(dirname(String(imported))), false);
 });
 
 test("a sync leaves the key locks of the store's single flight in place and campaigns for none of them", async () => {
@@ -1625,14 +1599,14 @@ test("a sync leaves the key locks of the store's single flight in place and camp
   // file that a second leader of the same key could hold.
   const held = () =>
     readdirSync(locks).map((name) => [name, statSync(join(locks, name)).ino]);
-  cli(mac.path, 'setup', '--connector', 'notes');
-  const first = cli(mac.path, 'sync');
-  assert.equal(first.status, 0, first.stderr);
+  await cli(mac.path, 'setup', '--connector', 'notes');
+  const first = await cli(mac.path, 'sync');
+  assert.equal(first.exitCode, 0, first.stderr);
   const before = held();
 
-  const synced = cli(mac.path, 'sync');
+  const synced = await cli(mac.path, 'sync');
 
-  assert.equal(synced.status, 0, synced.stderr);
+  assert.equal(synced.exitCode, 0, synced.stderr);
   assert.notDeepEqual(before, []);
   assert.deepEqual(held(), before);
   assert.deepEqual(
@@ -1646,7 +1620,7 @@ test("status prints the connectors while a write holds the store's settings, ins
     parent: homes,
   });
   await withNotes(mac.path);
-  cli(mac.path, 'setup', '--connector', 'notes');
+  await cli(mac.path, 'setup', '--connector', 'notes');
   // Stands in for a setup or a sync writing the store's settings.
   const writer = openDatabase(
     join(
@@ -1657,17 +1631,17 @@ test("status prints the connectors while a write holds the store's settings, ins
   );
   writer.exec('BEGIN EXCLUSIVE');
 
-  let reported: Awaited<ReturnType<typeof started>['exited']>;
+  let reported: Awaited<ReturnType<typeof cli>>;
   try {
     // The settings are in write-ahead-log mode, so status reads what the
     // last commit holds while the write is open.
-    reported = await started(mac.path, 'status', '--json').exited;
+    reported = await cli(mac.path, 'status', '--json');
   } finally {
     writer.exec('ROLLBACK');
     writer.close();
   }
 
-  assert.equal(reported.status, 0, reported.stderr);
+  assert.equal(reported.exitCode, 0, reported.stderr);
   assert.deepEqual(
     JSON.parse(reported.stdout)
       .filter(({ enabled }: { enabled: boolean }) => enabled)
@@ -1685,11 +1659,11 @@ test('setup, sync, status and query read the Notes this Mac holds through docume
   });
   await withNotes(mac.path);
 
-  const setup = cli(mac.path, 'setup', '--connector', 'notes', '--json');
-  const synced = cli(mac.path, 'sync');
-  const status = cli(mac.path, 'status', '--json');
-  const views = cli(mac.path, 'query', 'notes', '--tables', '--json');
-  const titles = cli(
+  const setup = await cli(mac.path, 'setup', '--connector', 'notes', '--json');
+  const synced = await cli(mac.path, 'sync');
+  const status = await cli(mac.path, 'status', '--json');
+  const views = await cli(mac.path, 'query', 'notes', '--tables', '--json');
+  const titles = await cli(
     mac.path,
     'query',
     'notes',
@@ -1697,11 +1671,11 @@ test('setup, sync, status and query read the Notes this Mac holds through docume
     '--json',
   );
 
-  assert.equal(setup.status, 0, setup.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
   assert.deepEqual(JSON.parse(setup.stdout), {
     connectors: [{ connector: 'notes', scope: {}, includeAttachments: true }],
   });
-  assert.equal(synced.status, 0, synced.stderr);
+  assert.equal(synced.exitCode, 0, synced.stderr);
   assert.equal(lines(synced.stdout)[0].status, 'succeeded');
   const [notes] = JSON.parse(status.stdout);
   assert.equal(notes.state, 'succeeded');
@@ -1765,13 +1739,13 @@ test('a sync ends with the text of the attachments it stored, which a query find
     parent: homes,
   });
   await withNotes(mac.path);
-  const setup = cli(mac.path, 'setup', '--connector', 'notes', '--json');
-  assert.equal(setup.status, 0, setup.stderr);
+  const setup = await cli(mac.path, 'setup', '--connector', 'notes', '--json');
+  assert.equal(setup.exitCode, 0, setup.stderr);
 
-  const synced = cli(mac.path, 'sync');
+  const synced = await cli(mac.path, 'sync');
 
-  assert.equal(synced.status, 0, synced.stderr);
-  const found = cli(
+  assert.equal(synced.exitCode, 0, synced.stderr);
+  const found = await cli(
     mac.path,
     'query',
     'notes',
@@ -1780,7 +1754,7 @@ test('a sync ends with the text of the attachments it stored, which a query find
      WHERE t.content LIKE '%attached words%'`,
     '--json',
   );
-  assert.equal(found.status, 0, found.stderr);
+  assert.equal(found.exitCode, 0, found.stderr);
   assert.deepEqual(JSON.parse(found.stdout), [
     { status: 'computed', content: 'attached words' },
   ]);
@@ -1791,10 +1765,10 @@ test('changing what a connector imports, down to its attachments, loads the new 
     parent: homes,
   });
   await withNotes(mac.path);
-  cli(mac.path, 'setup', '--connector', 'notes');
-  cli(mac.path, 'sync');
+  await cli(mac.path, 'setup', '--connector', 'notes');
+  await cli(mac.path, 'sync');
   const options = JSON.parse(
-    cli(mac.path, 'options', 'notes', '--json').stdout,
+    (await cli(mac.path, 'options', 'notes', '--json')).stdout,
   );
   const trash = options
     .flatMap(
@@ -1805,7 +1779,7 @@ test('changing what a connector imports, down to its attachments, loads the new 
     );
 
   // Narrowing flags bind to the --connector before them, here the second one.
-  const rescoped = cli(
+  const rescoped = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -1816,8 +1790,8 @@ test('changing what a connector imports, down to its attachments, loads the new 
     trash.id,
     '--no-attachments',
   );
-  const synced = cli(mac.path, 'sync');
-  const titles = cli(
+  const synced = await cli(mac.path, 'sync');
+  const titles = await cli(
     mac.path,
     'query',
     'notes',
@@ -1825,7 +1799,7 @@ test('changing what a connector imports, down to its attachments, loads the new 
     '--json',
   );
 
-  assert.equal(rescoped.status, 0, rescoped.stderr);
+  assert.equal(rescoped.exitCode, 0, rescoped.stderr);
   const notesPass = lines(synced.stdout).find(
     ({ connector }) => connector === 'notes',
   );
@@ -1834,7 +1808,7 @@ test('changing what a connector imports, down to its attachments, loads the new 
     JSON.parse(titles.stdout).map(({ title }: { title: string }) => title),
     ['Old'],
   );
-  const fileColumns = cli(
+  const fileColumns = await cli(
     mac.path,
     'query',
     'notes',
@@ -1849,11 +1823,11 @@ test('a command a script cannot run fails and says why, changing nothing', async
     parent: homes,
   });
   await withNotes(mac.path);
-  cli(mac.path, 'setup', '--connector', 'notes');
-  cli(mac.path, 'sync');
+  await cli(mac.path, 'setup', '--connector', 'notes');
+  await cli(mac.path, 'sync');
 
-  const unnamed = cli(mac.path, 'setup');
-  const misplaced = cli(
+  const unnamed = await cli(mac.path, 'setup');
+  const misplaced = await cli(
     mac.path,
     'setup',
     '--collection',
@@ -1861,7 +1835,7 @@ test('a command a script cannot run fails and says why, changing nothing', async
     '--connector',
     'notes',
   );
-  const undated = cli(
+  const undated = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -1869,7 +1843,7 @@ test('a command a script cannot run fails and says why, changing nothing', async
     '--since',
     '2025-01-01',
   );
-  const twoStatements = cli(
+  const twoStatements = await cli(
     mac.path,
     'query',
     'notes',
@@ -1877,8 +1851,8 @@ test('a command a script cannot run fails and says why, changing nothing', async
   );
   // Indented further than the second statement is long, the way an editor
   // or an agent might send it.
-  const unselected = cli(mac.path, 'sync', '--connector', 'calendar');
-  const indented = cli(
+  const unselected = await cli(mac.path, 'sync', '--connector', 'calendar');
+  const indented = await cli(
     mac.path,
     'query',
     'notes',
@@ -1893,13 +1867,13 @@ test('a command a script cannot run fails and says why, changing nothing', async
     twoStatements,
     indented,
   ])
-    assert.equal(run.status, 1, run.stderr);
+    assert.equal(run.exitCode, 1, run.stderr);
   assert.match(unselected.stderr, /calendar is not set up/);
   assert.match(unnamed.stderr, /--connector/);
   assert.match(misplaced.stderr, /must follow the --connector/);
   assert.match(undated.stderr, /date filtering is unavailable/);
   assert.match(twoStatements.stderr, /one SQL statement/);
-  const status = JSON.parse(cli(mac.path, 'status', '--json').stdout);
+  const status = JSON.parse((await cli(mac.path, 'status', '--json')).stdout);
   assert.deepEqual(
     status
       .filter(({ enabled }: { enabled: boolean }) => enabled)
@@ -1913,11 +1887,11 @@ test('a query of a connector that is set up but never synced says to sync it', a
     parent: homes,
   });
   await withNotes(mac.path);
-  cli(mac.path, 'setup', '--connector', 'notes');
+  await cli(mac.path, 'setup', '--connector', 'notes');
 
-  const query = cli(mac.path, 'query', 'notes', 'SELECT 1');
+  const query = await cli(mac.path, 'query', 'notes', 'SELECT 1');
 
-  assert.equal(query.status, 1, query.stderr);
+  assert.equal(query.exitCode, 1, query.stderr);
   assert.match(query.stderr, /Notes has not synced yet; run: sync/);
 });
 
@@ -1950,9 +1924,9 @@ test('the setup wizard saves what the person picks and syncs it when asked', asy
   }
 
   assert.match(wizard.screen, /Notes\s+\d+ rows/);
-  const [notes] = JSON.parse(cli(mac.path, 'status', '--json').stdout);
+  const [notes] = JSON.parse((await cli(mac.path, 'status', '--json')).stdout);
   assert.equal(notes.state, 'succeeded');
-  const titles = cli(
+  const titles = await cli(
     mac.path,
     'query',
     'notes',
@@ -2034,38 +2008,38 @@ test('a connector the user added syncs and answers queries beside the built-in c
     ].join('\n'),
   );
 
-  const setup = cli(mac.path, 'setup', '--connector', 'photos');
-  const sync = cli(mac.path, 'sync');
-  const photos = cli(
+  const setup = await cli(mac.path, 'setup', '--connector', 'photos');
+  const sync = await cli(mac.path, 'sync');
+  const photos = await cli(
     mac.path,
     'query',
     'photos',
     'SELECT id, title FROM photos ORDER BY id',
     '--json',
   );
-  const titled = cli(
+  const titled = await cli(
     mac.path,
     'query',
     'photos',
     'SELECT id, title FROM titled_photos ORDER BY id',
     '--json',
   );
-  const tables = cli(mac.path, 'query', 'photos', '--tables', '--json');
+  const tables = await cli(mac.path, 'query', 'photos', '--tables', '--json');
 
-  assert.equal(setup.status, 0, setup.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
   assert.match(setup.stderr, /^Drafts could not be loaded: /m);
-  assert.equal(sync.status, 0, sync.stderr);
-  assert.equal(photos.status, 0, photos.stderr);
+  assert.equal(sync.exitCode, 0, sync.stderr);
+  assert.equal(photos.exitCode, 0, photos.stderr);
   assert.deepEqual(JSON.parse(photos.stdout), [
     { id: 'p1', title: 'Beach' },
     { id: 'p2', title: 'Snow' },
   ]);
-  assert.equal(titled.status, 0, titled.stderr);
+  assert.equal(titled.exitCode, 0, titled.stderr);
   assert.deepEqual(JSON.parse(titled.stdout), [
     { id: 'p1', title: 'BEACH' },
     { id: 'p2', title: 'SNOW' },
   ]);
-  assert.equal(tables.status, 0, tables.stderr);
+  assert.equal(tables.exitCode, 0, tables.stderr);
   assert.deepEqual(JSON.parse(tables.stdout).at(-1), {
     view: 'titled_photos',
     rows: null,
@@ -2079,7 +2053,7 @@ test('a selected connector that was removed is reported by status, and sync stil
   });
   await withNotes(mac.path);
   await withConnectors(mac.path);
-  cli(mac.path, 'setup', '--connector', 'notes', '--connector', 'photos');
+  await cli(mac.path, 'setup', '--connector', 'notes', '--connector', 'photos');
   await rm(
     join(
       mac.path,
@@ -2088,11 +2062,11 @@ test('a selected connector that was removed is reported by status, and sync stil
     { recursive: true },
   );
 
-  const sync = cli(mac.path, 'sync');
-  const status = cli(mac.path, 'status', '--json');
+  const sync = await cli(mac.path, 'sync');
+  const status = await cli(mac.path, 'status', '--json');
 
-  assert.equal(sync.status, 1, sync.stderr);
-  assert.equal(status.status, 0, status.stderr);
+  assert.equal(sync.exitCode, 1, sync.stderr);
+  assert.equal(status.exitCode, 0, status.stderr);
   const [notes, photos] = JSON.parse(status.stdout);
   assert.equal(notes.enabled, true);
   assert.equal(notes.state, 'succeeded');
@@ -2107,7 +2081,7 @@ test('--until takes in the day it names, and a day that is not on the calendar i
   });
   await withNotes(mac.path);
 
-  const impossible = cli(
+  const impossible = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -2115,7 +2089,7 @@ test('--until takes in the day it names, and a day that is not on the calendar i
     '--until',
     '2025-02-30',
   );
-  const setup = cli(
+  const setup = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -2123,8 +2097,8 @@ test('--until takes in the day it names, and a day that is not on the calendar i
     '--until',
     '2025-02-03',
   );
-  cli(mac.path, 'sync');
-  const notes = cli(
+  await cli(mac.path, 'sync');
+  const notes = await cli(
     mac.path,
     'query',
     'notes',
@@ -2132,10 +2106,10 @@ test('--until takes in the day it names, and a day that is not on the calendar i
     '--json',
   );
 
-  assert.equal(impossible.status, 1, impossible.stderr);
+  assert.equal(impossible.exitCode, 1, impossible.stderr);
   assert.match(impossible.stderr, /Use YYYY-MM-DD/);
-  assert.equal(setup.status, 0, setup.stderr);
-  const [status] = JSON.parse(cli(mac.path, 'status', '--json').stdout);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  const [status] = JSON.parse((await cli(mac.path, 'status', '--json')).stdout);
   assert.equal(status.selection, 'until 2025-02-03');
   // Groceries was last edited at 2025-02-03T04:05Z.
   assert.deepEqual(JSON.parse(notes.stdout), [{ title: 'Groceries' }]);
@@ -2145,30 +2119,32 @@ test('--since and --until name days on the clock of the Mac the CLI runs on, and
   // Groceries was last edited at 2025-02-03T04:05Z: the evening of 2 February
   // in Honolulu, ten hours behind UTC.
   const inHonolulu = (mac: string, ...args: string[]) =>
-    spawnSync(process.execPath, [entry, ...args], {
+    new Command(process.execPath, [entry, ...args], {
       cwd: mac,
       env: { ...process.env, HOME: mac, TZ: 'Pacific/Honolulu' },
-      encoding: 'utf8',
-    });
+      clock: globalThis,
+    }).run();
   const imported = async (...bounds: string[]) => {
     await using mac = await new TemporaryFiles().directory('cli-e2e-', {
       parent: homes,
     });
     await withNotes(mac.path);
-    inHonolulu(mac.path, 'setup', '--connector', 'notes', ...bounds);
-    inHonolulu(mac.path, 'sync');
+    await inHonolulu(mac.path, 'setup', '--connector', 'notes', ...bounds);
+    await inHonolulu(mac.path, 'sync');
     const [status] = JSON.parse(
-      inHonolulu(mac.path, 'status', '--json').stdout,
+      (await inHonolulu(mac.path, 'status', '--json')).stdout,
     );
     return {
       selection: status.selection,
       notes: JSON.parse(
-        inHonolulu(
-          mac.path,
-          'query',
-          'notes',
-          "SELECT title FROM notes WHERE title = 'Groceries'",
-          '--json',
+        (
+          await inHonolulu(
+            mac.path,
+            'query',
+            'notes',
+            "SELECT title FROM notes WHERE title = 'Groceries'",
+            '--json',
+          )
         ).stdout,
       ),
     };
@@ -2189,10 +2165,10 @@ test('one SQL statement runs however it is spaced or commented', async () => {
     parent: homes,
   });
   await withNotes(mac.path);
-  cli(mac.path, 'setup', '--connector', 'notes');
-  cli(mac.path, 'sync');
+  await cli(mac.path, 'setup', '--connector', 'notes');
+  await cli(mac.path, 'sync');
 
-  const commented = cli(
+  const commented = await cli(
     mac.path,
     'query',
     'notes',
@@ -2200,7 +2176,7 @@ test('one SQL statement runs however it is spaced or commented', async () => {
     '--json',
   );
 
-  assert.equal(commented.status, 0, commented.stderr);
+  assert.equal(commented.exitCode, 0, commented.stderr);
   assert.equal(JSON.parse(commented.stdout)[0].n, 3);
 });
 
@@ -2236,12 +2212,12 @@ test('sync loads Safari history from its library and tabs from where Safari keep
     parent: homes,
   });
   visit(await withSafari(mac.path), '2026-04-01T00:00:00Z');
-  cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
 
-  const synced = cli(mac.path, 'sync');
+  const synced = await cli(mac.path, 'sync');
 
-  assert.equal(synced.status, 0, synced.stderr);
-  const visits = cli(
+  assert.equal(synced.exitCode, 0, synced.stderr);
+  const visits = await cli(
     mac.path,
     'query',
     'safari',
@@ -2249,7 +2225,7 @@ test('sync loads Safari history from its library and tabs from where Safari keep
     '--json',
   );
   assert.equal(JSON.parse(visits.stdout)[0].n, 1, visits.stderr);
-  const tabs = cli(
+  const tabs = await cli(
     mac.path,
     'query',
     'safari',
@@ -2260,14 +2236,16 @@ test('sync loads Safari history from its library and tabs from where Safari keep
 });
 
 // How many passes an import's sync history holds.
-const attempts = (mac: string, connector: string): number =>
+const attempts = async (mac: string, connector: string): Promise<number> =>
   JSON.parse(
-    cli(
-      mac,
-      'query',
-      connector,
-      'SELECT count(*) AS n FROM sync_attempts',
-      '--json',
+    (
+      await cli(
+        mac,
+        'query',
+        connector,
+        'SELECT count(*) AS n FROM sync_attempts',
+        '--json',
+      )
     ).stdout,
   )[0].n;
 
@@ -2276,39 +2254,29 @@ test('a sync of a connector a sync watch keeps current says so and exits 0, runn
     parent: homes,
   });
   await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints(({ connector }) => connector === 'safari', t.signal);
-    const before = attempts(mac.path, 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(({ connector }) => connector === 'safari', t.signal);
+  const before = await attempts(mac.path, 'safari');
 
-    const sync = started(mac.path, 'sync', '--json');
-    try {
-      const synced = await sync.exited;
-      const shown = terminal(t, mac.path, 'sync');
-      try {
-        const exited = await shown.exited;
-        assert.equal(synced.status, 0, synced.stderr);
-        assert.deepEqual(lines(synced.stdout), [
-          { connector: 'safari', status: 'watched' },
-        ]);
-        assert.equal(exited, 0, shown.screen);
-        assert.match(
-          shown.screen,
-          /Safari\s+kept current by context-compiler sync watch/,
-        );
-        assert.equal(attempts(mac.path, 'safari'), before);
-      } finally {
-        shown.child.kill('SIGKILL');
-        await shown.exited;
-      }
-    } finally {
-      sync.child.kill('SIGKILL');
-      await sync.exited;
-    }
+  await using sync = await started(mac.path, 'sync', '--json');
+  const synced = await sync.exited;
+  const shown = terminal(t, mac.path, 'sync');
+  try {
+    const exited = await shown.exited;
+    assert.equal(synced.exitCode, 0, synced.stderr);
+    assert.deepEqual(lines(synced.stdout), [
+      { connector: 'safari', status: 'watched' },
+    ]);
+    assert.equal(exited, 0, shown.screen);
+    assert.match(
+      shown.screen,
+      /Safari\s+kept current by context-compiler sync watch/,
+    );
+    assert.equal(await attempts(mac.path, 'safari'), before);
   } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
+    shown.child.kill('SIGKILL');
+    await shown.exited;
   }
 });
 
@@ -2325,41 +2293,34 @@ test('a setup that removes a watched connector keeps its import while the watch 
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'photos');
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    const imported: string = await waitFor(
-      () => {
-        const photos = JSON.parse(
-          cli(mac.path, 'status', '--json').stdout,
-        ).find(
-          ({ connector }: { connector: string }) => connector === 'photos',
-        );
-        assert.equal(photos?.state, 'running', 'the Photos pass did not start');
-        return dirname(photos.database);
-      },
-      { signal: t.signal, interval: 100 },
-    );
+  await cli(mac.path, 'setup', '--connector', 'photos');
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  const imported: string = await waitFor(
+    async () => {
+      const photos = JSON.parse(
+        (await cli(mac.path, 'status', '--json')).stdout,
+      ).find(({ connector }: { connector: string }) => connector === 'photos');
+      assert.equal(photos?.state, 'running', 'the Photos pass did not start');
+      return dirname(photos.database);
+    },
+    { signal: t.signal, interval: 100 },
+  );
 
-    const removed = cli(mac.path, 'setup', '--connector', 'safari');
-    const kept = existsSync(imported);
-    // Longer than the watch takes to hear of the removal, a second; then the
-    // Photos read gets its next message and the pass ends.
-    await sleep(3_000);
-    await writeFile(pictures, JSON.stringify([{ id: 'p1', title: 'Beach' }]));
-    await watch.prints(
-      ({ connector, status }) => connector === 'photos' && status === 'removed',
-      t.signal,
-    );
+  const removed = await cli(mac.path, 'setup', '--connector', 'safari');
+  const kept = existsSync(imported);
+  // Longer than the watch takes to hear of the removal, a second; then the
+  // Photos read gets its next message and the pass ends.
+  await sleep(3_000);
+  await writeFile(pictures, JSON.stringify([{ id: 'p1', title: 'Beach' }]));
+  await watch.prints(
+    ({ connector, status }) => connector === 'photos' && status === 'removed',
+    t.signal,
+  );
 
-    assert.equal(removed.status, 0, removed.stderr);
-    assert.equal(kept, true, 'the setup removed an import a watch owned');
-    assert.equal(watch.child.exitCode, null, 'the watch exited');
-    assert.equal(existsSync(imported), false);
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+  assert.equal(removed.exitCode, 0, removed.stderr);
+  assert.equal(kept, true, 'the setup removed an import a watch owned');
+  assert.equal(watch.end?.exitCode, undefined, 'the watch exited');
+  assert.equal(existsSync(imported), false);
 });
 
 test('a sync watch started with no connector set up keeps running, and loads a connector set up under it', async (t) => {
@@ -2367,25 +2328,19 @@ test('a sync watch started with no connector set up keeps running, and loads a c
     parent: homes,
   });
   await withSafari(mac.path);
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints(({ status }) => status === 'unselected', t.signal);
-    // Longer than the watch takes to read the selection a few times.
-    await sleep(3_000);
-    const idle = watch.child.exitCode;
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(({ status }) => status === 'unselected', t.signal);
+  // Longer than the watch takes to read the selection a few times.
+  await sleep(3_000);
+  const idle = watch.end?.exitCode;
 
-    cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
 
-    assert.equal(idle, null, 'the watch exited with nothing set up');
-    await watch.prints(
-      ({ connector, status }) =>
-        connector === 'safari' && status === 'succeeded',
-      t.signal,
-    );
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+  assert.equal(idle, undefined, 'the watch exited with nothing set up');
+  await watch.prints(
+    ({ connector, status }) => connector === 'safari' && status === 'succeeded',
+    t.signal,
+  );
 });
 
 test('a sync watch reports a connector another setup removed, keeps running, and watches it again once it is set up again', async (t) => {
@@ -2394,56 +2349,49 @@ test('a sync watch reports a connector another setup removed, keeps running, and
   });
   await withSafari(mac.path);
   await withNotes(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints(
-      ({ connector, status }) =>
-        connector === 'safari' && status === 'succeeded',
-      t.signal,
-    );
+  await cli(mac.path, 'setup', '--connector', 'safari');
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(
+    ({ connector, status }) => connector === 'safari' && status === 'succeeded',
+    t.signal,
+  );
 
-    cli(mac.path, 'setup', '--connector', 'notes');
-    await watch.prints(
-      ({ connector, status }) => connector === 'safari' && status === 'removed',
-      t.signal,
-    );
-    // Longer than the watch takes to read the selection a few times, so a
-    // watch that started Safari again from the old selection shows its pass.
-    await sleep(3_000);
-    const meanwhile = watch.printed();
-    const running = watch.child.exitCode;
-    cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'notes');
+  await watch.prints(
+    ({ connector, status }) => connector === 'safari' && status === 'removed',
+    t.signal,
+  );
+  // Longer than the watch takes to read the selection a few times, so a
+  // watch that started Safari again from the old selection shows its pass.
+  await sleep(3_000);
+  const meanwhile = watch.printed();
+  const running = watch.end?.exitCode;
+  await cli(mac.path, 'setup', '--connector', 'safari');
 
-    assert.equal(running, null, 'the watch exited once Safari was removed');
-    assert.deepEqual(
-      meanwhile
-        .slice(
-          meanwhile.findIndex(
-            ({ connector, status }) =>
-              connector === 'safari' && status === 'removed',
-          ) + 1,
-        )
-        .filter(({ connector }) => connector === 'safari'),
-      [],
-    );
-    await watch.prints(() => {
-      const shown = watch.printed();
-      const removal = shown.findIndex(
-        ({ connector, status }) =>
-          connector === 'safari' && status === 'removed',
-      );
-      return shown
-        .slice(removal + 1)
-        .some(
+  assert.equal(running, undefined, 'the watch exited once Safari was removed');
+  assert.deepEqual(
+    meanwhile
+      .slice(
+        meanwhile.findIndex(
           ({ connector, status }) =>
-            connector === 'safari' && status === 'succeeded',
-        );
-    }, t.signal);
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+            connector === 'safari' && status === 'removed',
+        ) + 1,
+      )
+      .filter(({ connector }) => connector === 'safari'),
+    [],
+  );
+  await watch.prints(() => {
+    const shown = watch.printed();
+    const removal = shown.findIndex(
+      ({ connector, status }) => connector === 'safari' && status === 'removed',
+    );
+    return shown
+      .slice(removal + 1)
+      .some(
+        ({ connector, status }) =>
+          connector === 'safari' && status === 'succeeded',
+      );
+  }, t.signal);
 });
 
 test('a second sync watch of a connector another one keeps current waits without a pass, and takes over once that one is stopped', async (t) => {
@@ -2451,37 +2399,27 @@ test('a second sync watch of a connector another one keeps current waits without
     parent: homes,
   });
   await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
-  const first = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await first.prints(({ connector }) => connector === 'safari', t.signal);
-    const second = started(mac.path, 'sync', 'watch', '--json');
-    try {
-      await second.prints(({ status }) => status === 'waiting', t.signal);
-      const waited = attempts(mac.path, 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
+  await using first = await started(mac.path, 'sync', 'watch', '--json');
+  await first.prints(({ connector }) => connector === 'safari', t.signal);
+  await using second = await started(mac.path, 'sync', 'watch', '--json');
+  await second.prints(({ status }) => status === 'waiting', t.signal);
+  const waited = await attempts(mac.path, 'safari');
 
-      first.child.kill('SIGINT');
-      await first.exited;
-      await second.prints(({ status }) => status === 'succeeded', t.signal);
+  first.process.signal('SIGINT');
+  const stopped = await first.exited;
+  await second.prints(({ status }) => status === 'succeeded', t.signal);
 
-      assert.equal(waited, 1);
-      assert.equal(first.child.signalCode, 'SIGINT');
-      assert.deepEqual(
-        second.printed().map(({ connector, status }) => [connector, status]),
-        [
-          ['safari', 'waiting'],
-          ['safari', 'succeeded'],
-        ],
-      );
-      assert.equal(attempts(mac.path, 'safari'), 2);
-    } finally {
-      second.child.kill('SIGKILL');
-      await second.exited;
-    }
-  } finally {
-    first.child.kill('SIGKILL');
-    await first.exited;
-  }
+  assert.equal(waited, 1);
+  assert.equal(stopped.signal, 'SIGINT');
+  assert.deepEqual(
+    second.printed().map(({ connector, status }) => [connector, status]),
+    [
+      ['safari', 'waiting'],
+      ['safari', 'succeeded'],
+    ],
+  );
+  assert.equal(await attempts(mac.path, 'safari'), 2);
 });
 
 test('a connector whose change signals break the contract stops alone and says so, while the others keep loading what changes', async (t) => {
@@ -2502,42 +2440,44 @@ test('a connector whose change signals break the contract stops alone and says s
     photos,
     source.replace(signal, 'streams: [], interval: 1000'),
   );
-  cli(mac.path, 'setup', '--connector', 'safari', '--connector', 'photos');
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints(
-      ({ connector, status }) => connector === 'photos' && status === 'stopped',
-      t.signal,
-    );
-    await watch.prints(({ connector }) => connector === 'safari', t.signal);
+  await cli(
+    mac.path,
+    'setup',
+    '--connector',
+    'safari',
+    '--connector',
+    'photos',
+  );
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(
+    ({ connector, status }) => connector === 'photos' && status === 'stopped',
+    t.signal,
+  );
+  await watch.prints(({ connector }) => connector === 'safari', t.signal);
 
-    visit(history, '2026-04-02T00:00:00Z');
-    await watch.prints(
-      ({ connector, streams }) =>
-        connector === 'safari' &&
-        Array.isArray(streams) &&
-        streams.some(
-          ({ stream, written }) => stream === 'historyVisits' && written === 1,
-        ),
-      t.signal,
-    );
+  visit(history, '2026-04-02T00:00:00Z');
+  await watch.prints(
+    ({ connector, streams }) =>
+      connector === 'safari' &&
+      Array.isArray(streams) &&
+      streams.some(
+        ({ stream, written }) => stream === 'historyVisits' && written === 1,
+      ),
+    t.signal,
+  );
 
-    const photosLines = watch
-      .printed()
-      .filter(({ connector }) => connector === 'photos');
-    assert.deepEqual(
-      photosLines.map(({ status }) => status),
-      ['failed', 'stopped'],
-    );
-    assert.match(
-      String(photosLines[0]?.error),
-      /No change signal tells about stream photos/,
-    );
-    assert.equal(watch.child.exitCode, null, 'the watch stopped altogether');
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+  const photosLines = watch
+    .printed()
+    .filter(({ connector }) => connector === 'photos');
+  assert.deepEqual(
+    photosLines.map(({ status }) => status),
+    ['failed', 'stopped'],
+  );
+  assert.match(
+    String(photosLines[0]?.error),
+    /No change signal tells about stream photos/,
+  );
+  assert.equal(watch.end?.exitCode, undefined, 'the watch stopped altogether');
 });
 
 test('a connector whose change signal fails for a system reason is reported failed with its error and read again at the next check, while the others keep loading what changes', async (t) => {
@@ -2589,51 +2529,48 @@ ${sourceClass}`,
         "gauge: new Library(join(this.#home, 'Pictures/photos.json')), streams, interval: 100, timeout: 1000",
       ),
   );
-  cli(mac.path, 'setup', '--connector', 'safari', '--connector', 'photos');
-  const watch = started(mac.path, 'sync', 'watch', '--json');
+  await cli(
+    mac.path,
+    'setup',
+    '--connector',
+    'safari',
+    '--connector',
+    'photos',
+  );
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
   const photosLines = () =>
     watch.printed().filter(({ connector }) => connector === 'photos');
   const statuses = () => photosLines().map(({ status }) => status);
-  try {
-    await watch.prints(
-      ({ connector, status }) =>
-        connector === 'photos' && status === 'succeeded',
-      t.signal,
-    );
-    await watch.prints(({ connector }) => connector === 'safari', t.signal);
+  await watch.prints(
+    ({ connector, status }) => connector === 'photos' && status === 'succeeded',
+    t.signal,
+  );
+  await watch.prints(({ connector }) => connector === 'safari', t.signal);
 
-    const library = join(mac.path, 'Pictures/photos.json');
-    const listed = await readFile(library);
-    await rm(library);
-    await watch.prints(() => statuses().includes('failed'), t.signal);
-    // The library is back before the watcher watches again.
-    await writeFile(library, listed);
-    visit(history, '2026-04-03T00:00:00Z');
-    await watch.prints(
-      ({ connector, streams }) =>
-        connector === 'safari' &&
-        Array.isArray(streams) &&
-        streams.some(
-          ({ stream, written }) => stream === 'historyVisits' && written === 1,
-        ),
-      t.signal,
-    );
-    await watch.prints(
-      () =>
-        statuses().slice(statuses().indexOf('failed')).includes('succeeded'),
-      t.signal,
-    );
+  const library = join(mac.path, 'Pictures/photos.json');
+  const listed = await readFile(library);
+  await rm(library);
+  await watch.prints(() => statuses().includes('failed'), t.signal);
+  // The library is back before the watcher watches again.
+  await writeFile(library, listed);
+  visit(history, '2026-04-03T00:00:00Z');
+  await watch.prints(
+    ({ connector, streams }) =>
+      connector === 'safari' &&
+      Array.isArray(streams) &&
+      streams.some(
+        ({ stream, written }) => stream === 'historyVisits' && written === 1,
+      ),
+    t.signal,
+  );
+  await watch.prints(
+    () => statuses().slice(statuses().indexOf('failed')).includes('succeeded'),
+    t.signal,
+  );
 
-    assert.deepEqual(statuses(), ['succeeded', 'failed', 'succeeded']);
-    assert.match(
-      String(photosLines()[1]?.error),
-      /The photo library went away/,
-    );
-    assert.equal(watch.child.exitCode, null, 'the watch stopped altogether');
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+  assert.deepEqual(statuses(), ['succeeded', 'failed', 'succeeded']);
+  assert.match(String(photosLines()[1]?.error), /The photo library went away/);
+  assert.equal(watch.end?.exitCode, undefined, 'the watch stopped altogether');
 });
 
 test('sync watch --connector watches only the connectors it names', async (t) => {
@@ -2642,9 +2579,16 @@ test('sync watch --connector watches only the connectors it names', async (t) =>
   });
   await withSafari(mac.path);
   await withConnectors(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari', '--connector', 'photos');
+  await cli(
+    mac.path,
+    'setup',
+    '--connector',
+    'safari',
+    '--connector',
+    'photos',
+  );
 
-  const watch = started(
+  await using watch = await started(
     mac.path,
     'sync',
     'watch',
@@ -2652,21 +2596,16 @@ test('sync watch --connector watches only the connectors it names', async (t) =>
     '--connector',
     'photos',
   );
-  try {
-    await watch.prints(({ connector }) => connector === 'photos', t.signal);
-    // A watch passes every connector it watches at once, side by side, so a
-    // watched Safari would pass within moments of Photos.
-    await sleep(2_000);
-    watch.child.kill('SIGTERM');
-    const ended = await watch.exited;
-    assert.deepEqual(
-      lines(ended.stdout).map(({ connector, status }) => [connector, status]),
-      [['photos', 'succeeded']],
-    );
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+  await watch.prints(({ connector }) => connector === 'photos', t.signal);
+  // A watch passes every connector it watches at once, side by side, so a
+  // watched Safari would pass within moments of Photos.
+  await sleep(2_000);
+  watch.process.signal('SIGTERM');
+  const ended = await watch.exited;
+  assert.deepEqual(
+    lines(ended.stdout).map(({ connector, status }) => [connector, status]),
+    [['photos', 'succeeded']],
+  );
 });
 
 test('status says a watched connector is current as of the watch’s latest check while its store changes nothing', async (t) => {
@@ -2676,40 +2615,35 @@ test('status says a watched connector is current as of the watch’s latest chec
   // passd has never fetched these passes from iCloud, so Wallet's store is
   // current whenever it is read, and only the watch's checks move it.
   withWallet(mac.path);
-  cli(mac.path, 'setup', '--connector', 'wallet');
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints(({ connector }) => connector === 'wallet', t.signal);
-    const status = () =>
-      JSON.parse(cli(mac.path, 'status', '--json').stdout)[0];
-    const passed = status();
+  await cli(mac.path, 'setup', '--connector', 'wallet');
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(({ connector }) => connector === 'wallet', t.signal);
+  const status = async () =>
+    JSON.parse((await cli(mac.path, 'status', '--json')).stdout)[0];
+  const passed = await status();
 
-    // A pass is current as of when it began, before it completed: only a
-    // later check can make the connector current past its last success.
-    const shown = await waitFor(
-      () => {
-        const current = status();
-        assert.ok(
-          current.currentAsOf > passed.lastSuccessAt,
-          `never checked: ${JSON.stringify(current)}`,
-        );
-        return current;
-      },
-      { signal: t.signal, interval: 200 },
-    );
+  // A pass is current as of when it began, before it completed: only a
+  // later check can make the connector current past its last success.
+  const shown = await waitFor(
+    async () => {
+      const current = await status();
+      assert.ok(
+        current.currentAsOf > passed.lastSuccessAt,
+        `never checked: ${JSON.stringify(current)}`,
+      );
+      return current;
+    },
+    { signal: t.signal, interval: 200 },
+  );
 
-    assert.equal(shown.lastSuccessAt, passed.lastSuccessAt);
-    assert.ok(
-      shown.streams.every(
-        ({ currentAsOf }: { currentAsOf: string }) =>
-          currentAsOf > passed.lastSuccessAt,
-      ),
-      JSON.stringify(shown.streams),
-    );
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+  assert.equal(shown.lastSuccessAt, passed.lastSuccessAt);
+  assert.ok(
+    shown.streams.every(
+      ({ currentAsOf }: { currentAsOf: string }) =>
+        currentAsOf > passed.lastSuccessAt,
+    ),
+    JSON.stringify(shown.streams),
+  );
 });
 
 test('sync watch loads each change Safari commits until SIGTERM stops it, keeping every pass it finished', async (t) => {
@@ -2717,45 +2651,40 @@ test('sync watch loads each change Safari commits until SIGTERM stops it, keepin
     parent: homes,
   });
   const history = await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints(({ connector }) => connector === 'safari', t.signal);
-    const visited = (count: number) =>
-      watch.prints(
-        ({ streams }) =>
-          Array.isArray(streams) &&
-          streams.some(
-            ({ stream, written }) =>
-              stream === 'historyVisits' && written === count,
-          ),
-        t.signal,
-      );
-
-    visit(history, '2026-04-01T00:00:00Z');
-    await visited(1);
-    visit(history, '2026-04-02T00:00:00Z', '2026-04-02T01:00:00Z');
-    await visited(2);
-    watch.child.kill('SIGTERM');
-    await watch.exited;
-
-    assert.equal(watch.child.signalCode, 'SIGTERM');
-    assert.ok(
-      watch.printed().every(({ status }) => status === 'succeeded'),
-      JSON.stringify(watch.printed()),
+  await cli(mac.path, 'setup', '--connector', 'safari');
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(({ connector }) => connector === 'safari', t.signal);
+  const visited = (count: number) =>
+    watch.prints(
+      ({ streams }) =>
+        Array.isArray(streams) &&
+        streams.some(
+          ({ stream, written }) =>
+            stream === 'historyVisits' && written === count,
+        ),
+      t.signal,
     );
-    const visits = cli(
-      mac.path,
-      'query',
-      'safari',
-      "SELECT count(*) AS n FROM history_visits WHERE visitedAt >= '2026-04-01'",
-      '--json',
-    );
-    assert.equal(JSON.parse(visits.stdout)[0].n, 3, visits.stderr);
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+
+  visit(history, '2026-04-01T00:00:00Z');
+  await visited(1);
+  visit(history, '2026-04-02T00:00:00Z', '2026-04-02T01:00:00Z');
+  await visited(2);
+  watch.process.signal('SIGTERM');
+  const ended = await watch.exited;
+
+  assert.equal(ended.signal, 'SIGTERM');
+  assert.ok(
+    watch.printed().every(({ status }) => status === 'succeeded'),
+    JSON.stringify(watch.printed()),
+  );
+  const visits = await cli(
+    mac.path,
+    'query',
+    'safari',
+    "SELECT count(*) AS n FROM history_visits WHERE visitedAt >= '2026-04-01'",
+    '--json',
+  );
+  assert.equal(JSON.parse(visits.stdout)[0].n, 3, visits.stderr);
 });
 
 test('a copy that fails is shown as the pass its sync history recorded, not as an error of the sync', async () => {
@@ -2767,11 +2696,11 @@ test('a copy that fails is shown as the pass its sync history recorded, not as a
     join(mac.path, 'Pictures/photos.json'),
     JSON.stringify([{ id: 'p1', title: 'Beach' }, 'not a photo']),
   );
-  cli(mac.path, 'setup', '--connector', 'photos');
+  await cli(mac.path, 'setup', '--connector', 'photos');
 
-  const synced = cli(mac.path, 'sync');
+  const synced = await cli(mac.path, 'sync');
 
-  assert.equal(synced.status, 1);
+  assert.equal(synced.exitCode, 1);
   const [pass] = lines(synced.stdout);
   assert.equal(pass.connector, 'photos');
   // The photo before the entry that is not one loaded.
@@ -2898,10 +2827,13 @@ export default class LibraryConnector extends Connector {
   await mkdir(join(mac.path, 'Pictures'));
   await writeFile(albums, JSON.stringify([{ id: 'a1' }]));
   await writeFile(photos, JSON.stringify([{ id: 'p1' }, 'not a photo']));
-  assert.equal(cli(mac.path, 'setup', '--connector', 'library').status, 0);
-  const status = () => {
-    const shown = cli(mac.path, 'status', '--json');
-    assert.equal(shown.status, 0, shown.stderr);
+  assert.equal(
+    (await cli(mac.path, 'setup', '--connector', 'library')).exitCode,
+    0,
+  );
+  const status = async () => {
+    const shown = await cli(mac.path, 'status', '--json');
+    assert.equal(shown.exitCode, 0, shown.stderr);
     const rows: ConnectorStatus[] = JSON.parse(shown.stdout);
     const row = rows.find(({ connector }) => connector === 'library');
     assert.ok(row, shown.stdout);
@@ -2911,54 +2843,46 @@ export default class LibraryConnector extends Connector {
     line.connector === 'library' &&
     Array.isArray(line.streams) &&
     line.streams.some((copy) => copy.stream === stream);
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints((line) => read(line, 'photos'), t.signal);
-    await watch.prints((line) => read(line, 'albums'), t.signal);
-    const before = watch.printed().length;
-    const since = (count: number) => watch.printed().slice(count);
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints((line) => read(line, 'photos'), t.signal);
+  await watch.prints((line) => read(line, 'albums'), t.signal);
+  const before = watch.printed().length;
+  const since = (count: number) => watch.printed().slice(count);
 
-    await writeFile(albums, JSON.stringify([{ id: 'a1' }, { id: 'a2' }]));
-    await watch.prints(
-      () => since(before).some((line) => read(line, 'albums')),
-      t.signal,
-    );
-    const later = since(before);
-    assert.ok(
-      later.every((line) => !read(line, 'photos')),
-      JSON.stringify(later),
-    );
-    assert.deepEqual(
-      later
-        .filter((line) => line.connector === 'library')
-        .map(({ status }) => status),
-      ['succeeded'],
-    );
-    const hidden = status();
-    assert.equal(hidden.state, 'partial', JSON.stringify(hidden));
-    assert.match(String(hidden.error), /photos/);
-    assert.match(
-      String(hidden.error),
-      /Each entry in photos\.json is an object/,
-    );
-    assert.doesNotMatch(String(hidden.error), /albums/);
+  await writeFile(albums, JSON.stringify([{ id: 'a1' }, { id: 'a2' }]));
+  await watch.prints(
+    () => since(before).some((line) => read(line, 'albums')),
+    t.signal,
+  );
+  const later = since(before);
+  assert.ok(
+    later.every((line) => !read(line, 'photos')),
+    JSON.stringify(later),
+  );
+  assert.deepEqual(
+    later
+      .filter((line) => line.connector === 'library')
+      .map(({ status }) => status),
+    ['succeeded'],
+  );
+  const hidden = await status();
+  assert.equal(hidden.state, 'partial', JSON.stringify(hidden));
+  assert.match(String(hidden.error), /photos/);
+  assert.match(String(hidden.error), /Each entry in photos\.json is an object/);
+  assert.doesNotMatch(String(hidden.error), /albums/);
 
-    const fixed = watch.printed().length;
-    await writeFile(photos, JSON.stringify([{ id: 'p1' }]));
-    await watch.prints(
-      () =>
-        since(fixed).some(
-          (line) => read(line, 'photos') && line.status === 'succeeded',
-        ),
-      t.signal,
-    );
-    const cleared = status();
-    assert.equal(cleared.state, 'succeeded', JSON.stringify(cleared));
-    assert.equal(cleared.error, null);
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+  const fixed = watch.printed().length;
+  await writeFile(photos, JSON.stringify([{ id: 'p1' }]));
+  await watch.prints(
+    () =>
+      since(fixed).some(
+        (line) => read(line, 'photos') && line.status === 'succeeded',
+      ),
+    t.signal,
+  );
+  const cleared = await status();
+  assert.equal(cleared.state, 'succeeded', JSON.stringify(cleared));
+  assert.equal(cleared.error, null);
 });
 
 test('a pass that fails with an error its sync history never recorded makes sync exit 1 naming it, though the error aggregates others', async () => {
@@ -2985,14 +2909,14 @@ test('a pass that fails with an error its sync history never recorded makes sync
       "    throw new AggregateError([new Error('no album')], 'Photos cannot say what it reads');",
     ),
   );
-  cli(mac.path, 'setup', '--connector', 'photos');
+  await cli(mac.path, 'setup', '--connector', 'photos');
 
-  const synced = cli(mac.path, 'sync');
-  const status = cli(mac.path, 'status', '--json');
+  const synced = await cli(mac.path, 'sync');
+  const status = await cli(mac.path, 'status', '--json');
 
-  assert.equal(synced.status, 1, synced.stdout);
+  assert.equal(synced.exitCode, 1, synced.stdout);
   assert.match(synced.stderr, /Photos cannot say what it reads/);
-  assert.equal(status.status, 0, status.stderr);
+  assert.equal(status.exitCode, 0, status.stderr);
   const [row] = JSON.parse(status.stdout);
   assert.equal(row.state, 'failed');
   assert.match(row.error, /^Photos cannot say what it reads/);
@@ -3003,20 +2927,22 @@ test('after a sync whose import can no longer write its database, status shows t
     parent: homes,
   });
   await withConnectors(mac.path);
-  cli(mac.path, 'setup', '--connector', 'photos');
-  cli(mac.path, 'sync');
-  const [{ database }] = JSON.parse(cli(mac.path, 'status', '--json').stdout);
+  await cli(mac.path, 'setup', '--connector', 'photos');
+  await cli(mac.path, 'sync');
+  const [{ database }] = JSON.parse(
+    (await cli(mac.path, 'status', '--json')).stdout,
+  );
   // As when a reader keeps the database busy past the timeout or the disk is
   // full: the import's sync history cannot install itself, so no pass begins
   // to record why.
   await chmod(database, 0o444);
 
-  const synced = cli(mac.path, 'sync');
-  const status = cli(mac.path, 'status', '--json');
+  const synced = await cli(mac.path, 'sync');
+  const status = await cli(mac.path, 'status', '--json');
 
-  assert.equal(synced.status, 1, synced.stdout);
+  assert.equal(synced.exitCode, 1, synced.stdout);
   assert.match(synced.stderr, /attempt to write a readonly database/);
-  assert.equal(status.status, 0, status.stderr);
+  assert.equal(status.exitCode, 0, status.stderr);
   const [photos] = JSON.parse(status.stdout);
   assert.equal(photos.state, 'failed');
   assert.match(photos.error, /^attempt to write a readonly database/);
@@ -3028,18 +2954,18 @@ test('a connector whose import fails before a pass can record it fails alone: th
   });
   await withNotes(mac.path);
   await withConnectors(mac.path);
-  cli(mac.path, 'setup', '--connector', 'photos', '--connector', 'notes');
-  cli(mac.path, 'sync');
-  const photos = JSON.parse(cli(mac.path, 'status', '--json').stdout).find(
-    ({ connector }: { connector: string }) => connector === 'photos',
-  );
+  await cli(mac.path, 'setup', '--connector', 'photos', '--connector', 'notes');
+  await cli(mac.path, 'sync');
+  const photos = JSON.parse(
+    (await cli(mac.path, 'status', '--json')).stdout,
+  ).find(({ connector }: { connector: string }) => connector === 'photos');
   // Photos' sync history cannot install itself, so no pass begins to record
   // why, as with a database another reader keeps busy.
   await chmod(photos.database, 0o444);
 
-  const synced = cli(mac.path, 'sync', '--json');
+  const synced = await cli(mac.path, 'sync', '--json');
 
-  assert.equal(synced.status, 1, synced.stdout);
+  assert.equal(synced.exitCode, 1, synced.stdout);
   assert.match(synced.stderr, /attempt to write a readonly database/);
   assert.deepEqual(
     lines(synced.stdout).map(({ connector, status }) => [connector, status]),
@@ -3053,39 +2979,41 @@ test('sync watch exits 1 and names the error when an import’s sync history can
   });
   const history = await withSafari(mac.path);
   await withConnectors(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari', '--connector', 'photos');
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints(({ connector }) => connector === 'safari', t.signal);
-    await watch.prints(({ connector }) => connector === 'photos', t.signal);
-    // No operation makes the history fail; a table dropped under it does.
-    {
-      using imported = openDatabase(
-        JSON.parse(cli(mac.path, 'status', '--json').stdout).find(
-          ({ connector }: { connector: string }) => connector === 'safari',
-        ).database,
-        { journal: new PersistentWriteAheadLog() },
-      );
-      imported.exec('DROP TABLE "_elt_extraction_coverage"');
-    }
-
-    visit(history, '2026-04-04T00:00:00Z');
-    const ended = await watch.exited;
-    assert.equal(ended.status, 1, ended.stdout);
-    assert.match(ended.stderr, /no such table: _elt_extraction_coverage/);
-    // The history could not record it, so status still has it once the
-    // watch is gone.
-    const status = cli(mac.path, 'status', '--json');
-    assert.equal(status.status, 0, status.stderr);
-    const safari = JSON.parse(status.stdout).find(
-      ({ connector }: { connector: string }) => connector === 'safari',
+  await cli(
+    mac.path,
+    'setup',
+    '--connector',
+    'safari',
+    '--connector',
+    'photos',
+  );
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(({ connector }) => connector === 'safari', t.signal);
+  await watch.prints(({ connector }) => connector === 'photos', t.signal);
+  // No operation makes the history fail; a table dropped under it does.
+  {
+    using imported = openDatabase(
+      JSON.parse((await cli(mac.path, 'status', '--json')).stdout).find(
+        ({ connector }: { connector: string }) => connector === 'safari',
+      ).database,
+      { journal: new PersistentWriteAheadLog() },
     );
-    assert.equal(safari.state, 'failed');
-    assert.match(safari.error, /no such table: _elt_extraction_coverage/);
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
+    imported.exec('DROP TABLE "_elt_extraction_coverage"');
   }
+
+  visit(history, '2026-04-04T00:00:00Z');
+  const ended = await watch.exited;
+  assert.equal(ended.exitCode, 1, ended.stdout);
+  assert.match(ended.stderr, /no such table: _elt_extraction_coverage/);
+  // The history could not record it, so status still has it once the
+  // watch is gone.
+  const status = await cli(mac.path, 'status', '--json');
+  assert.equal(status.exitCode, 0, status.stderr);
+  const safari = JSON.parse(status.stdout).find(
+    ({ connector }: { connector: string }) => connector === 'safari',
+  );
+  assert.equal(safari.state, 'failed');
+  assert.match(safari.error, /no such table: _elt_extraction_coverage/);
 });
 
 test('sync watch in a terminal says it watches between passes, and Ctrl-C stops it', async (t) => {
@@ -3093,7 +3021,7 @@ test('sync watch in a terminal says it watches between passes, and Ctrl-C stops 
     parent: homes,
   });
   await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
   const watch = terminal(t, mac.path, 'sync', 'watch');
   try {
     await watch.shows(' streams · ');
@@ -3131,36 +3059,26 @@ test('a sync watch started while a sync runs a pass of the connector waits for t
   const pictures = join(mac.path, 'Pictures/photos.json');
   await rm(pictures);
   spawnSync('/usr/bin/mkfifo', [pictures]);
-  cli(mac.path, 'setup', '--connector', 'photos');
-  const sync = started(mac.path, 'sync', '--json');
-  try {
-    await passRunning(mac.path, t.signal);
-    const watch = started(mac.path, 'sync', 'watch', '--json');
-    try {
-      await watch.prints(({ status }) => status === 'waiting', t.signal);
+  await cli(mac.path, 'setup', '--connector', 'photos');
+  await using sync = await started(mac.path, 'sync', '--json');
+  await passRunning(mac.path, t.signal);
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(({ status }) => status === 'waiting', t.signal);
 
-      await feed(pictures, JSON.stringify([{ id: 'p1', title: 'Beach' }]));
-      const synced = await sync.exited;
-      // The pipe is read again by the watch's own pass.
-      await feed(pictures, JSON.stringify([{ id: 'p2', title: 'Snow' }]));
-      await watch.prints(({ status }) => status === 'succeeded', t.signal);
-      assert.equal(synced.status, 0, synced.stderr);
-      assert.deepEqual(
-        watch.printed().map(({ connector, status }) => [connector, status]),
-        [
-          ['photos', 'waiting'],
-          ['photos', 'succeeded'],
-        ],
-      );
-      assert.equal(attempts(mac.path, 'photos'), 2);
-    } finally {
-      watch.child.kill('SIGKILL');
-      await watch.exited;
-    }
-  } finally {
-    sync.child.kill('SIGKILL');
-    await sync.exited;
-  }
+  await feed(pictures, JSON.stringify([{ id: 'p1', title: 'Beach' }]));
+  const synced = await sync.exited;
+  // The pipe is read again by the watch's own pass.
+  await feed(pictures, JSON.stringify([{ id: 'p2', title: 'Snow' }]));
+  await watch.prints(({ status }) => status === 'succeeded', t.signal);
+  assert.equal(synced.exitCode, 0, synced.stderr);
+  assert.deepEqual(
+    watch.printed().map(({ connector, status }) => [connector, status]),
+    [
+      ['photos', 'waiting'],
+      ['photos', 'succeeded'],
+    ],
+  );
+  assert.equal(await attempts(mac.path, 'photos'), 2);
 });
 
 // The user's call history, where callhistoryd keeps it under HOME: every table
@@ -3195,7 +3113,7 @@ test('call history syncs from where callhistoryd keeps it, and --since keeps the
   });
   withCallHistory(mac.path);
 
-  const setup = cli(
+  const setup = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -3203,15 +3121,15 @@ test('call history syncs from where callhistoryd keeps it, and --since keeps the
     '--since',
     '2026-09-01',
   );
-  const synced = cli(mac.path, 'sync');
-  const calls = cli(
+  const synced = await cli(mac.path, 'sync');
+  const calls = await cli(
     mac.path,
     'query',
     'call-history',
     'SELECT id, kind FROM calls',
     '--json',
   );
-  const participants = cli(
+  const participants = await cli(
     mac.path,
     'query',
     'call-history',
@@ -3219,8 +3137,8 @@ test('call history syncs from where callhistoryd keeps it, and --since keeps the
     '--json',
   );
 
-  assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  assert.equal(synced.exitCode, 0, synced.stdout + synced.stderr);
   assert.equal(lines(synced.stdout)[0].connector, 'call-history');
   assert.deepEqual(JSON.parse(calls.stdout), [
     { id: 'CALL-SEPTEMBER', kind: 'faceTimeAudio' },
@@ -3234,11 +3152,14 @@ test('call history with no store under HOME fails its sync saying it is not ther
   await using mac = await new TemporaryFiles().directory('cli-e2e-', {
     parent: homes,
   });
-  assert.equal(cli(mac.path, 'setup', '--connector', 'call-history').status, 0);
+  assert.equal(
+    (await cli(mac.path, 'setup', '--connector', 'call-history')).exitCode,
+    0,
+  );
 
-  const synced = cli(mac.path, 'sync');
+  const synced = await cli(mac.path, 'sync');
 
-  assert.equal(synced.status, 1);
+  assert.equal(synced.exitCode, 1);
   const [pass] = lines(synced.stdout);
   assert.equal(pass.connector, 'call-history');
   assert.equal(pass.status, 'failed');
@@ -3264,21 +3185,21 @@ test(
     });
     withCallHistory(mac.path);
     assert.equal(
-      cli(mac.path, 'setup', '--connector', 'call-history').status,
+      (await cli(mac.path, 'setup', '--connector', 'call-history')).exitCode,
       0,
     );
     using _withheld = withheld(
       join(mac.path, 'Library/Application Support/CallHistoryDB'),
     );
-    const synced = cli(mac.path, 'sync');
-    const status = cli(mac.path, 'status', '--json');
+    const synced = await cli(mac.path, 'sync');
+    const status = await cli(mac.path, 'status', '--json');
 
     // The CLI runs as a child of this test, so macOS charges it to the same
     // client as the test, which @zukhruf/tcc finds.
     const remedy = new FullDiskAccess().remedy(
       Client.responsibleFor(process.pid),
     );
-    assert.equal(synced.status, 1);
+    assert.equal(synced.exitCode, 1);
     const [pass] = lines(synced.stdout);
     assert.equal(pass.status, 'failed');
     assert.ok(pass.error.endsWith(`cannot be read. ${remedy}`), pass.error);
@@ -3351,7 +3272,7 @@ test('notification center syncs from where usernoted keeps it, and --since keeps
   });
   await withNotificationCenter(mac.path);
 
-  const setup = cli(
+  const setup = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -3359,8 +3280,8 @@ test('notification center syncs from where usernoted keeps it, and --since keeps
     '--since',
     '2026-10-01',
   );
-  const synced = cli(mac.path, 'sync');
-  const notifications = cli(
+  const synced = await cli(mac.path, 'sync');
+  const notifications = await cli(
     mac.path,
     'query',
     'notification-center',
@@ -3368,8 +3289,8 @@ test('notification center syncs from where usernoted keeps it, and --since keeps
     '--json',
   );
 
-  assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  assert.equal(synced.exitCode, 0, synced.stdout + synced.stderr);
   assert.equal(lines(synced.stdout)[0].connector, 'notification-center');
   assert.deepEqual(JSON.parse(notifications.stdout), [
     {
@@ -3451,45 +3372,40 @@ test('sync watch reads the files an import stores, with no command of its own', 
       'icon.png': hash('sha1', icon),
     }),
   );
-  const setup = cli(mac.path, 'setup', '--connector', 'wallet');
-  assert.equal(setup.status, 0, setup.stderr);
+  const setup = await cli(mac.path, 'setup', '--connector', 'wallet');
+  assert.equal(setup.exitCode, 0, setup.stderr);
 
-  const watch = started(mac.path, 'sync', 'watch', '--json');
-  try {
-    await watch.prints(({ connector }) => connector === 'wallet', t.signal);
-    // Reading the text is a step no host prints, so a reader asks for it.
-    const read = () =>
-      cli(
-        mac.path,
-        'query',
-        'wallet',
-        `SELECT i.name, t.status FROM pass_images i
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
+  await watch.prints(({ connector }) => connector === 'wallet', t.signal);
+  // Reading the text is a step no host prints, so a reader asks for it.
+  const read = () =>
+    cli(
+      mac.path,
+      'query',
+      'wallet',
+      `SELECT i.name, t.status FROM pass_images i
          JOIN attachment_text t ON t.ref = i.attachmentRef`,
-        '--json',
-      );
-
-    const found = await waitFor(
-      () => {
-        const answer = read();
-        assert.ok(
-          answer.status === 0 && answer.stdout.trim() !== '[]',
-          `no text was read:\n${answer.stdout}${answer.stderr}`,
-        );
-        return answer;
-      },
-      // Vision compiles its models on the first run of a new helper binary,
-      // which took 85 s here and up to about 195 s (VisionWorker in elt), so the
-      // wait sits above that and under the test's 240 s limit (#3427).
-      { signal: t.signal, interval: 1000 },
+      '--json',
     );
 
-    assert.deepEqual(JSON.parse(found.stdout), [
-      { name: 'icon', status: 'empty' },
-    ]);
-  } finally {
-    watch.child.kill('SIGKILL');
-    await watch.exited;
-  }
+  const found = await waitFor(
+    async () => {
+      const answer = await read();
+      assert.ok(
+        answer.exitCode === 0 && answer.stdout.trim() !== '[]',
+        `no text was read:\n${answer.stdout}${answer.stderr}`,
+      );
+      return answer;
+    },
+    // Vision compiles its models on the first run of a new helper binary,
+    // which took 85 s here and up to about 195 s (VisionWorker in elt), so the
+    // wait sits above that and under the test's 240 s limit (#3427).
+    { signal: t.signal, interval: 1000 },
+  );
+
+  assert.deepEqual(JSON.parse(found.stdout), [
+    { name: 'icon', status: 'empty' },
+  ]);
 });
 
 test('sync watch exits 1 with the pool’s message once a newer host deprecated the OCR pool of its files, and status shows no connection failure, so launchd starts it again on the newer code', async (t) => {
@@ -3513,8 +3429,8 @@ test('sync watch exits 1 with the pool’s message once a newer host deprecated 
     join(bundle, 'manifest.json'),
     JSON.stringify({ ...manifest, 'icon.png': hash('sha1', icon) }),
   );
-  const setup = cli(mac.path, 'setup', '--connector', 'wallet');
-  assert.equal(setup.status, 0, setup.stderr);
+  const setup = await cli(mac.path, 'setup', '--connector', 'wallet');
+  assert.equal(setup.exitCode, 0, setup.stderr);
   // A newer host started on this Mac: the pool store under HOME holds the
   // next revision of the OCR kind, as that host's Pool leaves it.
   const { name, revision, policy, retryLimit, expireInSeconds } = visionKind;
@@ -3535,25 +3451,25 @@ test('sync watch exits 1 with the pool’s message once a newer host deprecated 
     await newer.stats();
   }
 
-  const watch = started(mac.path, 'sync', 'watch', '--json');
+  await using watch = await started(mac.path, 'sync', 'watch', '--json');
   const exited = await Promise.race([
     watch.exited,
     new Promise<never>((_, reject) =>
       t.signal.addEventListener('abort', () => reject(t.signal.reason)),
     ),
-  ]).finally(() => watch.child.kill('SIGKILL'));
-  const status = cli(mac.path, 'status', '--json');
+  ]);
+  const status = await cli(mac.path, 'status', '--json');
 
   // The program shows the usage of the command after any error, so the
   // error is the first line of stderr.
   assert.deepEqual(
-    { status: exited.status, error: exited.stderr.split('\n')[0] },
+    { status: exited.exitCode, error: exited.stderr.split('\n')[0] },
     {
       status: 1,
       error: `error: Revision ${revision} of the kind ${name} is deprecated: the store holds revision ${revision + 1}. Update the host.`,
     },
   );
-  assert.equal(status.status, 0, status.stderr);
+  assert.equal(status.exitCode, 0, status.stderr);
   const rows: ConnectorStatus[] = JSON.parse(status.stdout);
   const wallet = rows.find(({ connector }) => connector === 'wallet');
   assert.deepEqual(
@@ -3568,16 +3484,16 @@ test('wallet syncs the passes where passd keeps them, with their fields', async 
   });
   withWallet(mac.path);
 
-  const setup = cli(mac.path, 'setup', '--connector', 'wallet');
-  const synced = cli(mac.path, 'sync');
-  const passes = cli(
+  const setup = await cli(mac.path, 'setup', '--connector', 'wallet');
+  const synced = await cli(mac.path, 'sync');
+  const passes = await cli(
     mac.path,
     'query',
     'wallet',
     'SELECT organizationName, style FROM passes',
     '--json',
   );
-  const fields = cli(
+  const fields = await cli(
     mac.path,
     'query',
     'wallet',
@@ -3585,8 +3501,8 @@ test('wallet syncs the passes where passd keeps them, with their fields', async 
     '--json',
   );
 
-  assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  assert.equal(synced.exitCode, 0, synced.stdout + synced.stderr);
   assert.equal(lines(synced.stdout)[0].connector, 'wallet');
   assert.deepEqual(JSON.parse(passes.stdout), [
     { organizationName: 'Example Air', style: 'boardingPass' },
@@ -3656,7 +3572,7 @@ test('slack syncs from the store the Slack app keeps, and --since keeps the mess
   });
   await withSlack(mac.path);
 
-  const setup = cli(
+  const setup = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -3664,8 +3580,8 @@ test('slack syncs from the store the Slack app keeps, and --since keeps the mess
     '--since',
     '2026-01-01',
   );
-  const synced = cli(mac.path, 'sync');
-  const messages = cli(
+  const synced = await cli(mac.path, 'sync');
+  const messages = await cli(
     mac.path,
     'query',
     'slack',
@@ -3673,8 +3589,8 @@ test('slack syncs from the store the Slack app keeps, and --since keeps the mess
     '--json',
   );
 
-  assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  assert.equal(synced.exitCode, 0, synced.stdout + synced.stderr);
   assert.equal(lines(synced.stdout)[0].connector, 'slack');
   assert.deepEqual(JSON.parse(messages.stdout), [
     {
@@ -3797,7 +3713,7 @@ test('dia loads its Chromium history and the tabs it archived into one import wi
   });
   await withDia(mac.path);
 
-  const setup = cli(
+  const setup = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -3805,24 +3721,24 @@ test('dia loads its Chromium history and the tabs it archived into one import wi
     '--collection',
     'Default',
   );
-  const synced = cli(mac.path, 'sync');
-  const status = cli(mac.path, 'status', '--json');
-  const tables = cli(mac.path, 'query', 'dia', '--tables', '--json');
-  const visits = cli(
+  const synced = await cli(mac.path, 'sync');
+  const status = await cli(mac.path, 'status', '--json');
+  const tables = await cli(mac.path, 'query', 'dia', '--tables', '--json');
+  const visits = await cli(
     mac.path,
     'query',
     'dia',
     'SELECT profileId, visitedAt FROM history_visits',
     '--json',
   );
-  const tabs = cli(
+  const tabs = await cli(
     mac.path,
     'query',
     'dia',
     'SELECT profileId, url, archivedAt FROM archived_tabs',
     '--json',
   );
-  const again = cli(mac.path, 'sync');
+  const again = await cli(mac.path, 'sync');
 
   // Each stream of the sync's lines for dia, with what it wrote and deleted.
   const passes = (stdout: string) =>
@@ -3832,8 +3748,8 @@ test('dia loads its Chromium history and the tabs it archived into one import wi
         .flatMap(({ streams }) => streams)
         .map(({ stream, written, deleted }) => [stream, [written, deleted]]),
     );
-  assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  assert.equal(synced.exitCode, 0, synced.stdout + synced.stderr);
   // One line for the import, though Dia's connector reads two sources.
   assert.deepEqual(
     lines(synced.stdout)
@@ -3892,7 +3808,7 @@ test('dia loads its Chromium history and the tabs it archived into one import wi
       'searchTerms succeeded',
     ],
   );
-  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.equal(again.exitCode, 0, again.stdout + again.stderr);
   assert.deepEqual(passes(again.stdout), {
     archivedTabs: [0, 0],
     bookmarks: [0, 0],
@@ -3914,11 +3830,11 @@ test('dia whose archive a Dia update left in a format the import does not know l
     'Library/Application Support/Dia/StorableAutoArchive.json',
   );
   await writeFile(archive, JSON.stringify({ version: 3, containers: [] }));
-  const setup = cli(mac.path, 'setup', '--connector', 'dia');
+  const setup = await cli(mac.path, 'setup', '--connector', 'dia');
 
-  const synced = cli(mac.path, 'sync');
-  const status = cli(mac.path, 'status', '--json');
-  const visits = cli(
+  const synced = await cli(mac.path, 'sync');
+  const status = await cli(mac.path, 'status', '--json');
+  const visits = await cli(
     mac.path,
     'query',
     'dia',
@@ -3926,8 +3842,8 @@ test('dia whose archive a Dia update left in a format the import does not know l
     '--json',
   );
 
-  assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(synced.status, 1, synced.stdout + synced.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  assert.equal(synced.exitCode, 1, synced.stdout + synced.stderr);
   // The sync's one line for the import says what status says: partial.
   assert.deepEqual(
     lines(synced.stdout)
@@ -4067,7 +3983,7 @@ test('teams syncs from the store the Teams app keeps, and --since keeps the mess
   });
   await withTeams(mac.path);
 
-  const setup = cli(
+  const setup = await cli(
     mac.path,
     'setup',
     '--connector',
@@ -4075,8 +3991,8 @@ test('teams syncs from the store the Teams app keeps, and --since keeps the mess
     '--since',
     '2026-09-01',
   );
-  const synced = cli(mac.path, 'sync');
-  const messages = cli(
+  const synced = await cli(mac.path, 'sync');
+  const messages = await cli(
     mac.path,
     'query',
     'teams',
@@ -4084,8 +4000,8 @@ test('teams syncs from the store the Teams app keeps, and --since keeps the mess
     '--json',
   );
 
-  assert.equal(setup.status, 0, setup.stderr);
-  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  assert.equal(synced.exitCode, 0, synced.stdout + synced.stderr);
   assert.equal(lines(synced.stdout)[0].connector, 'teams');
   assert.deepEqual(JSON.parse(messages.stdout), [
     {
@@ -4100,11 +4016,14 @@ test('teams with no store of the Teams app under HOME fails its sync saying it i
   await using mac = await new TemporaryFiles().directory('cli-e2e-', {
     parent: homes,
   });
-  assert.equal(cli(mac.path, 'setup', '--connector', 'teams').status, 0);
+  assert.equal(
+    (await cli(mac.path, 'setup', '--connector', 'teams')).exitCode,
+    0,
+  );
 
-  const synced = cli(mac.path, 'sync');
+  const synced = await cli(mac.path, 'sync');
 
-  assert.equal(synced.status, 1);
+  assert.equal(synced.exitCode, 1);
   const [pass] = lines(synced.stdout);
   assert.equal(pass.connector, 'teams');
   assert.equal(pass.status, 'failed');
@@ -4118,9 +4037,9 @@ test('teams options name the account by its organization’s domain, a team with
   });
   await withTeams(mac.path);
 
-  const listed = cli(mac.path, 'options', 'teams', '--json');
+  const listed = await cli(mac.path, 'options', 'teams', '--json');
 
-  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(listed.exitCode, 0, listed.stderr);
   assert.deepEqual(
     JSON.parse(listed.stdout).map(
       ({ title, options }: { title: string; options: { label: string }[] }) => [
@@ -4147,7 +4066,7 @@ test('a Mac copied to another home resumes its imports from their checkpoints, w
   await mkdir(before);
   await withNotes(before);
   withWallet(before);
-  const setup = cli(
+  const setup = await cli(
     before,
     'setup',
     '--connector',
@@ -4156,32 +4075,35 @@ test('a Mac copied to another home resumes its imports from their checkpoints, w
     'wallet',
     '--json',
   );
-  assert.equal(setup.status, 0, setup.stderr);
-  const first = cli(before, 'sync', '--json');
-  assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  const first = await cli(before, 'sync', '--json');
+  assert.equal(first.exitCode, 0, first.stdout + first.stderr);
 
   // Migration Assistant copies the home, the apps' stores and the imports
   // with it, to a Mac whose user has another name; the old Mac is gone.
   await cp(before, after, { recursive: true });
   await rm(before, { recursive: true });
-  const synced = cli(after, 'sync', '--json');
+  const synced = await cli(after, 'sync', '--json');
 
-  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  assert.equal(synced.exitCode, 0, synced.stdout + synced.stderr);
+  // The passes run at once, and each prints when it ends.
   assert.deepEqual(
-    lines(synced.stdout).map(({ connector, status, streams }) => ({
-      connector,
-      status,
-      changed: streams.filter(
-        ({ written, deleted }: { written: number; deleted: number }) =>
-          written + deleted > 0,
-      ),
-    })),
+    lines(synced.stdout)
+      .map(({ connector, status, streams }) => ({
+        connector,
+        status,
+        changed: streams.filter(
+          ({ written, deleted }: { written: number; deleted: number }) =>
+            written + deleted > 0,
+        ),
+      }))
+      .toSorted((a, b) => a.connector.localeCompare(b.connector)),
     [
       { connector: 'notes', status: 'succeeded', changed: [] },
       { connector: 'wallet', status: 'succeeded', changed: [] },
     ],
   );
-  const text = cli(
+  const text = await cli(
     after,
     'query',
     'notes',
@@ -4190,16 +4112,18 @@ test('a Mac copied to another home resumes its imports from their checkpoints, w
     '--json',
   );
   assert.deepEqual(JSON.parse(text.stdout), [{ content: 'attached words' }]);
-  const notes = JSON.parse(cli(after, 'status', '--json').stdout).find(
+  const notes = JSON.parse((await cli(after, 'status', '--json')).stdout).find(
     ({ connector }: { connector: string }) => connector === 'notes',
   );
   const [attachment] = JSON.parse(
-    cli(
-      after,
-      'query',
-      'notes',
-      'SELECT attachmentRef FROM attachments WHERE attachmentRef IS NOT NULL',
-      '--json',
+    (
+      await cli(
+        after,
+        'query',
+        'notes',
+        'SELECT attachmentRef FROM attachments WHERE attachmentRef IS NOT NULL',
+        '--json',
+      )
     ).stdout,
   );
   assert.equal(
@@ -4230,10 +4154,10 @@ async function reaches(
     'Library/Application Support/Context Compiler/Imports/sync-watch.log',
   );
   return waitFor(
-    () => {
-      const status = JSON.parse(cli(mac, 'status', '--json').stdout).find(
-        (status: { connector: string }) => status.connector === connector,
-      );
+    async () => {
+      const status = JSON.parse(
+        (await cli(mac, 'status', '--json')).stdout,
+      ).find((status: { connector: string }) => status.connector === connector);
       assert.equal(
         status?.state,
         state,
@@ -4253,15 +4177,17 @@ async function holdsAprilVisits(
   signal: AbortSignal,
 ): Promise<void> {
   await waitFor(
-    () =>
+    async () =>
       assert.equal(
         JSON.parse(
-          cli(
-            mac,
-            'query',
-            'safari',
-            "SELECT count(*) AS n FROM history_visits WHERE visitedAt LIKE '2026-04-%'",
-            '--json',
+          (
+            await cli(
+              mac,
+              'query',
+              'safari',
+              "SELECT count(*) AS n FROM history_visits WHERE visitedAt LIKE '2026-04-%'",
+              '--json',
+            )
           ).stdout,
         )[0].n,
         count,
@@ -4306,7 +4232,7 @@ test(
   async (t) => {
     await using mac = await fixedMac(t.name);
     withCallHistory(mac.path);
-    cli(mac.path, 'setup', '--connector', 'call-history');
+    await cli(mac.path, 'setup', '--connector', 'call-history');
     using _withheld = withheld(
       join(mac.path, 'Library/Application Support/CallHistoryDB'),
     );
@@ -4315,13 +4241,13 @@ test(
     const node = join(mac.path, 'node');
     await cp(process.execPath, node, { mode: constants.COPYFILE_FICLONE });
     try {
-      const start = spawnSync(node, [entry, 'sync', 'watch', 'start'], {
+      const start = await new Command(node, [entry, 'sync', 'watch', 'start'], {
         cwd: mac.path,
         env: { ...process.env, HOME: mac.path },
-        encoding: 'utf8',
-      });
+        clock: globalThis,
+      }).run();
 
-      assert.equal(start.status, 0, start.stderr);
+      assert.equal(start.exitCode, 0, start.stderr);
       const { error } = await reaches(
         mac.path,
         'call-history',
@@ -4333,7 +4259,7 @@ test(
         String(error),
       );
     } finally {
-      cli(mac.path, 'sync', 'watch', 'stop');
+      await cli(mac.path, 'sync', 'watch', 'stop');
     }
   },
 );
@@ -4341,9 +4267,9 @@ test(
 test('a background watch whose process is killed comes back and loads what changed meanwhile', async (t) => {
   await using mac = await fixedMac(t.name);
   const history = await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
   try {
-    cli(mac.path, 'sync', 'watch', 'start');
+    await cli(mac.path, 'sync', 'watch', 'start');
     await reaches(mac.path, 'safari', 'succeeded', t.signal);
     const watching = await jobProcess(mac.path);
     assert.ok(watching !== undefined, 'launchd runs no process for the job');
@@ -4353,45 +4279,45 @@ test('a background watch whose process is killed comes back and loads what chang
 
     await holdsAprilVisits(mac.path, 1, t.signal);
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
   }
 });
 
 test('sync watch start with no connector set up loads the job, which waits for a setup', async (t) => {
   await using mac = await fixedMac(t.name);
   try {
-    const start = cli(mac.path, 'sync', 'watch', 'start');
+    const start = await cli(mac.path, 'sync', 'watch', 'start');
 
-    assert.equal(start.status, 0, start.stderr);
+    assert.equal(start.exitCode, 0, start.stderr);
     assert.equal(readdirSync(join(mac.path, 'Library/LaunchAgents')).length, 1);
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
   }
 });
 
 test('after sync watch stop a sync runs its own pass again, and nothing is left for launchd to start at login', async (t) => {
   await using mac = await fixedMac(t.name);
   await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
   try {
-    cli(mac.path, 'sync', 'watch', 'start');
+    await cli(mac.path, 'sync', 'watch', 'start');
     await reaches(mac.path, 'safari', 'succeeded', t.signal);
-    const watched = cli(mac.path, 'sync', '--json');
+    const watched = await cli(mac.path, 'sync', '--json');
 
-    const stopped = cli(mac.path, 'sync', 'watch', 'stop');
+    const stopped = await cli(mac.path, 'sync', 'watch', 'stop');
 
-    assert.equal(stopped.status, 0, stopped.stderr);
+    assert.equal(stopped.exitCode, 0, stopped.stderr);
     assert.deepEqual(lines(watched.stdout), [
       { connector: 'safari', status: 'watched' },
     ]);
-    const synced = cli(mac.path, 'sync', '--json');
+    const synced = await cli(mac.path, 'sync', '--json');
     assert.deepEqual(
       lines(synced.stdout).map(({ connector, status }) => [connector, status]),
       [['safari', 'succeeded']],
     );
     assert.deepEqual(readdirSync(join(mac.path, 'Library/LaunchAgents')), []);
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
   }
 });
 
@@ -4400,21 +4326,21 @@ test("a background watch started for one store keeps loading that store's change
   await using other = await fixedMac(`${t.name} (other store)`);
   const history = await withSafari(mac.path);
   await withSafari(other.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
-  cli(other.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(other.path, 'setup', '--connector', 'safari');
   try {
-    cli(mac.path, 'sync', 'watch', 'start');
+    await cli(mac.path, 'sync', 'watch', 'start');
     await reaches(mac.path, 'safari', 'succeeded', t.signal);
 
-    const start = cli(other.path, 'sync', 'watch', 'start');
+    const start = await cli(other.path, 'sync', 'watch', 'start');
 
-    assert.equal(start.status, 0, start.stderr);
+    assert.equal(start.exitCode, 0, start.stderr);
     await reaches(other.path, 'safari', 'succeeded', t.signal);
     visit(history, '2026-04-03T00:00:00Z');
     await holdsAprilVisits(mac.path, 1, t.signal);
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
-    cli(other.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(other.path, 'sync', 'watch', 'stop');
   }
 });
 
@@ -4422,29 +4348,38 @@ test('sync watch start loads every connector that is set up and then each change
   await using mac = await fixedMac(t.name);
   const history = await withSafari(mac.path);
   await withConnectors(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari', '--connector', 'photos');
+  await cli(
+    mac.path,
+    'setup',
+    '--connector',
+    'safari',
+    '--connector',
+    'photos',
+  );
   try {
-    const start = cli(mac.path, 'sync', 'watch', 'start');
+    const start = await cli(mac.path, 'sync', 'watch', 'start');
 
-    assert.equal(start.status, 0, start.stderr);
+    assert.equal(start.exitCode, 0, start.stderr);
     await reaches(mac.path, 'safari', 'succeeded', t.signal);
     await reaches(mac.path, 'photos', 'succeeded', t.signal);
     visit(history, '2026-04-04T00:00:00Z');
     await holdsAprilVisits(mac.path, 1, t.signal);
     assert.deepEqual(
       JSON.parse(
-        cli(
-          mac.path,
-          'query',
-          'photos',
-          'SELECT id FROM photos ORDER BY id',
-          '--json',
+        (
+          await cli(
+            mac.path,
+            'query',
+            'photos',
+            'SELECT id FROM photos ORDER BY id',
+            '--json',
+          )
         ).stdout,
       ),
       [{ id: 'p1' }, { id: 'p2' }],
     );
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
   }
 });
 
@@ -4452,61 +4387,68 @@ test('a sync watch start, after a setup added a connector, keeps the watch, whic
   await using mac = await fixedMac(t.name);
   const history = await withSafari(mac.path);
   await withConnectors(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
   try {
-    cli(mac.path, 'sync', 'watch', 'start');
+    await cli(mac.path, 'sync', 'watch', 'start');
     await reaches(mac.path, 'safari', 'succeeded', t.signal);
-    cli(mac.path, 'setup', '--connector', 'safari', '--connector', 'photos');
+    await cli(
+      mac.path,
+      'setup',
+      '--connector',
+      'safari',
+      '--connector',
+      'photos',
+    );
 
-    const again = cli(mac.path, 'sync', 'watch', 'start');
+    const again = await cli(mac.path, 'sync', 'watch', 'start');
 
-    assert.equal(again.status, 0, again.stderr);
+    assert.equal(again.exitCode, 0, again.stderr);
     await reaches(mac.path, 'photos', 'succeeded', t.signal);
     visit(history, '2026-04-05T00:00:00Z');
     await holdsAprilVisits(mac.path, 1, t.signal);
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
   }
 });
 
 test('a second sync watch start with nothing changed keeps the watch launchd runs', async (t) => {
   await using mac = await fixedMac(t.name);
   await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
   try {
-    cli(mac.path, 'sync', 'watch', 'start');
+    await cli(mac.path, 'sync', 'watch', 'start');
     await reaches(mac.path, 'safari', 'succeeded', t.signal);
     const watching = await jobProcess(mac.path);
     assert.ok(watching !== undefined, 'launchd runs no process for the job');
 
-    const again = cli(mac.path, 'sync', 'watch', 'start');
+    const again = await cli(mac.path, 'sync', 'watch', 'start');
 
-    assert.equal(again.status, 0, again.stderr);
+    assert.equal(again.exitCode, 0, again.stderr);
     assert.equal(await jobProcess(mac.path), watching);
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
   }
 });
 
 test('sync watch restart ends the process of the watch and launchd runs a new one, as after the user gives its node access', async (t) => {
   await using mac = await fixedMac(t.name);
   const history = await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
   try {
-    cli(mac.path, 'sync', 'watch', 'start');
+    await cli(mac.path, 'sync', 'watch', 'start');
     await reaches(mac.path, 'safari', 'succeeded', t.signal);
     const watching = await jobProcess(mac.path);
     assert.ok(watching !== undefined, 'launchd runs no process for the job');
 
-    const restarted = cli(mac.path, 'sync', 'watch', 'restart');
+    const restarted = await cli(mac.path, 'sync', 'watch', 'restart');
 
-    assert.equal(restarted.status, 0, restarted.stderr);
+    assert.equal(restarted.exitCode, 0, restarted.stderr);
     const now = await jobProcess(mac.path);
     assert.ok(now !== undefined && now !== watching, `pid ${now}`);
     visit(history, '2026-04-06T00:00:00Z');
     await holdsAprilVisits(mac.path, 1, t.signal);
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
   }
 });
 
@@ -4515,9 +4457,9 @@ test('sync watch restart with no watch started fails, tells the user to run sync
     parent: homes,
   });
 
-  const restarted = cli(mac.path, 'sync', 'watch', 'restart');
+  const restarted = await cli(mac.path, 'sync', 'watch', 'restart');
 
-  assert.equal(restarted.status, 1);
+  assert.equal(restarted.exitCode, 1);
   assert.ok(
     restarted.stderr.includes('Run sync watch start.'),
     restarted.stderr,
@@ -4528,9 +4470,14 @@ test('sync watch restart with no watch started fails, tells the user to run sync
 test('sync watch start gives the job only HOME, not a Google client in the environment', async (t) => {
   await using mac = await fixedMac(t.name);
   try {
-    const start = withGoogleEnvironment(mac.path, 'sync', 'watch', 'start');
+    const start = await withGoogleEnvironment(
+      mac.path,
+      'sync',
+      'watch',
+      'start',
+    );
 
-    assert.equal(start.status, 0, start.stderr);
+    assert.equal(start.exitCode, 0, start.stderr);
     const [plist] = readdirSync(join(mac.path, 'Library/LaunchAgents'));
     const job = JSON.parse(
       spawnSync(
@@ -4547,24 +4494,24 @@ test('sync watch start gives the job only HOME, not a Google client in the envir
     );
     assert.deepEqual(job.EnvironmentVariables, { HOME: mac.path });
   } finally {
-    withGoogleEnvironment(mac.path, 'sync', 'watch', 'stop');
+    await withGoogleEnvironment(mac.path, 'sync', 'watch', 'stop');
   }
 });
 
 test('a background watch runs under the node that started it, the one the user gives access to', async (t) => {
   await using mac = await fixedMac(t.name);
   await withSafari(mac.path);
-  cli(mac.path, 'setup', '--connector', 'safari');
+  await cli(mac.path, 'setup', '--connector', 'safari');
   // Another node than the one this test runs under: the same program at its
   // own path.
   const node = join(mac.path, 'node');
   await cp(process.execPath, node, { mode: constants.COPYFILE_FICLONE });
   try {
-    const start = spawnSync(node, [entry, 'sync', 'watch', 'start'], {
+    const start = await new Command(node, [entry, 'sync', 'watch', 'start'], {
       cwd: mac.path,
       env: { ...process.env, HOME: mac.path },
-      encoding: 'utf8',
-    });
+      clock: globalThis,
+    }).run();
     await reaches(mac.path, 'safari', 'succeeded', t.signal);
 
     const watching = await jobProcess(mac.path);
@@ -4578,6 +4525,6 @@ test('a background watch runs under the node that started it, the one the user g
     assert.equal(stdout.trim(), node);
     assert.equal(JSON.parse(start.stdout).node, node);
   } finally {
-    cli(mac.path, 'sync', 'watch', 'stop');
+    await cli(mac.path, 'sync', 'watch', 'stop');
   }
 });

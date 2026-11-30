@@ -3,20 +3,22 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { BackgroundService, ChangeWatcher } from '@zukhruf/async';
+import { ConsumerGroup } from '@zukhruf/checkpoint';
+import { SqliteCheckpointStore } from '@zukhruf/checkpoint/sqlite';
 import {
   Baseline,
   type ChangeEvent,
   Changefeed,
-  PositionFile,
 } from '@zukhruf/sqlite-changefeed';
 import { DataVersion } from '@zukhruf/sqlite-data-version';
+import { open } from '@zukhruf/sqlite-open';
 
 import { isReserved } from '@eltjs/elt-sqlite';
 
 import type { Warehouse } from './warehouse.ts';
 
 // Own subscriptions, not change detection: the native feed owns snapshots,
-// polling, positions and the acknowledgement of each accepted batch.
+// polling and the checkpoint; a batch is committed once accept took it.
 export async function followWarehouse(
   warehouse: Warehouse,
   directory: string,
@@ -46,25 +48,29 @@ export async function followWarehouse(
     }
     for (const [key, source] of selected) {
       if (sources.has(key)) continue;
-      const position = join(directory, `${hash('sha256', key)}.sqlite`);
+      const checkpoints = join(directory, `${hash('sha256', key)}.sqlite`);
       const worker = BackgroundService.start(async (watching) => {
+        using database = open(checkpoints);
         // A notice is about a change, not about the rows that were there
         // before Ambient first ran: the first pass is a baseline.
         using feed = new Changefeed(source.database, {
-          position: new PositionFile(position),
+          checkpoints: new ConsumerGroup(
+            'ambient',
+            new SqliteCheckpointStore({ database }),
+          ),
+          stream: source.name,
           start: new Baseline(),
         });
-        for await (const changes of feed.watch({
+        for await (const batch of feed.watch({
           interval: 1000,
           signal: watching,
           clock: globalThis,
         })) {
           // elt's own tables (sync history, coverage, descriptions, file
           // chunks) record the pipeline, not the user's data.
-          const data = changes.events.filter(
-            (change) => !isReserved(change.table),
-          );
+          const data = batch.filter((change) => !isReserved(change.table));
           if (data.length > 0) await accept(source.name, data);
+          await feed.commit();
         }
       });
       void worker.ended.catch(failure.reject);

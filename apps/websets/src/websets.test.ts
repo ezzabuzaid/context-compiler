@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 import { z } from 'zod';
 
 // A page with its content type, or a page that never answers, so the pass
@@ -350,6 +350,9 @@ type Holds = (seen: {
 const apiKey = 'sk_websets_test';
 const secondKey = 'sk_websets_second';
 
+// The line in which the app says where its API is.
+const apiLine = /^API on (http:\/\/localhost:\d+)$/u;
+
 // The running app as a test calls it: its API, with a consumer's key unless
 // the call gives another or none, and a wait that ends two seconds after the
 // app's last line once holds is true, so what the last answer causes is
@@ -369,8 +372,8 @@ type Serving = {
 // Runs the app with its files in the data folder until the test's calls to
 // its API end, then stops it as Ctrl-C does. A run that stops first, at the
 // test's limit, fails the test, as does a failed call or a model request
-// that the test did not plan. Gives each model request and the URLs that
-// the app requested.
+// that the test did not plan. The app is ready once it says where its API
+// is. Gives each model request and the URLs that the app requested.
 async function running(
   data: string,
   {
@@ -387,11 +390,10 @@ async function running(
   await writeFile(setup, internet(planned));
   await writeFile(join(folder.path, 'auth.json'), codexLogin, { mode: 0o600 });
   const ended = new AbortController();
-  const app = spawn(
+  await using app = await new Command(
     process.execPath,
     ['--expose-gc', '--import', setup, join(import.meta.dirname, 'main.ts')],
     {
-      stdio: ['ignore', 'pipe', 'pipe'],
       // Only what the app needs, and none of the developer's logins:
       // XDG_DATA_HOME, the test's own folder, holds the app's files,
       // CODEX_HOME holds the test's ChatGPT login, which the Codex provider
@@ -408,16 +410,18 @@ async function running(
         NODE_OPTIONS: process.env.NODE_OPTIONS,
         WRITE_TEST_MUTANT: process.env.WRITE_TEST_MUTANT,
       },
+      clock: globalThis,
     },
-  );
-  // SIGINT when the calls end, as Ctrl-C stops the app, and another at the
-  // deadline, as a second Ctrl-C ends a stop that hangs.
-  for (const stop of [ended.signal, deadline]) {
-    stop.addEventListener('abort', () => app.kill('SIGINT'), { once: true });
-  }
-  const exited = new Promise<NodeJS.Signals | null>((resolve, reject) => {
-    app.once('exit', (_, signal) => resolve(signal));
-    app.once('error', reject);
+  ).start({
+    stdin: 'ignore',
+    stderr: 'stream',
+    ready: { line: apiLine },
+    signal: deadline,
+  });
+  // SIGINT when the calls end, as Ctrl-C stops the app; the deadline stops
+  // a stop that hangs.
+  ended.signal.addEventListener('abort', () => app.signal('SIGINT'), {
+    once: true,
   });
   const seen: {
     lines: string[];
@@ -485,28 +489,32 @@ async function running(
         ended.abort();
       },
     );
-  createInterface({ input: app.stdout }).on('line', (line) => {
-    // The API's address is not one of the app's lines.
-    const api = /^API on (http:\/\/localhost:\d+)$/u.exec(line)?.[1];
-    if (api === undefined) seen.lines.push(line);
-    else void serve(api);
-    check();
-  });
-  createInterface({ input: app.stderr }).on('line', (line) => {
-    const [kind] = line.split(' ', 1);
-    const rest = line.slice(`${kind} `.length);
-    if (kind === 'request') seen.requests.push(rest);
-    else if (kind === 'evaluation')
-      seen.evaluated.push(askedSchema.parse(JSON.parse(rest)));
-    else if (kind === 'field')
-      seen.read.push(readSchema.parse(JSON.parse(rest)));
-    else if (kind === 'search')
-      seen.searched.push(searchedSchema.parse(JSON.parse(rest)));
-    else if (kind === 'unplanned') unplanned.push(line);
-    else errors.push(line);
-    check();
-  });
-  const signal = await exited;
+  const stdout = (async () => {
+    for await (const line of app.lines()) {
+      // The API's address is not one of the app's lines.
+      const api = apiLine.exec(line)?.[1];
+      if (api === undefined) seen.lines.push(line);
+      else void serve(api);
+      check();
+    }
+  })();
+  const stderr = (async () => {
+    for await (const line of createInterface({ input: app.stderr })) {
+      const [kind] = line.split(' ', 1);
+      const rest = line.slice(`${kind} `.length);
+      if (kind === 'request') seen.requests.push(rest);
+      else if (kind === 'evaluation')
+        seen.evaluated.push(askedSchema.parse(JSON.parse(rest)));
+      else if (kind === 'field')
+        seen.read.push(readSchema.parse(JSON.parse(rest)));
+      else if (kind === 'search')
+        seen.searched.push(searchedSchema.parse(JSON.parse(rest)));
+      else if (kind === 'unplanned') unplanned.push(line);
+      else errors.push(line);
+      check();
+    }
+  })();
+  const [end] = await Promise.all([app.ended, stdout, stderr]);
   for (const wait of waits) clearTimeout(wait.timer);
   if (calls.state === 'waiting')
     assert.fail(
@@ -520,11 +528,11 @@ async function running(
   if (typeof calls.state === 'object') throw calls.state.error;
   assert.deepEqual(unplanned, [], errors.join('\n'));
   // The first SIGINT stops the app, and it dies by it, as a shell and a
-  // container expect, not only when the harness sends another at its
-  // deadline (#3929).
+  // container expect, not only when the harness stops it at its deadline
+  // (#3929).
   assert.deepEqual(
-    { signal, beforeTheDeadline: !deadline.aborted },
-    { signal: 'SIGINT', beforeTheDeadline: true },
+    { end, beforeTheDeadline: !deadline.aborted },
+    { end: { signal: 'SIGINT' }, beforeTheDeadline: true },
     errors.join('\n'),
   );
   return seen;

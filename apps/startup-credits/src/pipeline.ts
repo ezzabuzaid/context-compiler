@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
   ComputedDataset,
-  SQLiteCheckpointStore,
   SQLiteDestination,
   SQLiteSyncHistory,
   View,
@@ -187,9 +186,6 @@ export default new Pipeline({
       name: 'lists',
       source,
       destination,
-      checkpoints: new SQLiteCheckpointStore({
-        path: join(directory, 'checkpoints.sqlite'),
-      }),
       steps: [
         new Copy(catalog.get('program_pages'), pages, {
           id: 'lists:program_pages',

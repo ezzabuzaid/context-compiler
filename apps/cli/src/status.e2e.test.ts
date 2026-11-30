@@ -4,30 +4,30 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 
 import type { ConnectorStatus } from './imports.ts';
 
 const entry = join(import.meta.dirname, '../dist/main.js');
 
-test('status lists disabled connectors and keeps configuration separate from sync state', async () => {
+test('status lists disabled connectors and keeps configuration separate from sync state', async (t) => {
   // Keep the shared store's Unix socket within macOS's 103-byte path limit.
   await using scratch = await new TemporaryFiles().directory('cli-status-', {
     parent: '/tmp',
   });
   const cli = (...args: string[]) =>
-    spawnSync(process.execPath, [entry, ...args], {
+    new Command(process.execPath, [entry, ...args], {
       cwd: scratch.path,
       env: { ...process.env, HOME: scratch.path },
-      encoding: 'utf8',
-      timeout: 10_000,
-    });
-  const status = (): ConnectorStatus[] => {
-    const result = cli('status', '--json');
-    assert.equal(result.status, 0, result.stderr);
+      clock: globalThis,
+    }).run({ signal: t.signal });
+  const status = async (): Promise<ConnectorStatus[]> => {
+    const result = await cli('status', '--json');
+    assert.equal(result.exitCode, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
 
-  const initial = status();
+  const initial = await status();
   assert.ok(initial.some(({ connector }) => connector === 'notes'));
   assert.ok(initial.some(({ connector }) => connector === 'calendar'));
   assert.equal(
@@ -46,9 +46,9 @@ test('status lists disabled connectors and keeps configuration separate from syn
     assert.deepEqual(row.streams, []);
   }
 
-  const setup = cli('setup', '--connector', 'notes', '--no-attachments');
-  assert.equal(setup.status, 0, setup.stderr);
-  const selected = status();
+  const setup = await cli('setup', '--connector', 'notes', '--no-attachments');
+  assert.equal(setup.exitCode, 0, setup.stderr);
+  const selected = await status();
   assert.equal(selected.length, initial.length);
   assert.deepEqual(
     selected
@@ -80,9 +80,14 @@ test('status lists disabled connectors and keeps configuration separate from syn
   assert.match(rendered.stdout, /Notes\s+enabled\s+never/);
   assert.match(rendered.stdout, /Calendar\s+disabled\s+—/);
 
-  const replaced = cli('setup', '--connector', 'contacts', '--no-attachments');
-  assert.equal(replaced.status, 0, replaced.stderr);
-  const changed = status();
+  const replaced = await cli(
+    'setup',
+    '--connector',
+    'contacts',
+    '--no-attachments',
+  );
+  assert.equal(replaced.exitCode, 0, replaced.stderr);
+  const changed = await status();
   assert.equal(changed.length, initial.length);
   assert.deepEqual(
     changed

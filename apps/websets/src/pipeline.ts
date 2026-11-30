@@ -1,9 +1,6 @@
-import { join } from 'node:path';
-
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
   ComputedDataset,
-  SQLiteCheckpointStore,
   SQLiteDestination,
   SQLiteSyncHistory,
   View,
@@ -19,7 +16,6 @@ import { WebSource, webInput } from '@eltjs/source-web-pages/web-source';
 import { WebStream } from '@eltjs/source-web-pages/web-stream';
 
 import { DefinitionsSource } from './definitions/definitions-source.ts';
-import directory from './directory.ts';
 import { Evaluation } from './rules/evaluation.ts';
 import { FieldValue } from './rules/field.ts';
 import store, { type Crawled, storePath } from './store.ts';
@@ -30,9 +26,6 @@ const destination = new SQLiteDestination({ path: warehousePath });
 // One process runs the passes, so a pass left running belongs to one that
 // stopped.
 const history = new SQLiteSyncHistory({ soleWriter: true });
-const checkpoints = new SQLiteCheckpointStore({
-  path: join(directory, 'checkpoints.sqlite'),
-});
 
 // The starting URLs of a dataset that are pages: those that it gives and
 // those that its search found.
@@ -237,7 +230,6 @@ export default async function pipeline() {
         name: 'web',
         source,
         destination,
-        checkpoints,
         steps: tables.map(
           (table) =>
             new Copy(catalog.get(table), destination.table(table), {
@@ -253,7 +245,6 @@ export default async function pipeline() {
         name: 'definitions',
         source: definitions,
         destination,
-        checkpoints,
         steps: [
           definitions.criteria,
           definitions.fields,

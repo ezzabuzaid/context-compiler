@@ -1,11 +1,7 @@
 import { join } from 'node:path';
 
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
-import {
-  SQLiteCheckpointStore,
-  SQLiteDestination,
-  SQLiteSyncHistory,
-} from '@eltjs/elt-sqlite';
+import { SQLiteDestination, SQLiteSyncHistory } from '@eltjs/elt-sqlite';
 import { ListingReader, PaginationReader } from '@eltjs/sdk-web-crawler';
 import { ArticleExtractor } from '@eltjs/source-web-pages/article-extractor';
 import { WebSource } from '@eltjs/source-web-pages/web-source';
@@ -45,9 +41,6 @@ export default new Pipeline({
       name: 'anthropic',
       source,
       destination,
-      checkpoints: new SQLiteCheckpointStore({
-        path: join(directory, 'checkpoints.sqlite'),
-      }),
       steps: [
         new Copy(
           (await source.discover()).get('news'),
