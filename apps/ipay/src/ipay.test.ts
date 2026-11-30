@@ -796,18 +796,15 @@ async function running(
     {
       // Only what ipay needs, and none of the developer's logins: PATH; HOME,
       // the test's own, which holds Context Compiler's files and ipay's;
-      // CODEX_HOME with the test's ChatGPT login. NODE_OPTIONS and
-      // WRITE_TEST_MUTANT are what the write-test skill's mutate.mjs sets for
-      // the processes of a proof: NODE_OPTIONS imports its mutant hook and
-      // WRITE_TEST_MUTANT holds the mutant's edits, so a mutant of ipay's
-      // code loads into ipay too. A test run outside a proof has no
-      // WRITE_TEST_MUTANT, and an unset variable is not passed.
+      // CODEX_HOME with the test's ChatGPT login. NODE_OPTIONS carries the
+      // test run's instrumentation, such as the --import carrier of a
+      // write-test mutation proof, so a mutant of ipay's code loads into ipay
+      // too; an unset variable is not passed.
       env: {
         PATH: process.env.PATH,
         HOME: home,
         CODEX_HOME: folder.path,
         NODE_OPTIONS: process.env.NODE_OPTIONS,
-        WRITE_TEST_MUTANT: process.env.WRITE_TEST_MUTANT,
         // The key ipay sends OpenRouter, as a user exports it.
         OPENROUTER_API_KEY:
           plan.openRouterKey === null
