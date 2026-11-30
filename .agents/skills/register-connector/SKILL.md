@@ -43,7 +43,7 @@ Paths are relative to the repository root. The _source_ is the elt package that 
 
 ## Done when
 
-- `npx nx run cli:start -- setup --connector <name>` and `npx nx run cli:start -- sync --connector <name>` import the real app's data on this Mac. Inspect the import with `npx nx run cli:start -- query <name> --tables` and one `query <name> "<sql>"`.
+- A `setup` that names every connector already selected plus `--connector <name>` (read `status --json` first: `setup` replaces the whole selection, see the `run-context-compiler` skill), then `npx nx run cli:start -- sync --connector <name>`, import the real app's data on this Mac. Inspect the import with `npx nx run cli:start -- query <name> --tables` and one `query <name> "<sql>"`.
 - A second `sync` with no changes in the app behaves as the source's sync strategy promises: a snapshot stream writes nothing.
 - Typecheck and tests pass for the connector, `connector-manifest` and `cli`.
 - Each gotcha above is checked against the diff.
