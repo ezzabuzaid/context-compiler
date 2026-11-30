@@ -320,10 +320,9 @@ async function running(
   // Only what the app needs, and none of the developer's logins:
   // XDG_DATA_HOME, the test's own folder, holds the app's files, CODEX_HOME
   // holds the test's ChatGPT login, which the Codex provider reads, and the
-  // decision model sends OPENROUTER_API_KEY. NODE_OPTIONS and
-  // WRITE_TEST_MUTANT are what the write-test skill's mutate.mjs sets for the
-  // processes of a proof, as in ipay's test; a run outside a proof has
-  // neither, and an unset variable is not passed.
+  // decision model sends OPENROUTER_API_KEY. NODE_OPTIONS carries the test
+  // run's instrumentation, such as the --import carrier of a write-test
+  // mutation proof, as in ipay's test; an unset variable is not passed.
   await using app = await new Command(
     process.execPath,
     ['--import', setup, join(import.meta.dirname, 'main.ts')],
@@ -333,7 +332,6 @@ async function running(
         CODEX_HOME: folder.path,
         OPENROUTER_API_KEY: openRouterKey,
         NODE_OPTIONS: process.env.NODE_OPTIONS,
-        WRITE_TEST_MUTANT: process.env.WRITE_TEST_MUTANT,
       },
       clock: globalThis,
     },

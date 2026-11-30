@@ -398,17 +398,15 @@ async function running(
       // XDG_DATA_HOME, the test's own folder, holds the app's files,
       // CODEX_HOME holds the test's ChatGPT login, which the Codex provider
       // reads, and the API takes the consumers' keys on any free port.
-      // NODE_OPTIONS and WRITE_TEST_MUTANT are what the write-test skill's
-      // mutate.mjs sets for the processes of a proof, so a mutant of the
-      // app's code loads into the app too; a test run outside a proof has no
-      // WRITE_TEST_MUTANT, and an unset variable is not passed.
+      // NODE_OPTIONS carries the test run's instrumentation, such as the
+      // --import carrier of a write-test mutation proof, so a mutant of the
+      // app's code loads into the app too; an unset variable is not passed.
       env: {
         XDG_DATA_HOME: data,
         CODEX_HOME: folder.path,
         WEBSETS_API_KEYS: `${apiKey},${secondKey}`,
         PORT: '0',
         NODE_OPTIONS: process.env.NODE_OPTIONS,
-        WRITE_TEST_MUTANT: process.env.WRITE_TEST_MUTANT,
       },
       clock: globalThis,
     },
