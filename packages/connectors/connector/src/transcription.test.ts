@@ -140,7 +140,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
         fileURLToPath(
           import.meta.resolve('@eltjs/source-apple-macos/vision-worker'),
         ),
-        globalThis,
+        { env: process.env, clock: globalThis },
       ),
   });
   await using ocr = new Pool({
@@ -160,6 +160,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
     ),
     join(directory.path, 'pool.sqlite'),
     globalThis,
+    process.env,
   );
   using other = new Settings(directory.path);
   // The host offers its connectors the parser of the choice it read last, as

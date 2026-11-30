@@ -93,7 +93,7 @@ class Started implements AsyncDisposable {
           fileURLToPath(
             import.meta.resolve('@eltjs/source-apple-macos/vision-worker'),
           ),
-          globalThis,
+          { env: process.env, clock: globalThis },
         ),
     });
     this.#ocr = new Pool({ kind: visionKind, store, clock: globalThis });
@@ -109,6 +109,7 @@ class Started implements AsyncDisposable {
       ),
       store,
       globalThis,
+      process.env,
     );
   }
 

@@ -1,6 +1,11 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import {
+  ConsumerGroup,
+  type Format,
+  MemoryCheckpointStore,
+} from '@zukhruf/checkpoint';
 import pRetry from 'p-retry';
 
 import {
@@ -17,6 +22,7 @@ import {
   Pipeline,
   type PipelineClock,
   PipelineError,
+  type ResumedPartition,
   type Source,
   type Stream,
   StreamStatus,
@@ -24,7 +30,6 @@ import {
 } from '@eltjs/elt';
 import {
   ComputedDataset,
-  SQLiteCheckpointStore,
   SQLiteColumns,
   SQLiteDestination,
   SQLiteSyncHistory,
@@ -259,18 +264,51 @@ export abstract class Connector {
     streams: readonly string[],
     rows: Map<string, Row[]>,
   ): Promise<void> {
-    for await (const message of source.read(
-      streams.map(
-        (stream) =>
-          new CopyConfiguration(catalog.get(stream), {
-            syncMode: 'full_refresh',
-            destinationSyncMode: 'overwrite',
-          }),
+    const configurations = streams.map(
+      (stream) =>
+        new CopyConfiguration(catalog.get(stream), {
+          syncMode: 'full_refresh',
+          destinationSyncMode: 'overwrite',
+        }),
+    );
+    // A choices read has no checkpoint: each extract starts from no state,
+    // with the map states of a claim that no run commits, as elt gives a
+    // full refresh (elt ADR 0038).
+    const uncommitted = new ConsumerGroup(
+      'choices',
+      new MemoryCheckpointStore(),
+    );
+    const none: Format<null> = {
+      version: 1,
+      encode: () => null,
+      decode: () => null,
+    };
+    const resumed = new Map(
+      await Promise.all(
+        configurations.map(
+          async (configuration): Promise<[string, ResumedPartition[]]> => [
+            configuration.stream.name,
+            await Promise.all(
+              (configuration.stream.partitionKey === undefined
+                ? [{ scope: '0', partition: null }]
+                : source.partitionsOf(configuration)
+              ).map(async ({ scope, partition }) => ({
+                scope,
+                partition,
+                state: null,
+                states: await uncommitted.claim(
+                  { stream: configuration.stream.name, partition: scope },
+                  none,
+                ),
+              })),
+            ),
+          ],
+        ),
       ),
-      new Map(),
-      // A choices read has no checkpoint, so it has no saved entries.
-      { clock: this.host.clock, entries: async () => new Map() },
-    )) {
+    );
+    for await (const message of source.read(configurations, resumed, {
+      clock: this.host.clock,
+    })) {
       if (message instanceof StreamStatus) {
         if (message.status === 'FAILED') throw message.error;
         continue;
@@ -437,9 +475,9 @@ export abstract class Connector {
   }
 
   // The streams of the connector's sources, loaded incrementally into the
-  // import directory's data.sqlite and read through each stream's documented
-  // view, with checkpoints.sqlite and attachment copies in files/
-  // beside it: one connection for each source, named by the source's identity.
+  // import directory's data.sqlite, which also keeps their checkpoints, and
+  // read through each stream's documented view, with attachment copies in
+  // files/ beside it: one connection for each source, named by the source's identity.
   // Two sources that declare one stream are two writers of its table, which
   // the destination refuses rather than mixing their rows. Its derived
   // datasets are its own and, when it stores files, attachment_text, the text
@@ -466,9 +504,6 @@ export abstract class Connector {
       path: join(directory, 'data.sqlite'),
     });
     const files = new LocalFiles({ directory: join(directory, 'files') });
-    const checkpoints = new SQLiteCheckpointStore({
-      path: join(directory, 'checkpoints.sqlite'),
-    });
     const load = async (source: Source) => {
       const { streams } = await source.discover();
       const copies = streams
@@ -489,7 +524,6 @@ export abstract class Connector {
         name: source.identity,
         source,
         destination,
-        checkpoints,
         steps: copies.map(
           ({ stream, target }) =>
             new Copy(stream, target, {

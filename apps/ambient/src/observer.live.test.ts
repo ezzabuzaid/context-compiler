@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { type ChildProcess, execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -10,8 +10,8 @@ import { type TestContext, test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
-import { untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 import { z } from 'zod';
@@ -31,14 +31,15 @@ const available = async () => {
 };
 
 // Runs Ambient's entry point as a plain node process on a Mac whose home is
-// home, until it answers /health. Disposal stops it as Ctrl-C does.
+// home, until it answers /health. Disposal stops it.
 async function ambient(t: TestContext, home: string) {
   const port = await available();
-  const child: ChildProcess = spawn(
+  const origin = `http://127.0.0.1:${port}`;
+  // Ambient announces its address once it serves.
+  const server = await new Command(
     process.execPath,
     [join(import.meta.dirname, 'server.ts')],
     {
-      stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         HOME: home,
         // Microsandbox keeps its runtime, images and microVMs in its own
@@ -47,49 +48,19 @@ async function ambient(t: TestContext, home: string) {
         CODEX_HOME: process.env.CODEX_HOME ?? join(homedir(), '.codex'),
         AMBIENT_PORT: String(port),
       },
+      clock: globalThis,
     },
-  );
-  const origin = `http://127.0.0.1:${port}`;
-  let output = '';
-  const exited = once(child, 'exit');
-  // Ambient announces its address once it serves.
-  const ready = new Promise<void>((resolve, reject) => {
-    const timer = globalThis.setTimeout(
-      () => reject(new Error(`Ambient was not ready in a minute:\n${output}`)),
-      60_000,
-    );
-    const read = (data: Buffer) => {
-      output += data;
-      if (!output.includes(`Ambient: ${origin}`)) return;
-      clearTimeout(timer);
-      resolve();
-    };
-    child.stdout!.on('data', read);
-    child.stderr!.on('data', read);
-    child.once('exit', () => {
-      clearTimeout(timer);
-      reject(new Error(`Ambient exited before it was ready:\n${output}`));
-    });
+  ).start({
+    stdin: 'ignore',
+    ready: { line: `Ambient: ${origin}` },
+    signal: t.signal,
   });
   const get = async (path: string): Promise<unknown> => {
     const response = await fetch(origin + path);
     assert.equal(response.status, 200);
     return response.json();
   };
-  const stop = async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    child.kill('SIGINT');
-    try {
-      await untilAborted(exited, t.signal);
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-        await exited;
-      }
-    }
-  };
   try {
-    await ready;
     // The announcement comes as the server starts to listen.
     await waitFor(
       async () =>
@@ -100,7 +71,7 @@ async function ambient(t: TestContext, home: string) {
       { signal: t.signal, interval: 50 },
     );
   } catch (error) {
-    await stop();
+    await server[Symbol.asyncDispose]();
     throw error;
   }
   return {
@@ -109,7 +80,7 @@ async function ambient(t: TestContext, home: string) {
       z
         .array(z.object({ message: z.string(), evidence: z.unknown() }))
         .parse(await get('/notifications')),
-    [Symbol.asyncDispose]: stop,
+    [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
   };
 }
 // The microVM that Ambient names after its state directory.

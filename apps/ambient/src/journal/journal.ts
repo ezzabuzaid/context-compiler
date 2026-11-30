@@ -33,8 +33,9 @@ export class Journal implements Disposable {
     return transaction(
       this.#db,
       () => {
-        // A native batch may replay before its position advances. Compare only
-        // the latest row state so a later A -> B -> A remains a new event.
+        // A batch replays when the process stops before the feed commits it.
+        // Compare only the latest row state so a later A -> B -> A remains a
+        // new event.
         const previous = this.#db
           .prepare(
             'SELECT fingerprint,event FROM changes WHERE source=? AND table_name=? AND (? IS NULL OR key IS ? OR key IS NULL) ORDER BY seq DESC LIMIT 1',

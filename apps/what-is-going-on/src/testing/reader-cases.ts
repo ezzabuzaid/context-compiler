@@ -4,7 +4,8 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
 import { serve } from '@hono/node-server';
-import { HttpServer } from '@zukhruf/testing/http';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 
 // The app keeps its files under XDG_DATA_HOME, read once at import, so the
 // tests of this file share one folder, which reader.test.ts gives this
@@ -21,15 +22,14 @@ const { Reading } = await import('../reading.ts');
 function site(
   pages: Record<string, { type: string; body: (origin: string) => string }>,
 ) {
-  const server = new HttpServer();
-  return server.start((request, response) => {
+  return new HttpServer((request, response) => {
     const page = pages[request.url ?? ''];
     if (page === undefined) response.writeHead(404).end();
     else
       response
         .writeHead(200, { 'content-type': page.type })
         .end(page.body(`http://${request.headers.host}`));
-  });
+  }).serve(new TcpEndpoint());
 }
 
 // The port of a server that listens on TCP.

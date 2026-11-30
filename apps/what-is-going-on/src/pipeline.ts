@@ -1,11 +1,7 @@
 import { join } from 'node:path';
 
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
-import {
-  SQLiteCheckpointStore,
-  SQLiteDestination,
-  SQLiteSyncHistory,
-} from '@eltjs/elt-sqlite';
+import { SQLiteDestination, SQLiteSyncHistory } from '@eltjs/elt-sqlite';
 import {
   AdaptiveRevisit,
   CompositeRevisit,
@@ -34,9 +30,6 @@ const destination = new SQLiteDestination({
 // One server runs the passes, so a pass left running belongs to a server
 // that stopped.
 const history = new SQLiteSyncHistory({ soleWriter: true });
-const checkpoints = new SQLiteCheckpointStore({
-  path: join(directory, 'checkpoints.sqlite'),
-});
 
 // A source with a feed is read through its newest feed items. A source
 // without one is read through the posts its blog page links to: links that
@@ -76,7 +69,6 @@ async function connection(
     name,
     source,
     destination,
-    checkpoints,
     steps: [
       new Copy(
         (await source.discover()).get(`${name}_articles`),

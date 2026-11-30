@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
   ComputedDataset,
-  SQLiteCheckpointStore,
   SQLiteDestination,
   SQLiteSyncHistory,
   View,
@@ -131,9 +130,6 @@ export default new Pipeline({
       name: 'imports',
       source,
       destination,
-      checkpoints: new SQLiteCheckpointStore({
-        path: join(directory, 'checkpoints.sqlite'),
-      }),
       steps: [
         new Copy(source.invoiceEmails, invoiceEmails, {
           id: 'imports:invoice_emails',

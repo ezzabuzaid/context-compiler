@@ -91,8 +91,8 @@ export type ConnectorStatus = {
 // The CLI's imports in the chosen directory: the mediator every command goes
 // through. It knows the connectors and keeps their selection in
 // settings.sqlite and each selection's import in its own folder: data.sqlite,
-// checkpoints and attachment files. Everything here can be rebuilt by syncing
-// again.
+// which keeps its checkpoints, and attachment files. Everything here can be
+// rebuilt by syncing again.
 export class Imports {
   readonly root: string;
   readonly connectors: readonly Connector[];

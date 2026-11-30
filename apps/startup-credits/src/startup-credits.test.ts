@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 import { z } from 'zod';
 
 const avinash = 'https://github.com/avinash201199/awesome-startup-credits';
@@ -291,11 +291,11 @@ type Holds = (
 ) => boolean;
 type End = { readonly until: Holds } | { readonly quietAfter: Holds };
 
-// Runs the app with its files in the data folder until end holds, it exits,
-// or the test's signal aborts, then stops it as Ctrl-C does. Gives its lines, the URLs it requested, each
-// request to the offer model (asked) and to the decision model (decided), its
-// exit code or the signal that ended it, and stderr. A model request that the
-// test did not plan fails the test.
+// Runs the app with its files in the data folder until end holds or it
+// exits, then stops it as Ctrl-C does; an abort of the test's signal stops it
+// too. Gives its lines, the URLs it requested, each request to the offer
+// model (asked) and to the decision model (decided), how it ended, and
+// stderr. A model request that the test did not plan fails the test.
 async function running(
   data: string,
   {
@@ -317,19 +317,17 @@ async function running(
   const setup = join(folder.path, 'internet.mjs');
   await writeFile(setup, internet(pages, model, decisions, ahead));
   await writeFile(join(folder.path, 'auth.json'), codexLogin, { mode: 0o600 });
-  const ended = new AbortController();
-  const app = spawn(
+  // Only what the app needs, and none of the developer's logins:
+  // XDG_DATA_HOME, the test's own folder, holds the app's files, CODEX_HOME
+  // holds the test's ChatGPT login, which the Codex provider reads, and the
+  // decision model sends OPENROUTER_API_KEY. NODE_OPTIONS and
+  // WRITE_TEST_MUTANT are what the write-test skill's mutate.mjs sets for the
+  // processes of a proof, as in ipay's test; a run outside a proof has
+  // neither, and an unset variable is not passed.
+  await using app = await new Command(
     process.execPath,
     ['--import', setup, join(import.meta.dirname, 'main.ts')],
     {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // Only what the app needs, and none of the developer's logins:
-      // XDG_DATA_HOME, the test's own folder, holds the app's files,
-      // CODEX_HOME holds the test's ChatGPT login, which the Codex provider
-      // reads, and the decision model sends OPENROUTER_API_KEY. NODE_OPTIONS
-      // and WRITE_TEST_MUTANT are what the write-test skill's mutate.mjs sets
-      // for the processes of a proof, as in ipay's test; a run outside a proof
-      // has neither, and an unset variable is not passed.
       env: {
         XDG_DATA_HOME: data,
         CODEX_HOME: folder.path,
@@ -337,19 +335,13 @@ async function running(
         NODE_OPTIONS: process.env.NODE_OPTIONS,
         WRITE_TEST_MUTANT: process.env.WRITE_TEST_MUTANT,
       },
-      signal: AbortSignal.any([ended.signal, limit]),
-      killSignal: 'SIGINT',
+      clock: globalThis,
     },
-  );
-  // The abort that stops the app is an error event of its child process.
-  const exited = new Promise<{
-    code: number | null;
-    signal: NodeJS.Signals | null;
-  }>((resolve, reject) => {
-    app.once('exit', (code, signal) => resolve({ code, signal }));
-    app.once('error', (error) => {
-      if (error.name !== 'AbortError') reject(error);
-    });
+  ).start({ stdin: 'ignore', stderr: 'stream', signal: limit });
+  // Ctrl-C reaches the app once.
+  const stopped = new AbortController();
+  stopped.signal.addEventListener('abort', () => app.signal('SIGINT'), {
+    once: true,
   });
   const lines: string[] = [];
   const requests: string[] = [];
@@ -360,30 +352,34 @@ async function running(
   let quiet: NodeJS.Timeout | undefined;
   const check = () => {
     if ('until' in end) {
-      if (end.until(lines, asked, decided)) ended.abort();
+      if (end.until(lines, asked, decided)) stopped.abort();
     } else if (end.quietAfter(lines, asked, decided)) {
       clearTimeout(quiet);
-      quiet = setTimeout(() => ended.abort(), 2_000);
+      quiet = setTimeout(() => stopped.abort(), 2_000);
     }
   };
-  createInterface({ input: app.stdout }).on('line', (line) => {
-    lines.push(line);
-    check();
-  });
-  createInterface({ input: app.stderr }).on('line', (line) => {
-    if (line.startsWith('request '))
-      requests.push(line.slice('request '.length));
-    else if (line.startsWith('model '))
-      asked.push(askedSchema.parse(JSON.parse(line.slice('model '.length))));
-    else if (line.startsWith('decision '))
-      decided.push(
-        askedSchema.parse(JSON.parse(line.slice('decision '.length))),
-      );
-    else if (line.startsWith('unplanned ')) unplanned.push(line);
-    else errors.push(line);
-    check();
-  });
-  const { code, signal } = await exited;
+  const stdout = (async () => {
+    for await (const line of app.lines()) {
+      lines.push(line);
+      check();
+    }
+  })();
+  const stderr = (async () => {
+    for await (const line of createInterface({ input: app.stderr })) {
+      if (line.startsWith('request '))
+        requests.push(line.slice('request '.length));
+      else if (line.startsWith('model '))
+        asked.push(askedSchema.parse(JSON.parse(line.slice('model '.length))));
+      else if (line.startsWith('decision '))
+        decided.push(
+          askedSchema.parse(JSON.parse(line.slice('decision '.length))),
+        );
+      else if (line.startsWith('unplanned ')) unplanned.push(line);
+      else errors.push(line);
+      check();
+    }
+  })();
+  const [ended] = await Promise.all([app.ended, stdout, stderr]);
   clearTimeout(quiet);
   assert.deepEqual(unplanned, [], errors.join('\n'));
   return {
@@ -391,8 +387,7 @@ async function running(
     requests,
     asked,
     decided,
-    code,
-    signal,
+    end: ended,
     errors: errors.join('\n'),
   };
 }
@@ -421,7 +416,7 @@ test('a 401 from the model ends the app with the reason, and logs no page as not
         'Could not parse your authentication token. Please try signing in again.',
     },
   };
-  const { lines, code, errors } = await running(data.path, {
+  const { lines, end, errors } = await running(data.path, {
     signal: t.signal,
     pages: {
       ...lists([
@@ -447,7 +442,7 @@ test('a 401 from the model ends the app with the reason, and logs no page as not
     ahead: 0,
   });
 
-  assert.notEqual(code, 0, `${lines.join('\n')}\n${errors}`);
+  assert.notEqual(end.exitCode, 0, `${lines.join('\n')}\n${errors}`);
   assert.match(errors, /Could not parse your authentication token/u);
   assert.deepEqual(
     lines.filter((line) => line.startsWith('could not extract')),
@@ -1351,11 +1346,7 @@ test('stopping the app during a model call stores no failure, so the page is sti
     ahead: 0,
   });
   // The stop ends the app by its signal, as a Ctrl-C in a shell does.
-  assert.deepEqual(
-    { code: first.code, signal: first.signal },
-    { code: null, signal: 'SIGINT' },
-    first.errors,
-  );
+  assert.deepEqual(first.end, { signal: 'SIGINT' }, first.errors);
   assert.deepEqual(first.lines, [], first.errors);
 
   // A failure that the stop stored would be the restart's baseline, and the
@@ -1500,7 +1491,7 @@ test('a page that Jev cannot label after the AI SDK retries is logged as could n
 test('a 401 from OpenRouter ends the app with the reason, and logs no page as not labelled', async (t) => {
   await using data = await new TemporaryFiles().directory('credits-data-');
   const aws = 'https://aws.amazon.com/startups/credits';
-  const { lines, code, errors } = await running(data.path, {
+  const { lines, end, errors } = await running(data.path, {
     signal: t.signal,
     pages: {
       ...lists([[aws, 'AWS', 'Up to $200,000']]),
@@ -1513,7 +1504,7 @@ test('a 401 from OpenRouter ends the app with the reason, and logs no page as no
     ahead: 0,
   });
 
-  assert.notEqual(code, 0, `${lines.join('\n')}\n${errors}`);
+  assert.notEqual(end.exitCode, 0, `${lines.join('\n')}\n${errors}`);
   assert.match(errors, /User not found\./u);
   assert.deepEqual(
     lines.filter((line) => line.startsWith('could not label')),

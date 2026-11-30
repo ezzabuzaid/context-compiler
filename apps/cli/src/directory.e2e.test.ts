@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 
 const entry = join(import.meta.dirname, '../dist/main.js');
 
 void test.each(['default', 'relative', 'absolute'], (mode) =>
-  test(`CLI uses the ${mode} store for setup, status and query`, async () => {
+  test(`CLI uses the ${mode} store for setup, status and query`, async (t) => {
     // Keep the shared store's Unix socket within macOS's 103-byte path limit.
     await using scratch = await new TemporaryFiles().directory(
       'cli-directory-',
@@ -19,7 +19,7 @@ void test.each(['default', 'relative', 'absolute'], (mode) =>
     const directory =
       mode === 'absolute' ? join(scratch.path, 'Apple Store') : 'Apple Store';
     const cli = (...args: string[]) =>
-      spawnSync(
+      new Command(
         process.execPath,
         [
           entry,
@@ -29,15 +29,19 @@ void test.each(['default', 'relative', 'absolute'], (mode) =>
         {
           cwd: scratch.path,
           env: { ...process.env, HOME: scratch.path },
-          encoding: 'utf8',
-          timeout: 10_000,
+          clock: globalThis,
         },
-      );
+      ).run({ signal: t.signal });
 
-    const setup = cli('setup', '--connector', 'notes', '--no-attachments');
-    assert.equal(setup.status, 0, setup.stderr);
-    const status = cli('status');
-    assert.equal(status.status, 0, status.stderr);
+    const setup = await cli(
+      'setup',
+      '--connector',
+      'notes',
+      '--no-attachments',
+    );
+    assert.equal(setup.exitCode, 0, setup.stderr);
+    const status = await cli('status');
+    assert.equal(status.exitCode, 0, status.stderr);
     assert.deepEqual(
       JSON.parse(status.stdout)
         .filter(({ enabled }: { enabled: boolean }) => enabled)
@@ -73,27 +77,26 @@ void test.each(['default', 'relative', 'absolute'], (mode) =>
         "CREATE TABLE notes (title TEXT); INSERT INTO notes VALUES ('Chosen store')",
       );
     }
-    const query = cli('query', 'notes', 'SELECT title FROM notes');
-    assert.equal(query.status, 0, query.stderr);
+    const query = await cli('query', 'notes', 'SELECT title FROM notes');
+    assert.equal(query.exitCode, 0, query.stderr);
     assert.deepEqual(JSON.parse(query.stdout), [{ title: 'Chosen store' }]);
-    const watch = cli('sync', 'watch', '--help');
-    assert.equal(watch.status, 0, watch.stderr);
+    const watch = await cli('sync', 'watch', '--help');
+    assert.equal(watch.exitCode, 0, watch.stderr);
     assert.match(watch.stdout, /--connector/);
     assert.equal(existsSync(join(scratch.path, 'outputs')), false);
   }),
 );
 
-test('--directory requires a path before any store is opened', async () => {
+test('--directory requires a path before any store is opened', async (t) => {
   await using scratch = await new TemporaryFiles().directory('cli-directory-', {
     parent: '/tmp',
   });
-  const result = spawnSync(process.execPath, [entry, '--directory'], {
+  const result = await new Command(process.execPath, [entry, '--directory'], {
     cwd: scratch.path,
     env: { ...process.env, HOME: scratch.path },
-    encoding: 'utf8',
-    timeout: 10_000,
-  });
-  assert.equal(result.status, 1);
+    clock: globalThis,
+  }).run({ signal: t.signal });
+  assert.equal(result.exitCode, 1);
   assert.match(result.stderr, /--directory <path>.*argument missing/);
   assert.equal(existsSync(join(scratch.path, 'outputs')), false);
   assert.equal(

@@ -6,6 +6,7 @@ import {
   Catalog,
   type CopyConfiguration,
   type ExtractionCoverage,
+  type PartitionStates,
   type Properties,
   Source,
   type SourceMessage,
@@ -96,15 +97,16 @@ export class ImportsSource extends Source<ImportsScan> {
 
   protected override async *extract(
     configuration: CopyConfiguration,
-    state: unknown,
+    _state: unknown,
     _partition: null,
     scan: ImportsScan,
     signal: AbortSignal | undefined,
+    states: PartitionStates,
   ): AsyncGenerator<SourceMessage> {
     yield* diffSnapshot(
       configuration,
       this.#reader(configuration.stream).read(scan),
-      state,
+      states,
       { policy: new ClosedWorld(), signal },
     );
   }

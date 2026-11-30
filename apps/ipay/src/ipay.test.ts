@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { hash } from 'node:crypto';
 import {
   existsSync,
@@ -12,11 +11,13 @@ import {
 import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { SQLOutputValue } from 'node:sqlite';
+import { finished } from 'node:stream/promises';
 import type { TestContext } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 import { z } from 'zod';
@@ -776,9 +777,9 @@ type Step =
 // Runs ipay as a user does, with plain node and the test's home, until each
 // step holds in turn, then stops it as Ctrl-C does. A step that does not
 // hold within a minute fails the run, and so does an exit of ipay before its
-// steps end, unless the step expects the exit. Gives each request to the model
-// (asked), each unplanned one, its stdout lines, its stderr, and its exit
-// code or the signal that ended it.
+// steps end, unless the step expects the exit; a run that fails is stopped.
+// Gives each request to the model (asked), each unplanned one, its stdout
+// lines, its stderr, and how it ended.
 async function running(
   t: TestContext,
   home: string,
@@ -789,11 +790,10 @@ async function running(
   const setup = join(folder.path, 'internet.mjs');
   writeFileSync(setup, internet(plan));
   writeFileSync(join(folder.path, 'auth.json'), codexLogin, { mode: 0o600 });
-  const app = spawn(
+  await using app = await new Command(
     process.execPath,
     ['--import', setup, join(import.meta.dirname, 'main.ts')],
     {
-      stdio: ['ignore', 'pipe', 'pipe'],
       // Only what ipay needs, and none of the developer's logins: PATH; HOME,
       // the test's own, which holds Context Compiler's files and ipay's;
       // CODEX_HOME with the test's ChatGPT login. NODE_OPTIONS and
@@ -814,20 +814,17 @@ async function running(
             ? undefined
             : (plan.openRouterKey ?? openRouterKey),
       },
+      clock: globalThis,
     },
-  );
-  const exited = new Promise<{
-    code: number | null;
-    signal: NodeJS.Signals | null;
-  }>((resolve) =>
-    app.once('exit', (code, signal) => resolve({ code, signal })),
-  );
-  let stdout = '';
+  ).start({ stdin: 'ignore', stderr: 'stream', signal: t.signal });
+  const stdout: string[] = [];
+  const read = (async () => {
+    for await (const line of app.lines()) stdout.push(line);
+  })();
   let stderr = '';
-  app.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
   app.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
   let ended = false;
-  void exited.then(() => (ended = true));
+  void app.ended.then(() => (ended = true));
   try {
     for (const step of steps) {
       if ('exit' in step) {
@@ -854,24 +851,17 @@ async function running(
       await then?.();
     }
   } finally {
-    if (!ended) app.kill('SIGINT');
+    if (!ended) app.signal('SIGINT');
   }
-  // ipay ends soon after Ctrl-C, or the stop failed; a process that does
-  // not stop is killed, so no test leaves one running.
-  try {
-    await waitFor(
-      () => assert.ok(ended, `ipay stops after Ctrl-C\n${stderr}`),
-      { signal: t.signal, interval: 200 },
-    );
-  } catch (error) {
-    app.kill('SIGKILL');
-    throw error;
-  }
-  const { code, signal } = await exited;
+  // ipay ends soon after Ctrl-C, or the stop failed.
+  await waitFor(() => assert.ok(ended, `ipay stops after Ctrl-C\n${stderr}`), {
+    signal: t.signal,
+    interval: 200,
+  });
+  const [end] = await Promise.all([app.ended, read, finished(app.stderr)]);
   const lines = stderr.split('\n');
   return {
-    code,
-    signal,
+    end,
     asked: lines
       .filter((line) => line.startsWith('model '))
       .map((line) =>
@@ -883,7 +873,7 @@ async function running(
         decidedSchema.parse(JSON.parse(line.slice('decision '.length))),
       ),
     unplanned: lines.filter((line) => line.startsWith('unplanned ')),
-    stdout: stdout.split('\n').filter((line) => line !== ''),
+    stdout: stdout.filter((line) => line !== ''),
     stderr,
   };
 }
@@ -1131,8 +1121,8 @@ test('a ChatGPT login the endpoint rejects stops ipay with the reason, and no em
     { exit: true },
   );
 
-  assert.equal(run.signal, null);
-  assert.notEqual(run.code, 0);
+  assert.equal(run.end.signal, undefined);
+  assert.notEqual(run.end.exitCode, 0);
   assert.match(run.stderr, /Your authentication token has expired/u);
   assert.equal(
     count(
@@ -1205,8 +1195,7 @@ void test.each(
 
       const run = await running(t, home.path, {}, { exit: true });
 
-      assert.equal(run.signal, null, missing);
-      assert.equal(run.code, 1, missing);
+      assert.deepEqual(run.end, { exitCode: 1 }, missing);
       assert.match(
         run.stderr,
         new RegExp(
@@ -1947,7 +1936,7 @@ test("only candidate emails reach Jev, only Jev's payments reach Luna, only the 
     [careemReceipt.subject],
   );
   assert.equal(
-    restart.signal,
+    restart.end.signal,
     'SIGINT',
     'the restarted ipay ran until stopped',
   );
@@ -2126,8 +2115,7 @@ test('Ctrl-C while the model reads an email ends ipay by the signal and stores n
     },
   );
 
-  assert.equal(run.signal, 'SIGINT');
-  assert.equal(run.code, null);
+  assert.deepEqual(run.end, { signal: 'SIGINT' });
   assert.deepEqual(run.stdout, []);
   assert.equal(
     count(reading(home.path), 'SELECT count(*) AS n FROM invoice_payments'),
@@ -2309,8 +2297,8 @@ test('an OpenRouter key the Decisions API rejects stops ipay with the reason, an
     { exit: true },
   );
 
-  assert.equal(run.signal, null);
-  assert.notEqual(run.code, 0);
+  assert.equal(run.end.signal, undefined);
+  assert.notEqual(run.end.exitCode, 0);
   assert.match(run.stderr, /No auth credentials found/u);
   assert.deepEqual(run.asked, []);
   assert.equal(
@@ -2335,8 +2323,7 @@ test('with no OpenRouter key ipay stops and tells the user to set OPENROUTER_API
     { exit: true },
   );
 
-  assert.equal(run.signal, null);
-  assert.equal(run.code, 1);
+  assert.deepEqual(run.end, { exitCode: 1 });
   assert.match(run.stderr, /set OPENROUTER_API_KEY/u);
   assert.deepEqual(run.decided, []);
   assert.deepEqual(run.asked, []);
@@ -2488,8 +2475,7 @@ test('Ctrl-C while Jev decides an email cancels the decision request, ends ipay 
     new RegExp(`cancelled decision request for ${careemReceipt.subject}`, 'u'),
     'Ctrl-C cancels the request to OpenRouter',
   );
-  assert.equal(run.signal, 'SIGINT');
-  assert.equal(run.code, null);
+  assert.deepEqual(run.end, { signal: 'SIGINT' });
   assert.deepEqual(run.stdout, []);
   assert.deepEqual(run.asked, []);
   assert.equal(

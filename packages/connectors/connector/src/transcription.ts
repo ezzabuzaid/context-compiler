@@ -42,6 +42,7 @@ export class Transcription implements AsyncDisposable {
   readonly #image: ImageFormat;
   readonly #store: string;
   readonly #clock: WallClock;
+  readonly #env: NodeJS.ProcessEnv;
   #parser: DocumentParser;
 
   constructor(
@@ -54,12 +55,15 @@ export class Transcription implements AsyncDisposable {
     // The clock of the engines' pool and of each transcription: an app gives
     // globalThis.
     clock: WallClock,
+    // The whole environment of the speech engine: an app gives process.env.
+    env: NodeJS.ProcessEnv,
   ) {
     this.#settings = new Settings(directory);
     this.#models = models;
     this.#helper = helper;
     this.#store = store;
     this.#clock = clock;
+    this.#env = env;
     this.#image = new ImageFormat(ocr);
     this.#parser = new MacOSDocumentParser([this.#image]);
   }
@@ -112,6 +116,7 @@ export class Transcription implements AsyncDisposable {
           this.#helper,
           this.#store,
           this.#clock,
+          this.#env,
         );
         this.#engines = engines;
         formats.push(
@@ -157,7 +162,7 @@ export class Transcription implements AsyncDisposable {
         throw new Error(
           `No speech model ${id} is installed on this Mac. Installed: ${installed.map((candidate) => candidate.id).join(', ') || 'none'}.`,
         );
-      await TranscriptionWorker.check(this.#helper);
+      await TranscriptionWorker.check(this.#helper, { env: this.#env });
     }
     this.#settings.setTranscription(id);
     await this.refresh();
@@ -197,6 +202,7 @@ class Engines implements AsyncDisposable {
     helper: string,
     store: string,
     clock: WallClock,
+    env: NodeJS.ProcessEnv,
   ) {
     const kind = transcriptionKind(configuration);
     this.#workers = new PoolWorkers({
@@ -208,7 +214,7 @@ class Engines implements AsyncDisposable {
       // The engine holds the model's weights; it closes after 5 idle minutes
       // and the next audio loads it again.
       eviction: new IdleTimeout({ after: 300_000 }),
-      create: () => new TranscriptionWorker(helper, configuration),
+      create: () => new TranscriptionWorker(helper, configuration, { env }),
     });
     this.pool = new Pool({ kind, store, clock });
   }
