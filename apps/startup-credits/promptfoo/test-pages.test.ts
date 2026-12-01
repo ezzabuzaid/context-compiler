@@ -529,138 +529,133 @@ const scenarios: readonly {
   },
 ];
 
-void describe(
-  'the offers eval over the test pages',
-  // Four runs at once, as the CI runner has four CPUs.
-  { concurrency: 4 },
-  () => {
-    void test.each(scenarios, (scenario) =>
-      test(scenario.name, async () => {
-        const { run, pooled } = await evaluate(
-          answerKeyOf([scenario.page]),
-          cacheOf([scenario.page]),
-          { [scenario.page.url]: scenario.answers },
-        );
-
-        assert.deepEqual(scoresOf(pooled), scenario.scores);
-        assert.deepEqual(
-          run.results.results.map(
-            ({ response }) => response?.metadata?.['failed'],
-          ),
-          [scenario.failed],
-        );
-        // A failed call answers the text null (FailedCall.answer of
-        // @zukhruf/evals/promptfoo).
-        assert.deepEqual(
-          run.results.results
-            .filter(({ response }) => response?.metadata?.['failed'])
-            .map(({ response }) => response?.output),
-          scenario.failed === undefined ? [] : ['null'],
-        );
-      }),
-    );
-
-    void test('all pages in one run pool each score over the pages: hits over wholes, not the mean of the pages', async () => {
-      const pages = scenarios.map(({ page }) => page);
-      const { pooled } = await evaluate(
-        answerKeyOf(pages),
-        cacheOf(pages),
-        Object.fromEntries(
-          scenarios.map(({ page, answers }) => [page.url, answers]),
-        ),
+void describe('the offers eval over the test pages', () => {
+  void test.each(scenarios, (scenario) =>
+    test(scenario.name, async () => {
+      const { run, pooled } = await evaluate(
+        answerKeyOf([scenario.page]),
+        cacheOf([scenario.page]),
+        { [scenario.page.url]: scenario.answers },
       );
 
-      // 7 offers found of 13 labelled (the failed, the cut and the invalid
-      // page keep their 4 in the 13), 6 with the right kind. 3 wrong offers:
-      // the lookalike, the home page and the offer of the invalid answer
-      // (ADR 0011).
-      assert.deepEqual(scoresOf(pooled), {
-        valid: [8, 11],
-        'items recall': [7, 13],
-        'items precision': [7, 10],
-        kind: [6, 13],
-        amount: [4, 10],
-        currency: [4, 10],
-      });
-    });
-
-    void test('the eval has one row for each test page of the answer key, with the page from the cache, its label and its kind', async () => {
-      const program = programPage('https://program.example/startups', [
-        { kind: 'credits', value: thirtyThousand, in: [credits] },
-      ]);
-      const example: Frozen = {
-        ...programPage('https://example.example/startups', []),
-        role: 'example',
-      };
-      const home: Frozen = {
-        ...programPage('https://home.example/', []),
-        kind: 'home',
-      };
-      const pages = [program, example, home];
-      const { run } = await evaluate(answerKeyOf(pages), cacheOf(pages), {
-        [program.url]: [offers()],
-        [home.url]: [offers()],
-      });
-
+      assert.deepEqual(scoresOf(pooled), scenario.scores);
+      assert.deepEqual(
+        run.results.results.map(
+          ({ response }) => response?.metadata?.['failed'],
+        ),
+        [scenario.failed],
+      );
+      // A failed call answers the text null (FailedCall.answer of
+      // @zukhruf/evals/promptfoo).
       assert.deepEqual(
         run.results.results
-          .map(({ vars, testCase }) => ({
-            vars,
-            kind: testCase.metadata?.['kind'],
-          }))
-          .toSorted((a, b) =>
-            String(a.vars['url']).localeCompare(String(b.vars['url'])),
-          ),
-        [home, program].map((page) => {
-          const [label] = answerKeyOf([page]).pages;
-          assert.ok(label);
-          return {
-            vars: {
-              url: page.url,
-              title: `Startups at ${new URL(page.url).hostname}`,
-              text: textOf(page),
-              expected: {
-                offers: page.kind === 'program' ? label.offers : [],
-                kind: page.kind,
-                lookalikes: label.lookalikes,
-              },
-            },
-            kind: page.kind,
-          };
-        }),
+          .filter(({ response }) => response?.metadata?.['failed'])
+          .map(({ response }) => response?.output),
+        scenario.failed === undefined ? [] : ['null'],
       );
+    }),
+  );
+
+  void test('all pages in one run pool each score over the pages: hits over wholes, not the mean of the pages', async () => {
+    const pages = scenarios.map(({ page }) => page);
+    const { pooled } = await evaluate(
+      answerKeyOf(pages),
+      cacheOf(pages),
+      Object.fromEntries(
+        scenarios.map(({ page, answers }) => [page.url, answers]),
+      ),
+    );
+
+    // 7 offers found of 13 labelled (the failed, the cut and the invalid
+    // page keep their 4 in the 13), 6 with the right kind. 3 wrong offers:
+    // the lookalike, the home page and the offer of the invalid answer
+    // (ADR 0011).
+    assert.deepEqual(scoresOf(pooled), {
+      valid: [8, 11],
+      'items recall': [7, 13],
+      'items precision': [7, 10],
+      kind: [6, 13],
+      amount: [4, 10],
+      currency: [4, 10],
+    });
+  });
+
+  void test('the eval has one row for each test page of the answer key, with the page from the cache, its label and its kind', async () => {
+    const program = programPage('https://program.example/startups', [
+      { kind: 'credits', value: thirtyThousand, in: [credits] },
+    ]);
+    const example: Frozen = {
+      ...programPage('https://example.example/startups', []),
+      role: 'example',
+    };
+    const home: Frozen = {
+      ...programPage('https://home.example/', []),
+      kind: 'home',
+    };
+    const pages = [program, example, home];
+    const { run } = await evaluate(answerKeyOf(pages), cacheOf(pages), {
+      [program.url]: [offers()],
+      [home.url]: [offers()],
     });
 
-    void test('a cache that holds other text than the labels stops the eval', async () => {
-      const page = programPage('https://stale.example/startups', [
-        { kind: 'credits', value: thirtyThousand, in: [credits] },
-      ]);
-      const [frozen] = cacheOf([page]);
-      assert.ok(frozen);
-
-      await assert.rejects(
-        evaluate(
-          answerKeyOf([page]),
-          [
-            {
-              ...frozen,
-              text: `${frozen.text} Updated.`,
-              sha256: sha256(`${frozen.text} Updated.`),
-            },
-          ],
-          {},
+    assert.deepEqual(
+      run.results.results
+        .map(({ vars, testCase }) => ({
+          vars,
+          kind: testCase.metadata?.['kind'],
+        }))
+        .toSorted((a, b) =>
+          String(a.vars['url']).localeCompare(String(b.vars['url'])),
         ),
-        (error: { readonly stdout: string; readonly stderr: string }) => {
-          assert.match(
-            error.stdout + error.stderr,
-            /https:\/\/stale\.example\/startups: the cache holds other text than the labels/u,
-          );
-          return true;
-        },
-      );
-    });
-  },
-);
+      [home, program].map((page) => {
+        const [label] = answerKeyOf([page]).pages;
+        assert.ok(label);
+        return {
+          vars: {
+            url: page.url,
+            title: `Startups at ${new URL(page.url).hostname}`,
+            text: textOf(page),
+            expected: {
+              offers: page.kind === 'program' ? label.offers : [],
+              kind: page.kind,
+              lookalikes: label.lookalikes,
+            },
+          },
+          kind: page.kind,
+        };
+      }),
+    );
+  });
+
+  void test('a cache that holds other text than the labels stops the eval', async () => {
+    const page = programPage('https://stale.example/startups', [
+      { kind: 'credits', value: thirtyThousand, in: [credits] },
+    ]);
+    const [frozen] = cacheOf([page]);
+    assert.ok(frozen);
+
+    await assert.rejects(
+      evaluate(
+        answerKeyOf([page]),
+        [
+          {
+            ...frozen,
+            text: `${frozen.text} Updated.`,
+            sha256: sha256(`${frozen.text} Updated.`),
+          },
+        ],
+        {},
+      ),
+      (error: { readonly stdout: string; readonly stderr: string }) => {
+        assert.match(
+          error.stdout + error.stderr,
+          /https:\/\/stale\.example\/startups: the cache holds other text than the labels/u,
+        );
+        return true;
+      },
+    );
+  });
+});
 
 // Each reason of a wrong offer, in the order the assertion asks them: an
 // invalid answer, a page that is not a program, a second offer from a
@@ -703,7 +698,7 @@ const falseAlarmsOf = (pooled: Readonly<Record<string, unknown>>) =>
     Object.entries(pooled).filter(([name]) => name.endsWith(' false alarms')),
   );
 
-void describe('the wrong offers by reason', { concurrency: 4 }, () => {
+void describe('the wrong offers by reason', () => {
   void test('the offers of an invalid answer are all invalid answer false alarms', async () => {
     // A list page: its offers would be list page false alarms if the
     // answer were valid.

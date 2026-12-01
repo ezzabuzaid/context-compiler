@@ -250,178 +250,173 @@ const decisions: Readonly<Record<string, Decision>> = {
   [product.url]: { kind: 'program' },
 };
 
-void describe(
-  'the page-kinds eval over the test pages',
-  // Three runs at once, as the CI runner has four CPUs.
-  { concurrency: 3 },
-  () => {
-    void test('each column pools a score over the pages, for the page kinds that the labels and the answers hold, and a page whose call failed answers null, a miss of its kind with no column of its own', async () => {
-      await using folder = await evalFolder(pages);
-      const { run, pooled } = await evaluate(folder.path, pages, decisions, [
-        '-c',
-        'promptfooconfig.mjs',
-      ]);
+void describe('the page-kinds eval over the test pages', () => {
+  void test('each column pools a score over the pages, for the page kinds that the labels and the answers hold, and a page whose call failed answers null, a miss of its kind with no column of its own', async () => {
+    await using folder = await evalFolder(pages);
+    const { run, pooled } = await evaluate(folder.path, pages, decisions, [
+      '-c',
+      'promptfooconfig.mjs',
+    ]);
 
-      assert.deepEqual(pooled, {
-        accuracy: [2, 6],
-        'home precision': [0, 1],
-        'home recall': [0, 2],
-        'home f1': [0, 3],
-        'investor precision': [1, 1],
-        'investor recall': [1, 1],
-        'investor f1': [2, 2],
-        'list recall': [0, 1],
-        'list f1': [0, 1],
-        'program precision': [1, 3],
-        'program recall': [1, 2],
-        'program f1': [2, 5],
-      });
-      const rows = new Map(
-        run.results.results.map((row) => [row.vars['url'], row]),
-      );
-      const failed = rows.get(list.url)?.response;
-      assert.equal(failed?.output, 'null');
-      assert.match(
-        String(failed?.metadata?.['failed']),
-        /Internal server error/u,
-      );
-      const decided = rows.get(home.url)?.response;
-      assert.equal(decided?.output, 'program');
-      assert.equal(
-        JSON.parse(String(decided?.metadata?.['answer']))['choice'],
-        'program',
-      );
-      assert.match(
-        String(decided?.metadata?.['harness']),
-        /^typesafe\/jev-1\.14:/u,
-      );
+    assert.deepEqual(pooled, {
+      accuracy: [2, 6],
+      'home precision': [0, 1],
+      'home recall': [0, 2],
+      'home f1': [0, 3],
+      'investor precision': [1, 1],
+      'investor recall': [1, 1],
+      'investor f1': [2, 2],
+      'list recall': [0, 1],
+      'list f1': [0, 1],
+      'program precision': [1, 3],
+      'program recall': [1, 2],
+      'program f1': [2, 5],
     });
+    const rows = new Map(
+      run.results.results.map((row) => [row.vars['url'], row]),
+    );
+    const failed = rows.get(list.url)?.response;
+    assert.equal(failed?.output, 'null');
+    assert.match(
+      String(failed?.metadata?.['failed']),
+      /Internal server error/u,
+    );
+    const decided = rows.get(home.url)?.response;
+    assert.equal(decided?.output, 'program');
+    assert.equal(
+      JSON.parse(String(decided?.metadata?.['answer']))['choice'],
+      'program',
+    );
+    assert.match(
+      String(decided?.metadata?.['harness']),
+      /^typesafe\/jev-1\.14:/u,
+    );
+  });
 
-    void test('the summary of a run has the confusion matrix, the macro and weighted precision, recall and F1, and the support of each kind, as scikit-learn 1.9.1 gives them', async () => {
-      await using folder = await evalFolder(pages);
-      await evaluate(folder.path, pages, decisions, [
-        '-c',
-        'promptfooconfig.mjs',
-      ]);
+  void test('the summary of a run has the confusion matrix, the macro and weighted precision, recall and F1, and the support of each kind, as scikit-learn 1.9.1 gives them', async () => {
+    await using folder = await evalFolder(pages);
+    await evaluate(folder.path, pages, decisions, [
+      '-c',
+      'promptfooconfig.mjs',
+    ]);
 
-      // scikit-learn 1.9.1 with labels=pageKinds (zero_division=0) on the
-      // labels [program, home, program, list, investor, home] and the answers
-      // [program, program, home, null, investor, program]: the answer null is
-      // a miss of list and no pair of the matrix.
-      const [summary, ...others] = await summariesIn(folder.path);
-      assert.deepEqual(others, []);
-      assert.deepEqual(summary?.summaries, [
-        {
-          provider: 'PageKinds',
-          prompt_idx: 0,
-          pages: 6,
-          accuracy: 0.3333333333333333,
-          precision: {
-            macro: 0.19047619047619047,
-            weighted: 0.27777777777777773,
-          },
-          recall: { macro: 0.21428571428571427, weighted: 0.3333333333333333 },
-          f1: { macro: 0.19999999999999998, weighted: 0.3 },
-          support: {
-            program: 2,
-            home: 2,
-            list: 1,
-            article: 0,
-            other_program: 0,
-            investor: 1,
-            other: 0,
-          },
-          confusion_matrix: {
-            labels: [
-              'program',
-              'home',
-              'list',
-              'article',
-              'other_program',
-              'investor',
-              'other',
-            ],
-            rows: [
-              [1, 1, 0, 0, 0, 0, 0],
-              [2, 0, 0, 0, 0, 0, 0],
-              [0, 0, 0, 0, 0, 0, 0],
-              [0, 0, 0, 0, 0, 0, 0],
-              [0, 0, 0, 0, 0, 0, 0],
-              [0, 0, 0, 0, 0, 1, 0],
-              [0, 0, 0, 0, 0, 0, 0],
-            ],
-          },
+    // scikit-learn 1.9.1 with labels=pageKinds (zero_division=0) on the
+    // labels [program, home, program, list, investor, home] and the answers
+    // [program, program, home, null, investor, program]: the answer null is
+    // a miss of list and no pair of the matrix.
+    const [summary, ...others] = await summariesIn(folder.path);
+    assert.deepEqual(others, []);
+    assert.deepEqual(summary?.summaries, [
+      {
+        provider: 'PageKinds',
+        prompt_idx: 0,
+        pages: 6,
+        accuracy: 0.3333333333333333,
+        precision: {
+          macro: 0.19047619047619047,
+          weighted: 0.27777777777777773,
         },
-      ]);
-    });
+        recall: { macro: 0.21428571428571427, weighted: 0.3333333333333333 },
+        f1: { macro: 0.19999999999999998, weighted: 0.3 },
+        support: {
+          program: 2,
+          home: 2,
+          list: 1,
+          article: 0,
+          other_program: 0,
+          investor: 1,
+          other: 0,
+        },
+        confusion_matrix: {
+          labels: [
+            'program',
+            'home',
+            'list',
+            'article',
+            'other_program',
+            'investor',
+            'other',
+          ],
+          rows: [
+            [1, 1, 0, 0, 0, 0, 0],
+            [2, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0, 1, 0],
+            [0, 0, 0, 0, 0, 0, 0],
+          ],
+        },
+      },
+    ]);
+  });
 
-    void test('a rejected key makes the page an error with no summary, a retry that fails again writes none either, and the retry that answers scores each page once', async () => {
-      const three = [program, home, investor];
-      const rejected = { status: 401, message: 'User not found.' };
-      // The investor page answered program is a wrong answer: its row
-      // fails its assertion, and it is not an error.
-      const answered = {
-        [program.url]: { kind: 'program' },
-        [investor.url]: { kind: 'program' },
-      };
-      await using folder = await evalFolder(three);
-      const first = await evaluate(
-        folder.path,
-        three,
-        { ...answered, [home.url]: rejected },
-        ['-c', 'promptfooconfig.mjs'],
-      );
-      const { evalId } = first.run;
-      // A newer eval in the same database, over the first two pages, with an
-      // error row of its own: a retry of the latest eval retries that one.
-      await evaluate(
-        folder.path,
-        three,
-        { ...answered, [home.url]: rejected },
-        ['-c', 'promptfooconfig.mjs', '--filter-first-n', '2'],
-      );
-      const again = await answering(
-        folder.path,
-        three,
-        { ...answered, [home.url]: rejected },
-        ['retry', evalId],
-      );
-      const before = await summariesIn(folder.path);
-      await answering(
-        folder.path,
-        three,
-        { ...answered, [home.url]: { kind: 'home' } },
-        ['retry', evalId],
-      );
+  void test('a rejected key makes the page an error with no summary, a retry that fails again writes none either, and the retry that answers scores each page once', async () => {
+    const three = [program, home, investor];
+    const rejected = { status: 401, message: 'User not found.' };
+    // The investor page answered program is a wrong answer: its row
+    // fails its assertion, and it is not an error.
+    const answered = {
+      [program.url]: { kind: 'program' },
+      [investor.url]: { kind: 'program' },
+    };
+    await using folder = await evalFolder(three);
+    const first = await evaluate(
+      folder.path,
+      three,
+      { ...answered, [home.url]: rejected },
+      ['-c', 'promptfooconfig.mjs'],
+    );
+    const { evalId } = first.run;
+    // A newer eval in the same database, over the first two pages, with an
+    // error row of its own: a retry of the latest eval retries that one.
+    await evaluate(folder.path, three, { ...answered, [home.url]: rejected }, [
+      '-c',
+      'promptfooconfig.mjs',
+      '--filter-first-n',
+      '2',
+    ]);
+    const again = await answering(
+      folder.path,
+      three,
+      { ...answered, [home.url]: rejected },
+      ['retry', evalId],
+    );
+    const before = await summariesIn(folder.path);
+    await answering(
+      folder.path,
+      three,
+      { ...answered, [home.url]: { kind: 'home' } },
+      ['retry', evalId],
+    );
 
-      const row = first.run.results.results.find(
-        ({ vars }) => vars['url'] === home.url,
-      );
-      // ResultFailureReason.ERROR
-      assert.equal(row?.failureReason, 2);
-      assert.match(String(row?.error), /User not found/u);
-      const retry = new RegExp(
-        `^No summary: 1 rows are errors\\. Run them again with nx run startup-credits:promptfoo-retry --args=${RegExp.escape(evalId)}$`,
-        'mu',
-      );
-      assert.match(first.stdout, retry);
-      assert.match(again, retry);
-      assert.deepEqual(before, []);
-      const [summary, ...others] = await summariesIn(folder.path);
-      assert.deepEqual(others, []);
-      assert.equal(summary?.eval_id, evalId);
-      const [scores] = summary?.summaries ?? [];
-      assert.equal(scores?.['pages'], three.length);
-      assert.deepEqual(scores?.['support'], {
-        program: 1,
-        home: 1,
-        list: 0,
-        article: 0,
-        other_program: 0,
-        investor: 1,
-        other: 0,
-      });
-      assert.equal(scores?.['accuracy'], 2 / 3);
+    const row = first.run.results.results.find(
+      ({ vars }) => vars['url'] === home.url,
+    );
+    // ResultFailureReason.ERROR
+    assert.equal(row?.failureReason, 2);
+    assert.match(String(row?.error), /User not found/u);
+    const retry = new RegExp(
+      `^No summary: 1 rows are errors\\. Run them again with nx run startup-credits:promptfoo-retry --args=${RegExp.escape(evalId)}$`,
+      'mu',
+    );
+    assert.match(first.stdout, retry);
+    assert.match(again, retry);
+    assert.deepEqual(before, []);
+    const [summary, ...others] = await summariesIn(folder.path);
+    assert.deepEqual(others, []);
+    assert.equal(summary?.eval_id, evalId);
+    const [scores] = summary?.summaries ?? [];
+    assert.equal(scores?.['pages'], three.length);
+    assert.deepEqual(scores?.['support'], {
+      program: 1,
+      home: 1,
+      list: 0,
+      article: 0,
+      other_program: 0,
+      investor: 1,
+      other: 0,
     });
-  },
-);
+    assert.equal(scores?.['accuracy'], 2 / 3);
+  });
+});
