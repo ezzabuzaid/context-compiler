@@ -10,15 +10,15 @@
     "@electric-sql/pglite": "0.5.4",
     "@eltjs/elt-sqlite": "*",
     "@hono/node-server": "2.1.5",
-    "@zukhruf/async": "^0.8.272",
-    "@zukhruf/checkpoint": "^0.8.272",
-    "@zukhruf/shutdown": "^0.8.272",
-    "@zukhruf/sqlite-changefeed": "^0.8.272",
-    "@zukhruf/sqlite-data-version": "^0.8.272",
-    "@zukhruf/sqlite-drift": "^0.8.272",
-    "@zukhruf/sqlite-federation": "^0.8.272",
-    "@zukhruf/sqlite-open": "^0.8.272",
-    "@zukhruf/sqlite-transaction": "^0.8.272",
+    "@zukhruf/async": "^0.8.280",
+    "@zukhruf/checkpoint": "^0.8.280",
+    "@zukhruf/shutdown": "^0.8.280",
+    "@zukhruf/sqlite-changefeed": "^0.8.280",
+    "@zukhruf/sqlite-data-version": "^0.8.280",
+    "@zukhruf/sqlite-drift": "^0.8.280",
+    "@zukhruf/sqlite-federation": "^0.8.280",
+    "@zukhruf/sqlite-open": "^0.8.280",
+    "@zukhruf/sqlite-transaction": "^0.8.280",
     "ai": "^7.0.177",
     "hono": "4.13.20",
     "microsandbox": "0.7.16",
@@ -26,8 +26,8 @@
     "zod": "4.4.3"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.272",
-    "@zukhruf/process": "^0.8.272",
-    "@zukhruf/testing": "^0.8.272"
+    "@zukhruf/fs": "^0.8.280",
+    "@zukhruf/process": "^0.8.280",
+    "@zukhruf/testing": "^0.8.280"
   }
 }

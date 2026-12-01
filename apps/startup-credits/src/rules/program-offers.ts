@@ -104,8 +104,10 @@ export class ProgramOffers extends Rule<Page, typeof columns> {
     description: 'The article URL of the page that states the offers.',
   };
   override readonly output = columns;
-  // One page for each model call. Four calls at once stay inside the rate
-  // limits of a Claude subscription.
+  // One page for each model call, and four calls at once through the
+  // ChatGPT login of Codex. Four was set for Claude Haiku's subscription
+  // limits (7e7c06b) and kept when GPT-6-Luna replaced it (f85637d); no
+  // Codex limit at four calls has been measured.
   override readonly batch = 1;
   override readonly concurrency = 4;
 
