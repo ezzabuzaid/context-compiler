@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { UnifiedConfig } from 'promptfoo';
 
 import { ProgramOffers } from '../src/rules/program-offers.ts';
+import { scorers } from './assertions/offers.ts';
 import { answerKeyFile } from './dataset/answer-key.ts';
 import { cache } from './dataset/pages.ts';
 
@@ -23,6 +24,31 @@ export default {
   tests: {
     path: `file://${join(import.meta.dirname, 'tests.ts')}:offers`,
     config: { answerKey: answerKeyFile, pages: cache },
+  },
+  // Each row's case is in its vars, so every row shares the assertions.
+  defaultTest: {
+    assert: scorers.assert(
+      'valid',
+      'perfect',
+      'precision',
+      'recall',
+      'f1',
+      'presence precision',
+      'presence recall',
+      'presence f1',
+      'token f1',
+      'items precision',
+      'items recall',
+      'items f1',
+      'precision by field',
+      'recall by field',
+      'f1 by field',
+      'presence precision by field',
+      'presence recall by field',
+      'presence f1 by field',
+      'token f1 by field',
+      'false alarms',
+    ),
   },
   // As many calls at once as the app makes.
   evaluateOptions: { maxConcurrency: new ProgramOffers().concurrency },

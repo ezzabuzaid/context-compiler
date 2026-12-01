@@ -6,6 +6,7 @@ import test from 'node:test';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { promptfoo } from '../src/testing/promptfoo.ts';
+import { scorers } from './assertions/offers.ts';
 
 const mention = { start: 1701, end: 1868 };
 const credits = {
@@ -42,20 +43,14 @@ export default class Fixed {
 `,
   );
   const row = (url: string, expected: unknown) => ({
-    vars: { url },
-    assert: [
-      {
-        type: 'javascript',
-        value: `file://${join(import.meta.dirname, 'assertions/offers.ts')}`,
-        config: { expected },
-      },
-    ],
+    vars: { url, expected },
   });
   await writeFile(
     join(folder.path, 'promptfooconfig.yaml'),
     JSON.stringify({
       prompts: ['{{url}}'],
       providers: [`file://${join(folder.path, 'provider.mjs')}`],
+      defaultTest: { assert: scorers.assert('recall', 'valid') },
       tests: [
         row('a', {
           offers: [credits, support],
