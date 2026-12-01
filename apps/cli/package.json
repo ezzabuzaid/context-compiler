@@ -38,20 +38,20 @@
     "@workspace/connector-slack-desktop": "0.0.1",
     "@workspace/connector-whatsapp-desktop": "0.0.1",
     "@workspace/settings": "0.0.1",
-    "@zukhruf/election": "^0.8.228",
-    "@zukhruf/launchd": "^0.8.228",
-    "@zukhruf/pool": "^0.8.228",
-    "@zukhruf/single-flight": "^0.8.228",
-    "@zukhruf/sqlite-federation": "^0.8.228",
-    "@zukhruf/tcc": "^0.8.228",
+    "@zukhruf/election": "^0.8.272",
+    "@zukhruf/launchd": "^0.8.272",
+    "@zukhruf/pool": "^0.8.272",
+    "@zukhruf/single-flight": "^0.8.272",
+    "@zukhruf/sqlite-federation": "^0.8.272",
+    "@zukhruf/tcc": "^0.8.272",
     "commander": "15.0.0"
   },
   "devDependencies": {
     "@eltjs/codec-chromium-indexeddb": "0.0.1",
-    "@zukhruf/fs": "^0.8.228",
-    "@zukhruf/parameterized-test": "^0.8.228",
-    "@zukhruf/process": "^0.8.228",
-    "@zukhruf/sqlite-open": "^0.8.228",
-    "@zukhruf/testing": "^0.8.228"
+    "@zukhruf/fs": "^0.8.272",
+    "@zukhruf/parameterized-test": "^0.8.272",
+    "@zukhruf/process": "^0.8.272",
+    "@zukhruf/sqlite-open": "^0.8.272",
+    "@zukhruf/testing": "^0.8.272"
   }
 }

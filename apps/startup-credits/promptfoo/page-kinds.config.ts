@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { UnifiedConfig } from 'promptfoo';
 
 import { PageKinds } from '../src/rules/page-kinds.ts';
+import { scorers } from './assertions/page-kinds.ts';
 import { answerKeyFile } from './dataset/answer-key.ts';
 import { cache } from './dataset/pages.ts';
 
@@ -22,6 +23,10 @@ export default {
   tests: {
     path: `file://${join(import.meta.dirname, 'tests.ts')}:kinds`,
     config: { answerKey: answerKeyFile, pages: cache },
+  },
+  // Each row's case is in its vars, so every row shares the assertions.
+  defaultTest: {
+    assert: scorers.assert('accuracy', 'precision', 'recall', 'f1'),
   },
   // The scores of the whole run that are not ratios of sums: the confusion
   // matrix and the macro and weighted averages.

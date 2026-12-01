@@ -1,5 +1,4 @@
 import {
-  type CaseReader,
   F1,
   Gate,
   Grouped,
@@ -8,29 +7,34 @@ import {
   Ratio,
   Recall,
   type Scorer,
-  ScorerSet,
 } from '@zukhruf/evals';
-import { PromptfooAssertion } from '@zukhruf/evals/promptfoo';
+import {
+  AssertionModule,
+  BreakdownAssertion,
+  ScorerAssertion,
+} from '@zukhruf/evals/promptfoo';
 import {
   AllMatched,
   ByBestMatch,
-  Case,
   type Comparison,
   ComparisonSpec,
   type Item,
   ItemMatches,
+  JsonSchema,
   JsonValue,
   type Match,
   PathMatches,
   PerField,
+  SchemaCompliance,
   TokenF1,
   TreeWalk,
   ValueMatches,
+  ValueVarsCase,
 } from '@zukhruf/evals/structured';
 import { type JsonData, toJsonParseValue } from '@zukhruf/python';
 import { z } from 'zod';
 
-import { spanSchema } from '../../src/offer.ts';
+import { spanSchema, storedOffersSchema } from '../../src/offer.ts';
 import { pageKinds } from '../../src/rules/page-kinds.ts';
 import { same } from '../../src/same.ts';
 import { lookalikeSchema } from '../dataset/answer-key.ts';
@@ -60,10 +64,13 @@ class SameSentence implements Match {
 
 // The quote and its span are publisher text and its position; who and
 // duration are free text, not compared yet. The kind and the lookalikes of
-// the page are labels, not stated values: FalseAlarmsByReason reads them.
+// the page are labels, not stated values: FalseAlarmsByReason reads them. A
+// support offer has no value: its label writes `value: null`, and the harness
+// writes no key. So the comparison reads null as no value.
 const sameSentence = new SameSentence();
 const offerSpec = new ComparisonSpec({
   arrays: { '$.offers': new ByBestMatch(sameSentence) },
+  nullIsMissing: true,
   exclude: [
     '$.kind',
     '$.lookalikes',
@@ -92,36 +99,12 @@ const labelSchema = z.object({
   lookalikes: z.array(lookalikeSchema),
 });
 
-// The case of a page: its label, and why the harness did not answer it, or
-// null when it did. The provider decides that, not a schema: it gives an
-// invalid answer `invalid` in its metadata, and FailedCall gives a failed
-// call `failed`.
-class OffersCase extends Case {
-  readonly unanswered: string | null;
-
-  constructor(expected: JsonData, unanswered: string | null) {
-    super({ expected, weight: 1 });
-    this.unanswered = unanswered;
-  }
-}
-
-function pageOf({ case: page }: Comparison): OffersCase {
-  if (page instanceof OffersCase) return page;
-  throw new Error('The case of an offers comparison is not an offers page');
-}
-
-// Whether the harness answered the page. A page that it did not answer has
-// no hits (Penalized), and its expected offers stay in the wholes.
-class Answered extends Gate<Comparison> {
-  holds(comparison: Comparison): boolean {
-    return pageOf(comparison).unanswered === null;
-  }
-
-  explain(comparison: Comparison): string {
-    return `the harness did not answer: ${pageOf(comparison).unanswered}`;
-  }
-}
-const answered = new Answered();
+// Whether the harness answered the page: its answer agrees with the schema
+// of the offers that the provider gives. A failed call (FailedCall's answer
+// null, ADR 0005 of @zukhruf/evals) and an invalid answer do not. A page that
+// the harness did not answer has no hits, and its expected offers stay in
+// the wholes.
+const answered = new SchemaCompliance();
 
 // The stated offers of one reason, of all stated offers.
 type Share = { readonly part: number; readonly whole: number };
@@ -144,16 +127,16 @@ class FalseAlarmsByReason extends Grouped<Comparison, Share> {
     // A page that the harness did not answer has no hits, so each offer of
     // its invalid answer is a false alarm.
     const falseAlarms = answered.holds(comparison)
-      ? offers.unpairedStated.map(({ value }) =>
+      ? offers.unpairedActual.map(({ value }) =>
           this.#reason(value, label, expected),
         )
-      : Array.from({ length: offers.stated }, () => 'invalid answer');
+      : Array.from({ length: offers.actual }, () => 'invalid answer');
     for (const reason of reasons)
       yield [
         reason,
         {
           part: falseAlarms.filter((other) => other === reason).length,
-          whole: offers.stated,
+          whole: offers.actual,
         },
       ];
   }
@@ -178,87 +161,64 @@ const share: Scorer<Share> = {
   score: ({ part, whole }) => new Ratio(part, whole),
 };
 
-// A support offer has no value: its label writes `value: null`, and the
-// harness writes no key. So each scorer reads null as no value.
-const values = new ValueMatches({ nullIsMissing: true });
-const present = new PathMatches({ nullIsMissing: true });
+const values = new ValueMatches();
+const present = new PathMatches();
 const items = new ItemMatches();
 const penalized = (scorer: Scorer<Comparison>) =>
   new Penalized(scorer, answered);
 const words = new TokenF1({
   whenNoWords: 1,
   absentAs: null,
-  nullIsMissing: true,
 });
 
-const offerScorer = new ScorerSet(
-  {
-    valid: answered,
-    perfect: new AllMatched({ nullIsMissing: true }),
-    precision: penalized(new Precision(values)),
-    recall: penalized(new Recall(values)),
-    f1: penalized(new F1(values)),
-    'presence precision': penalized(new Precision(present)),
-    'presence recall': penalized(new Recall(present)),
-    'presence f1': penalized(new F1(present)),
-    'token f1': penalized(words),
-    'items precision': penalized(new Precision(items)),
-    'items recall': penalized(new Recall(items)),
-    'items f1': penalized(new F1(items)),
-    'precision by field': new PerField(penalized(new Precision(values))),
-    'recall by field': new PerField(penalized(new Recall(values))),
-    'f1 by field': new PerField(penalized(new F1(values))),
-    'presence precision by field': new PerField(
-      penalized(new Precision(present)),
+// The case of a page is its label, in vars.expected, with the schema of the
+// answer that the provider gives.
+const page = {
+  comparer: new TreeWalk(offerSpec),
+  cases: new ValueVarsCase({
+    schema: new JsonSchema(
+      JsonValue.from(z.toJSONSchema(z.object({ offers: storedOffersSchema }))),
     ),
-    'presence recall by field': new PerField(penalized(new Recall(present))),
-    'presence f1 by field': new PerField(penalized(new F1(present))),
-    'token f1 by field': new PerField(penalized(words)),
-    'false alarms': new FalseAlarmsByReason(share),
-  },
-  { comparer: new TreeWalk(offerSpec) },
-);
+  }),
+};
 
-// A case reads its label as ConfigCase does: as a JavaScript value, so an
-// integral float such as 7.0 is already 7, and with the weight 1.
-const configSchema = z.object({
-  expected: z.json(),
-  unanswered: z.string().nullable(),
+// Each score counts 1 in the score of a row, which is the mean of the
+// scores. A row passes when each gate holds: a gate passes at 1, and every
+// other score passes. A breakdown is not in the score of a row.
+const gate = (scorer: Gate<Comparison>) =>
+  new ScorerAssertion(scorer, { weight: 1, threshold: 1, ...page });
+const score = (scorer: Scorer<Comparison>) =>
+  new ScorerAssertion(scorer, { weight: 1, threshold: 0, ...page });
+const breakdown = (grouped: Grouped<Comparison, unknown>) =>
+  new BreakdownAssertion(grouped, page);
+
+export const scorers = new AssertionModule(import.meta.url, {
+  valid: gate(answered),
+  perfect: gate(new AllMatched()),
+  precision: score(penalized(new Precision(values))),
+  recall: score(penalized(new Recall(values))),
+  f1: score(penalized(new F1(values))),
+  'presence precision': score(penalized(new Precision(present))),
+  'presence recall': score(penalized(new Recall(present))),
+  'presence f1': score(penalized(new F1(present))),
+  'token f1': score(penalized(words)),
+  'items precision': score(penalized(new Precision(items))),
+  'items recall': score(penalized(new Recall(items))),
+  'items f1': score(penalized(new F1(items))),
+  'precision by field': breakdown(
+    new PerField(penalized(new Precision(values))),
+  ),
+  'recall by field': breakdown(new PerField(penalized(new Recall(values)))),
+  'f1 by field': breakdown(new PerField(penalized(new F1(values)))),
+  'presence precision by field': breakdown(
+    new PerField(penalized(new Precision(present))),
+  ),
+  'presence recall by field': breakdown(
+    new PerField(penalized(new Recall(present))),
+  ),
+  'presence f1 by field': breakdown(new PerField(penalized(new F1(present)))),
+  'token f1 by field': breakdown(new PerField(penalized(words))),
+  'false alarms': breakdown(new FalseAlarmsByReason(share)),
 });
-const pages: CaseReader<OffersCase> = {
-  from(config) {
-    const { expected, unanswered } = configSchema.parse(config);
-    return new OffersCase(JsonValue.from(expected).value, unanswered);
-  },
-};
 
-const assertion = new PromptfooAssertion(offerScorer, pages);
-
-// promptfoo gives the assertion the metadata of the provider's response.
-const unansweredSchema = z.union([
-  z
-    .object({ invalid: z.object({ message: z.string() }) })
-    .transform(({ invalid }) => invalid.message),
-  z.object({ failed: z.string() }).transform(({ failed }) => failed),
-]);
-
-// PromptfooAssertion reads its case from the assertion's config, so why the
-// harness did not answer goes there beside the label.
-export default (
-  output: unknown,
-  {
-    config,
-    metadata,
-  }: {
-    readonly config?: Readonly<Record<string, unknown>>;
-    readonly metadata?: unknown;
-  },
-) => {
-  const unanswered = unansweredSchema.safeParse(metadata);
-  return assertion.grade(output, {
-    config: {
-      ...config,
-      unanswered: unanswered.success ? unanswered.data : null,
-    },
-  });
-};
+export default scorers.functions;

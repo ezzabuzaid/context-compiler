@@ -584,7 +584,7 @@ void describe(
       });
     });
 
-    void test('the eval has one row for each test page of the answer key, with the page from the cache and its kind', async () => {
+    void test('the eval has one row for each test page of the answer key, with the page from the cache, its label and its kind', async () => {
       const program = programPage('https://program.example/startups', [
         { kind: 'credits', value: thirtyThousand, in: [credits] },
       ]);
@@ -611,14 +611,23 @@ void describe(
           .toSorted((a, b) =>
             String(a.vars['url']).localeCompare(String(b.vars['url'])),
           ),
-        [home, program].map((page) => ({
-          vars: {
-            url: page.url,
-            title: `Startups at ${new URL(page.url).hostname}`,
-            text: textOf(page),
-          },
-          kind: page.kind,
-        })),
+        [home, program].map((page) => {
+          const [label] = answerKeyOf([page]).pages;
+          assert.ok(label);
+          return {
+            vars: {
+              url: page.url,
+              title: `Startups at ${new URL(page.url).hostname}`,
+              text: textOf(page),
+              expected: {
+                offers: page.kind === 'program' ? label.offers : [],
+                kind: page.kind,
+                lookalikes: label.lookalikes,
+              },
+            },
+            kind: page.kind,
+          };
+        }),
       );
     });
 
