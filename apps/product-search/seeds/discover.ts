@@ -16,7 +16,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Backoff, Semaphore, delay } from '@zukhruf/async';
+import { Backoff, SemaphoreSlim, delay } from '@zukhruf/async';
 import * as robots from 'robots-parser';
 import { z } from 'zod';
 
@@ -245,7 +245,7 @@ async function verify(host: string, sample: URL): Promise<Verdict> {
 }
 
 // One request at a time to each host; four hosts at once.
-const hostsAtOnce = new Semaphore(4);
+const hostsAtOnce = new SemaphoreSlim(4);
 const verdicts = await Promise.all(
   [...samples].map(async ([host, sample]): Promise<Verdict> => {
     using _ = await hostsAtOnce.acquire({ signal: undefined });
