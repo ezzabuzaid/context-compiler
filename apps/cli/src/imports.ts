@@ -211,6 +211,7 @@ export class Imports {
             using observed = new SyncPasses(connector, {
               progress: (...args) => observer.progress(...args),
               passed: (_, summary) => own(summary),
+              cleared: (...args) => observer.cleared(...args),
             });
             const outcome = await observed.run(() =>
               connector.import(settings, selection, signal),
@@ -561,6 +562,7 @@ async function keepCurrent(
   using observed = new WatchPasses(connector, {
     progress: (...args) => observer.progress(...args),
     passed: (_, summary) => show(summary),
+    cleared: (...args) => observer.cleared(...args),
   });
   const outcome = await observed.run(() =>
     connector.watch(settings, selection),

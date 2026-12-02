@@ -2047,6 +2047,58 @@ test('a connector the user added syncs and answers queries beside the built-in c
   });
 });
 
+test('a sync after a connector keyed its stream anew clears that stream, says why, and loads it again with only what the app holds now', async () => {
+  await using mac = await new TemporaryFiles().directory('cli-e2e-', {
+    parent: homes,
+  });
+  await withConnectors(mac.path);
+  await cli(mac.path, 'setup', '--connector', 'photos');
+  await cli(mac.path, 'sync');
+  // A new release of the connector keys its photos by title and id, and the
+  // app no longer holds Snow.
+  const connector = join(
+    mac.path,
+    'Library/Application Support/Context Compiler/Connectors/photos/photos-connector.ts',
+  );
+  const keyed = await readFile(connector, 'utf8');
+  const rekeyed = keyed.replace(
+    "primaryKey: ['id'],",
+    "primaryKey: ['title', 'id'],",
+  );
+  assert.notEqual(rekeyed, keyed);
+  await writeFile(connector, rekeyed);
+  await writeFile(
+    join(mac.path, 'Pictures/photos.json'),
+    JSON.stringify([{ id: 'p1', title: 'Beach' }]),
+  );
+
+  const sync = await cli(mac.path, 'sync');
+  const photos = await cli(
+    mac.path,
+    'query',
+    'photos',
+    'SELECT id, title FROM photos ORDER BY id',
+    '--json',
+  );
+
+  assert.equal(sync.exitCode, 0, sync.stderr);
+  assert.deepEqual(
+    sync.stdout
+      .split('\n')
+      .filter((line) => line.startsWith('{'))
+      .map((line) => JSON.parse(line))
+      .filter(({ status }) => status === 'cleared')
+      .map(({ connector, stream, error }) => ({
+        connector,
+        stream,
+        why: /changed its primaryKey/.test(error),
+      })),
+    [{ connector: 'photos', stream: 'photos', why: true }],
+  );
+  assert.equal(photos.exitCode, 0, photos.stderr);
+  assert.deepEqual(JSON.parse(photos.stdout), [{ id: 'p1', title: 'Beach' }]);
+});
+
 test('a selected connector that was removed is reported by status, and sync still loads the other connectors', async () => {
   await using mac = await new TemporaryFiles().directory('cli-e2e-', {
     parent: homes,
