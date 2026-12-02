@@ -100,6 +100,12 @@ export class Reports extends DerivedDataset<SQLiteTable> {
     );
     using database = open(this.#path, { timeout: 30_000 });
     declaration.apply(database);
+    // The packages only check their tables; the app applies them (#6874).
+    // Vectors and events come again from the reports; the cache keeps what
+    // the model embedded.
+    Collection.declaration.apply(database, { rows: 'replace' });
+    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
+    EventDetector.declaration.apply(database, { rows: 'replace' });
     const upsert = database.prepare(
       `INSERT INTO report (id, url, title, lead, source, kind, publisher, published_at, stored_at)
       VALUES (:id, :url, :title, :lead, :source, :kind, :publisher, :published, :now)
