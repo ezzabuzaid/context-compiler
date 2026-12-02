@@ -86,7 +86,7 @@ A pass reads what the apps have written on disk. Slack, Teams and WhatsApp save 
 
 ## Read what a sync printed
 
-Without a terminal, a sync prints one JSON object per line as each connector's pass ends, plus `removed`, `interrupted` or `watched` lines for imports it did not run. A pass line has `connector`, `status`, `seconds`, `error`, and `streams` (each with `stream`, `written`, `deleted`, `errors`).
+Without a terminal, a sync prints one JSON object per line as each connector's pass ends, plus `removed`, `interrupted` or `watched` lines for imports it did not run, and a `cleared` line (`connector`, `stream`, `status: 'cleared'`, `error`) for each copy whose stream changed since its last load, which the import cleared to load again from the start. A pass line has `connector`, `status`, `seconds`, `error`, and `streams` (each with `stream`, `written`, `deleted`, `errors`).
 
 - `succeeded`: the pass loaded. `written` counts rows written, `deleted` rows removed.
 - `partial`: some copies loaded and some failed. `error` names each failure once, with the streams it took.
@@ -94,6 +94,7 @@ Without a terminal, a sync prints one JSON object per line as each connector's p
 - `cancelled`: another setup removed the connector mid-pass. Not a failure.
 - `watched`: a sync watch owns this import, so this sync left it alone. Not a failure.
 - `interrupted`: the pass it waited for stopped first.
+- `cleared`: a stream changed its declarations (for example its primary key), so the import dropped that copy's rows and loads it again. Not a failure; `error` says what changed.
 
 The exit status is 0 when every pass it ran succeeded or was cancelled; a `removed` or `watched` import does not change it. A `failed` or `partial` pass, or an import reported `interrupted`, makes it 1, and such a sync usually still imported most connectors, so read the lines rather than the status.
 

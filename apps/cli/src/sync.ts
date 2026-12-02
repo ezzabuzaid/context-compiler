@@ -32,7 +32,8 @@ export type PassSummary = {
   readonly error: string | null;
 };
 
-// One line a sync shows for an import: how its pass ended; removed, another
+// The line a sync ends with for an import (a copy the import clears to load
+// again is shown as it happens, by SyncReport.cleared): how its pass ended; removed, another
 // setup removed its connector while it ran; interrupted, the sync whose pass
 // this one waited for stopped first; or watched, a sync watch keeps it
 // current, so this sync runs no pass of it.
