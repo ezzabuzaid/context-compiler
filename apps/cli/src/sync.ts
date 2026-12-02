@@ -12,7 +12,11 @@ import {
   passError,
   passStatus,
 } from '@eltjs/elt';
-import type { Connector } from '@workspace/connector/connector';
+import {
+  type Connector,
+  CopyCleared,
+  clearedChannel,
+} from '@workspace/connector/connector';
 
 // How one pass of one connector ended, as sync reports it.
 export type PassSummary = {
@@ -38,16 +42,21 @@ export type SyncLine =
   | { readonly connector: string; readonly status: 'interrupted' }
   | { readonly connector: string; readonly status: 'watched' };
 
-// What a sync shows of each pass while it runs and once it ends.
+// What a sync shows of each pass while it runs and once it ends, and each
+// copy the import cleared to load it again.
 export type PassReport = {
   progress(connector: Connector, progress: CopyProgress): void;
   passed(connector: Connector, summary: PassSummary): void;
+  cleared(connector: Connector, cleared: CopyCleared): void;
 };
 
 // The ObservedPasses whose run() a pass runs in. Several connectors sync in
 // one process, and Node calls a subscriber in the async context of the pass
 // that publishes.
 const running = new AsyncLocalStorage<ObservedPasses>();
+
+// What a pass publishes, and what its import publishes beside it.
+const channels = [...Object.values(passChannels), clearedChannel];
 
 // How one connection's pass ended: its copies' outcomes, or the failure that
 // gave it no pass.
@@ -56,9 +65,10 @@ type ConnectionPass =
   | { readonly error: unknown };
 
 // Hears the passes of one connector that run inside run(): it shows each
-// copy's progress while it runs, and hands how each connection's pass ended,
-// once the import's sync history recorded it, to the subclass. A connector
-// with several sources runs one connection for each.
+// copy's progress while it runs and each copy its import cleared, and hands
+// how each connection's pass ended, once the import's sync history recorded
+// it, to the subclass. A connector with several sources runs one connection
+// for each.
 abstract class ObservedPasses implements Disposable {
   protected readonly connector: Connector;
   protected readonly report: PassReport;
@@ -73,13 +83,14 @@ abstract class ObservedPasses implements Disposable {
       this.ended(message.connection.name, { outcomes: message.outcomes });
     if (message instanceof PassFailed)
       this.ended(message.connection.name, { error: message.error });
+    if (message instanceof CopyCleared)
+      this.report.cleared(this.connector, message);
   };
 
   constructor(connector: Connector, report: PassReport) {
     this.connector = connector;
     this.report = report;
-    for (const channel of Object.values(passChannels))
-      channel.subscribe(this.#hear);
+    for (const channel of channels) channel.subscribe(this.#hear);
   }
 
   run<T>(load: () => Promise<T>): Promise<T> {
@@ -98,8 +109,7 @@ abstract class ObservedPasses implements Disposable {
   protected abstract ended(connection: string, pass: ConnectionPass): void;
 
   [Symbol.dispose]() {
-    for (const channel of Object.values(passChannels))
-      channel.unsubscribe(this.#hear);
+    for (const channel of channels) channel.unsubscribe(this.#hear);
   }
 }
 

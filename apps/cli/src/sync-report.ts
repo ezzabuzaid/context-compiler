@@ -1,7 +1,7 @@
 import { type SpinnerResult, intro, log, outro, spinner } from '@clack/prompts';
 
 import type { CopyProgress } from '@eltjs/elt';
-import type { Connector } from '@workspace/connector/connector';
+import type { Connector, CopyCleared } from '@workspace/connector/connector';
 
 import type { SyncObserver } from './imports.ts';
 import type { PassSummary } from './sync.ts';
@@ -61,6 +61,23 @@ export class SyncReport implements SyncObserver {
       if (summary.status === 'succeeded') log.success(line);
       else log.warn(`${title.padEnd(10)} ${summary.status} · ${summary.error}`);
     });
+  }
+
+  // A copy whose stream changed since its import last loaded it: the import
+  // dropped its rows and loads it again from the start, and the line says why.
+  cleared({ name, title }: Connector, { copy, error }: CopyCleared): void {
+    this.line(
+      {
+        connector: name,
+        stream: copy.from.name,
+        status: 'cleared',
+        error: error.message,
+      },
+      () =>
+        log.warn(
+          `${title.padEnd(10)} ${copy.from.name} cleared to load again from the start · ${error.message}`,
+        ),
+    );
   }
 
   // The spinner comes back after the line, so a sync that only waits still

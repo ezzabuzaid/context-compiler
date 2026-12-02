@@ -1,3 +1,4 @@
+import { channel } from 'node:diagnostics_channel';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -13,6 +14,7 @@ import {
   Connection,
   Copy,
   CopyConfiguration,
+  type CopyOutcome,
   type DerivedDataset,
   type DocumentParser,
   DocumentText,
@@ -25,6 +27,7 @@ import {
   type ResumedPartition,
   type Source,
   type Stream,
+  StreamChangeError,
   StreamStatus,
   WatchError,
 } from '@eltjs/elt';
@@ -85,6 +88,25 @@ export type Preset = {
 export type ChoiceOptions = Choice & {
   readonly options: readonly { readonly id: string; readonly label: string }[];
 };
+
+// What an import publishes when it clears a copy, on a node:diagnostics_channel
+// channel, as elt publishes its passes on passChannels: a subscriber tells
+// its own import by the async context the message comes in.
+export const clearedChannel = channel('context-compiler:copy.cleared');
+
+/**
+ * A copy whose stream changed a declaration, such as its primary key, since
+ * its checkpoint was saved: the import cleared its rows and its checkpoint,
+ * so its next pass loads the stream from the start.
+ */
+export class CopyCleared {
+  readonly copy: Copy<SQLiteTable>;
+  readonly error: StreamChangeError;
+  constructor(copy: Copy<SQLiteTable>, error: StreamChangeError) {
+    this.copy = copy;
+    this.error = error;
+  }
+}
 
 // How one pass or watch of an import ended, for its host to show.
 export type ImportOutcome =
@@ -358,7 +380,13 @@ export abstract class Connector {
         let completed = false;
         await pRetry(
           async () => {
-            await pipeline.run({ signal: stopped });
+            try {
+              await pipeline.run({ signal: stopped });
+            } catch (error) {
+              if (error instanceof PipelineError)
+                await clearChanged(pipeline, error.results);
+              throw error;
+            }
             completed = true;
           },
           {
@@ -366,10 +394,14 @@ export abstract class Connector {
             minTimeout: 250,
             factor: 2,
             signal: stopped,
+            // A copy cleared because its stream changed loads again in the
+            // next attempt.
             shouldRetry: ({ error }) =>
               error instanceof PipelineError &&
-              error.errors.some((failure: unknown) =>
-                this.retryImport(failure),
+              error.errors.some(
+                (failure: unknown) =>
+                  failure instanceof StreamChangeError ||
+                  this.retryImport(failure),
               ),
           },
         ).catch((error: unknown) => {
@@ -386,7 +418,9 @@ export abstract class Connector {
   }
 
   // Keeps this connector's import current: a pass at once, then one for each
-  // change its source reports, each recorded in the import's sync history.
+  // change its source reports, each recorded in the import's sync history. A
+  // copy cleared because its stream changed loads again when the watch
+  // retries it, as it retries every copy that failed for a system reason.
   // The pipeline refreshes the import's derived data after each pass, in the
   // background, so the import never waits on it.
   // Ends once the user removes the connector, once its source's change
@@ -404,7 +438,9 @@ export abstract class Connector {
       async (pipeline, removal) => {
         const stopped =
           signal === undefined ? removal : AbortSignal.any([removal, signal]);
-        for await (const _pass of pipeline.watch({ signal: stopped })) continue;
+        for await (const event of pipeline.watch({ signal: stopped }))
+          if (event.kind === 'pass')
+            await clearChanged(pipeline, event.outcomes);
         // A watch ends quietly on abort, where a run throws its reason.
         removal.throwIfAborted();
       },
@@ -571,6 +607,28 @@ export abstract class Connector {
             ]),
       ],
     };
+  }
+}
+
+// Clears each copy of a pass whose stream changed a declaration since its
+// checkpoint was saved, which elt leaves to its host (elt ADR 0006), and says
+// so on clearedChannel. A clear drops the rows and the checkpoint, and the
+// next pass loads the stream from the start, where a reset would keep rows
+// keyed the old way beside the same records keyed the new way (#4456). The
+// rows the app no longer holds are lost: an import's rows are disposable,
+// and the host repairs what fails (Ezz, 2026-11-28). Every other copy keeps
+// its rows and its checkpoint.
+async function clearChanged(
+  pipeline: Pipeline<SQLiteTable>,
+  outcomes: readonly CopyOutcome<SQLiteTable>[],
+): Promise<void> {
+  for (const { copy, failures } of outcomes) {
+    const changed = failures
+      .map(({ error }) => error)
+      .find((error) => error instanceof StreamChangeError);
+    if (changed === undefined) continue;
+    await pipeline.clear([copy]);
+    clearedChannel.publish(new CopyCleared(copy, changed));
   }
 }
 
