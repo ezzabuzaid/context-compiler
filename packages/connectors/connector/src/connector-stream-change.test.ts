@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -17,6 +18,7 @@ import {
   StreamChangeError,
   passChannels,
 } from '@eltjs/elt';
+import { openDestination, warehouse } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
@@ -176,6 +178,7 @@ test(
   { timeout: 30_000 },
   async () => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(
@@ -194,6 +197,12 @@ test(
       includeAttachments: false,
     };
     settings.select([selection], { facts: () => before });
+    // The host applies elt's warehouse declaration before the first pass (#6879).
+    mkdirSync(settings.directory(selection), { recursive: true });
+    {
+      using database = openDestination(settings.database(selection));
+      warehouse.apply(database, { rows: 'keep' });
+    }
     await before.import(settings, selection);
     const after = new OneSourceConnector(
       new RekeyedSource(
@@ -246,6 +255,7 @@ test(
   { timeout: 30_000 },
   async () => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(
@@ -257,6 +267,12 @@ test(
       includeAttachments: false,
     };
     settings.select([selection], { facts: () => before });
+    // The host applies elt's warehouse declaration before the first pass (#6879).
+    mkdirSync(settings.directory(selection), { recursive: true });
+    {
+      using database = openDestination(settings.database(selection));
+      warehouse.apply(database, { rows: 'keep' });
+    }
     await before.import(settings, selection);
     const first = reads.length;
     const after = new OneSourceConnector(
@@ -294,6 +310,7 @@ test(
   { timeout: 60_000 },
   async () => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(
@@ -312,6 +329,12 @@ test(
       includeAttachments: false,
     };
     settings.select([selection], { facts: () => before });
+    // The host applies elt's warehouse declaration before the first pass (#6879).
+    mkdirSync(settings.directory(selection), { recursive: true });
+    {
+      using database = openDestination(settings.database(selection));
+      warehouse.apply(database, { rows: 'keep' });
+    }
     await before.import(settings, selection);
     const rekeyed = new RekeyedSource(
       ['chat', 'id'],

@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { Collection } from '@zukhruf/embeddings';
 import { EventDetector, design3152b } from '@zukhruf/event-detection';
-import { Declaration } from '@zukhruf/sqlite-drift';
+import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { UnavailableError, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { z } from 'zod';
@@ -17,9 +17,8 @@ import type { Source } from './sources.ts';
 
 // Rebuilt from the crawled articles on any run, so a changed declaration
 // replaces the rows.
-const declaration = new Declaration(
-  [
-    `CREATE TABLE report (
+const declaration = new SqliteDeclaration([
+  `CREATE TABLE report (
       id TEXT PRIMARY KEY,
       url TEXT NOT NULL,
       title TEXT NOT NULL,
@@ -34,15 +33,13 @@ const declaration = new Declaration(
       stored_at INTEGER NOT NULL,
       event INTEGER
     ) STRICT`,
-    `CREATE TABLE source (
+  `CREATE TABLE source (
       site TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       kind TEXT NOT NULL CHECK (kind IN ('lab', 'outlet')),
       feed TEXT
     ) STRICT`,
-  ],
-  { rows: 'replace' },
-);
+]);
 
 const articleSchema = z.object({
   inputUrl: z.string(),
@@ -99,7 +96,7 @@ export class Reports extends DerivedDataset<SQLiteTable> {
       ),
     );
     using database = open(this.#path, { timeout: 30_000 });
-    declaration.apply(database);
+    declaration.apply(database, { rows: 'replace' });
     // The packages only check their tables; the app applies them (#6874).
     // Vectors and events come again from the reports; the cache keeps what
     // the model embedded.

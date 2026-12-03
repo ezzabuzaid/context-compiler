@@ -1,7 +1,12 @@
 import { join } from 'node:path';
 
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
-import { SQLiteDestination, SQLiteSyncHistory } from '@eltjs/elt-sqlite';
+import {
+  SQLiteDestination,
+  SQLiteSyncHistory,
+  openDestination,
+  warehouse,
+} from '@eltjs/elt-sqlite';
 import {
   AdaptiveRevisit,
   CompositeRevisit,
@@ -27,6 +32,14 @@ export const userAgent =
 const destination = new SQLiteDestination({
   path: join(directory, 'articles.sqlite'),
 });
+// The destination only checks the objects of elt's warehouse declaration in
+// its file, checkpoint tables included; the app applies it before the first
+// load (#6879). The sync history and the checkpoints are progress, so a
+// changed declaration keeps the rows.
+{
+  using database = openDestination(destination.path);
+  warehouse.apply(database, { rows: 'keep' });
+}
 // One server runs the passes, so a pass left running belongs to a server
 // that stopped.
 const history = new SQLiteSyncHistory({ soleWriter: true });

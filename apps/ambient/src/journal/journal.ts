@@ -14,7 +14,10 @@ export class Journal implements Disposable {
 
   constructor(path: string) {
     this.#db = open(path);
-    tables.apply(this.#db);
+    // The ledger of what Ambient received, decided and told the user: no
+    // run can read it again, since each feed committed past its changes, so
+    // a changed declaration keeps the rows.
+    tables.apply(this.#db, { rows: 'keep' });
   }
 
   capture(source: string, change: ChangeEvent): Evidence {

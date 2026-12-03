@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +16,7 @@ import {
   Stream,
   passChannels,
 } from '@eltjs/elt';
-import { readPassStatus } from '@eltjs/elt-sqlite';
+import { openDestination, readPassStatus, warehouse } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
@@ -169,6 +170,12 @@ function selected(
   settings.select([selection], {
     facts: () => connector,
   });
+  // The host applies elt's warehouse declaration before the first pass (#6879).
+  mkdirSync(settings.directory(selection), { recursive: true });
+  {
+    using database = openDestination(settings.database(selection));
+    warehouse.apply(database, { rows: 'keep' });
+  }
   return selection;
 }
 
@@ -202,6 +209,7 @@ test(
         StoreDeniedError,
       ),
     ]);
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = selected(settings, connector, true);
     const written: number[] = [];
@@ -268,6 +276,7 @@ test(
       new Store('chromium:dia', { notes: [{ id: 'n1' }] }, NotesDeniedError),
       tabs,
     ]);
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = selected(settings, connector);
     const denied = new TabsDeniedError('Dia’s archive is behind access.');
@@ -354,6 +363,7 @@ test(
       ),
       new Store('dia-desktop', { notes: [{ id: 'dia' }] }, StoreDeniedError),
     ]);
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = selected(settings, connector);
 

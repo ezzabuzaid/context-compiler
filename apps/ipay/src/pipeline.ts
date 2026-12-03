@@ -7,6 +7,8 @@ import {
   SQLiteDestination,
   SQLiteSyncHistory,
   View,
+  openDestination,
+  warehouse,
 } from '@eltjs/elt-sqlite';
 
 import { contextCompiler, importPaths } from './imports.ts';
@@ -21,6 +23,14 @@ mkdirSync(directory, { recursive: true });
 const destination = new SQLiteDestination({
   path: join(directory, 'ipay.sqlite'),
 });
+// The destination only checks the objects of elt's warehouse declaration in
+// its file, checkpoint tables included; the app applies it before the first
+// load (#6879). The sync history and the checkpoints are progress, so a
+// changed declaration keeps the rows.
+{
+  using database = openDestination(destination.path);
+  warehouse.apply(database, { rows: 'keep' });
+}
 const source = new ImportsSource(importPaths());
 const invoiceEmails = destination.table('invoice_emails');
 const bankMessages = destination.table('bank_messages');

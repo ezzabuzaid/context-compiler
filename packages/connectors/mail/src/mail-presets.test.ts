@@ -9,7 +9,11 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 
 import { CopyProgress, PassStarted, Pipeline, passChannels } from '@eltjs/elt';
-import { SQLiteSyncHistory } from '@eltjs/elt-sqlite';
+import {
+  SQLiteSyncHistory,
+  openDestination,
+  warehouse,
+} from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector, Preset } from '@workspace/connector/connector';
 import { Settings } from '@workspace/settings';
@@ -52,6 +56,11 @@ async function importMail(
     scope: {},
     includeAttachments: false,
   });
+  // The host applies elt's warehouse declaration before the first load (#6879).
+  {
+    using database = openDestination(join(directory, 'data.sqlite'));
+    warehouse.apply(database, { rows: 'keep' });
+  }
   const history = new SQLiteSyncHistory();
   await new Pipeline({
     clock: globalThis,
@@ -584,6 +593,7 @@ test('mail_messages reads each message with both body formats, recipients, subje
     await t.test(
       `Mail import handles ${name} within its retry bound`,
       async () => {
+        Settings.install(join(scratch.path, name), { rows: 'keep' });
         using settings = new Settings(join(scratch.path, name));
         const selection = {
           connector: 'mail',
@@ -593,6 +603,12 @@ test('mail_messages reads each message with both body formats, recipients, subje
         settings.select([selection], {
           facts: () => connector,
         });
+        // The host applies elt's warehouse declaration before the first pass (#6879).
+        mkdirSync(settings.directory(selection), { recursive: true });
+        {
+          using database = openDestination(settings.database(selection));
+          warehouse.apply(database, { rows: 'keep' });
+        }
         const file = join(mailbox, 'UUID/Data/Messages/1.emlx');
         const original = readFileSync(file);
         const malformedFile = join(mailbox, 'UUID/Data/Messages/2.emlx');

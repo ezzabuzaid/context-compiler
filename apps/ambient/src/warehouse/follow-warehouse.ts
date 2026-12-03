@@ -51,6 +51,10 @@ export async function followWarehouse(
       const checkpoints = join(directory, `${hash('sha256', key)}.sqlite`);
       const worker = BackgroundService.start(async (watching) => {
         using database = open(checkpoints);
+        // The checkpoint store only checks its tables; Ambient applies them
+        // (#6879). A position is progress, so a changed declaration keeps
+        // the rows.
+        SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
         // A notice is about a change, not about the rows that were there
         // before Ambient first ran: the first pass is a baseline.
         using feed = new Changefeed(source.database, {

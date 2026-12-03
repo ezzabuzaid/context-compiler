@@ -8,6 +8,7 @@ import { builtInConnectors } from '@workspace/connector-manifest/built-in-connec
 import { Connectors } from '@workspace/connector-manifest/connectors';
 import { provideHostModules } from '@workspace/connector-manifest/host-modules';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
+import { Settings } from '@workspace/settings';
 
 import { BackgroundWatch } from './background-watch.ts';
 import { OptionsCommand } from './commands/options.ts';
@@ -57,6 +58,10 @@ const { directory, transcriptionModel } = program.opts<{
   directory: string;
   transcriptionModel?: string;
 }>();
+// The settings only check their tables; the CLI makes them at start
+// (#6879). The selection is the user's, so a changed declaration keeps the
+// rows.
+Settings.install(directory, { rows: 'keep' });
 await using parsing = new Parsing(directory);
 if (transcriptionModel !== undefined)
   await parsing

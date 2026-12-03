@@ -10,7 +10,11 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 
 import { Pipeline } from '@eltjs/elt';
-import { SQLiteSyncHistory } from '@eltjs/elt-sqlite';
+import {
+  SQLiteSyncHistory,
+  openDestination,
+  warehouse,
+} from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector, Preset } from '@workspace/connector/connector';
 
@@ -52,6 +56,11 @@ async function importActivity(
     scope: {},
     includeAttachments: false,
   });
+  // The host applies elt's warehouse declaration before the first load (#6879).
+  {
+    using database = openDestination(join(directory, 'data.sqlite'));
+    warehouse.apply(database, { rows: 'keep' });
+  }
   const history = new SQLiteSyncHistory();
   await new Pipeline({
     clock: globalThis,

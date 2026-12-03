@@ -19,7 +19,11 @@ import { Msw } from '@zukhruf/testing/msw';
 import { HttpResponse, http } from 'msw';
 
 import { type DocumentParser, Pipeline } from '@eltjs/elt';
-import { SQLiteSyncHistory } from '@eltjs/elt-sqlite';
+import {
+  SQLiteSyncHistory,
+  openDestination,
+  warehouse,
+} from '@eltjs/elt-sqlite';
 import { ScratchMac } from '@eltjs/sdk-chromium-cookies/test';
 import { ImageFormat } from '@eltjs/source-apple-macos/image-format';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
@@ -412,6 +416,11 @@ test('an import that keeps attachments, as setup does by default, makes the text
     scope: { collectionIds: [hive.pk] },
     includeAttachments: true,
   });
+  // The host applies elt's warehouse declaration before the first load (#6879).
+  {
+    using database = openDestination(join(imports.path, 'data.sqlite'));
+    warehouse.apply(database, { rows: 'keep' });
+  }
   const history = new SQLiteSyncHistory();
 
   await new Pipeline({

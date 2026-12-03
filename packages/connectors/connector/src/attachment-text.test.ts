@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
-import { chmodSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import {
   chmod,
   mkdir,
@@ -34,7 +34,11 @@ import {
   Stream,
   passChannels,
 } from '@eltjs/elt';
-import { SQLiteSyncHistory } from '@eltjs/elt-sqlite';
+import {
+  SQLiteSyncHistory,
+  openDestination,
+  warehouse,
+} from '@eltjs/elt-sqlite';
 import { AudioFormat } from '@eltjs/source-apple-macos/audio-format';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
@@ -185,6 +189,11 @@ async function importStore(
       scope: {},
       includeAttachments: true,
     });
+    // The host applies elt's warehouse declaration before the first load (#6879).
+    {
+      using database = openDestination(join(imported, 'data.sqlite'));
+      warehouse.apply(database, { rows: 'keep' });
+    }
     return new Pipeline({
       clock: globalThis,
       connections: [connection],
@@ -380,6 +389,7 @@ async function watchedImport(directory: string, parser: DocumentParser) {
   await mkdir(upstream, { recursive: true });
   const source = new FolderSource(upstream);
   const connector = new FolderConnector({ documentParser: parser }, source);
+  Settings.install(join(directory, 'Imports'), { rows: 'keep' });
   const settings = new Settings(join(directory, 'Imports'));
   const selection = {
     connector: connector.name,
@@ -387,6 +397,12 @@ async function watchedImport(directory: string, parser: DocumentParser) {
     includeAttachments: true,
   };
   settings.select([selection], { facts: () => connector });
+  // The host applies elt's warehouse declaration before the first pass (#6879).
+  mkdirSync(settings.directory(selection), { recursive: true });
+  {
+    using database = openDestination(settings.database(selection));
+    warehouse.apply(database, { rows: 'keep' });
+  }
   return {
     connector,
     settings,

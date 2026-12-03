@@ -22,7 +22,11 @@ import {
   type SourceMessage,
   Stream,
 } from '@eltjs/elt';
-import { SQLiteSyncHistory } from '@eltjs/elt-sqlite';
+import {
+  SQLiteSyncHistory,
+  openDestination,
+  warehouse,
+} from '@eltjs/elt-sqlite';
 import { SpeechModels } from '@eltjs/sdk-macos-speech-models';
 import { VisionWorker } from '@eltjs/source-apple-macos/vision';
 import { visionKind } from '@eltjs/source-apple-macos/vision-kind';
@@ -117,6 +121,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   await using directory = await new TemporaryFiles().directory(
     'transcription-host-',
   );
+  Settings.install(directory.path, { rows: 'keep' });
   const audio = join(directory.path, 'voice.opus');
   await writeFile(audio, Buffer.from([0, 1, 2, 3]));
   // A whisper.cpp model's magic is enough for discovery to list the model.
@@ -186,6 +191,11 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
     scope: {},
     includeAttachments: true,
   });
+  // The host applies elt's warehouse declaration before the first load (#6879).
+  {
+    using database = openDestination(join(imported, 'data.sqlite'));
+    warehouse.apply(database, { rows: 'keep' });
+  }
   const pipeline = new Pipeline({
     clock: globalThis,
     connections: [connection],
