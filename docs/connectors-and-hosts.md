@@ -23,7 +23,7 @@ No version number marks these files. Each owner compares the tables it keeps wit
 - `Settings.install(directory, { rows: 'keep' })` makes `settings.sqlite` before the CLI opens any `Settings`, and publishes `selected_connectors`; `new Settings(root)` only checks. The selection is the user's, so a changed declaration keeps it.
 - Before a pass, the CLI applies `warehouse` of `@eltjs/elt-sqlite`, the declaration of every fixed object of the file (checkpoint tables, sync history, catalog), to the import's `data.sqlite` (`Settings.database`) with `rows: 'keep'`, since the sync history and the checkpoints are progress. elt's load only checks it, so an import into a file that no host prepared records a failed pass with a `config` failure. `Connector.import` and `Connector.watch` leave this to their host; every host of the connector applies it.
 
-The sync history is replaced when the next pass installs it, and until then `readPassStatus` reads it as no status. Each selection's folder comes from its scope and attachment choice (`Settings.directory`).
+A sync history that another version declared otherwise stays until the host applies `warehouse` again, which rebuilds its tables and keeps their rows; until then `readPassStatus` reads it as no status. Each selection's folder comes from its scope and attachment choice (`Settings.directory`).
 
 ## Imports and their owners
 
