@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import { open } from '@zukhruf/sqlite-open';
 import { Msw } from '@zukhruf/testing/msw';
 import { HttpResponse, http } from 'msw';
 
+import { openDestination, warehouse } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
@@ -104,6 +105,7 @@ test('an import with no category chosen loads the categories alone, and requests
   await using scratch = await new TemporaryFiles().directory('opensooq-');
   await using wire = openSooq();
   const opensooq = connector();
+  Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
   using settings = new Settings(join(scratch.path, 'Imports'));
   const selection = {
     connector: opensooq.name,
@@ -113,6 +115,12 @@ test('an import with no category chosen loads the categories alone, and requests
   settings.select([selection], {
     facts: () => opensooq,
   });
+  // The host applies elt's warehouse declaration before the first pass (#6879).
+  mkdirSync(settings.directory(selection), { recursive: true });
+  {
+    using database = openDestination(settings.database(selection));
+    warehouse.apply(database, { rows: 'keep' });
+  }
 
   const outcome = await opensooq.import(settings, selection);
 
@@ -166,6 +174,7 @@ test('an import of the categories chosen in setup loads their listings and the c
   const chosen = (categories?.options ?? [])
     .filter(({ label }) => label.includes(' / '))
     .map(({ id }) => id);
+  Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
   using settings = new Settings(join(scratch.path, 'Imports'));
   const selection = {
     connector: opensooq.name,
@@ -175,6 +184,12 @@ test('an import of the categories chosen in setup loads their listings and the c
   settings.select([selection], {
     facts: () => opensooq,
   });
+  // The host applies elt's warehouse declaration before the first pass (#6879).
+  mkdirSync(settings.directory(selection), { recursive: true });
+  {
+    using database = openDestination(settings.database(selection));
+    warehouse.apply(database, { rows: 'keep' });
+  }
 
   const outcome = await opensooq.import(settings, selection);
 

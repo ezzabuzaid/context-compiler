@@ -3,13 +3,18 @@ import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
+import type { Rows } from '@zukhruf/schema-drift';
+import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { DataVersion } from '@zukhruf/sqlite-data-version';
-import { Declaration } from '@zukhruf/sqlite-drift';
 import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import type { FailureType } from '@eltjs/elt';
-import { installSQLiteCatalog, publishSQLiteViews } from '@eltjs/elt-sqlite';
+import {
+  catalog,
+  installSQLiteCatalog,
+  publishSQLiteViews,
+} from '@eltjs/elt-sqlite';
 
 import {
   type ConnectorFacts,
@@ -24,18 +29,31 @@ const writerWaitMs = 30_000;
 // as Airbyte's worker sends a heartbeat to learn its sync was cancelled.
 const heartbeatMs = 1_000;
 
-// Tables another version declared otherwise are replaced, and the selection
-// they held is lost: stored settings are disposable, so the user sets up again.
-// A selection and a failure name their import by its folder relative to the
-// root, so a store moved to another folder still names its imports.
-const settingsTables = new Declaration(
-  [
-    'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL)',
-    "CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failure_type TEXT NOT NULL CHECK (failure_type IN ('config', 'system')), failed_at TEXT NOT NULL)",
-    'CREATE TABLE transcription (id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL)',
-  ],
-  { rows: 'replace' },
-);
+// The tables of settings.sqlite. The host makes them with Settings.install
+// and chooses what a changed declaration does with their rows; a Settings
+// only checks them (#6879). A selection and a failure name their import by
+// its folder relative to the root, so a store moved to another folder still
+// names its imports.
+const settingsTables = new SqliteDeclaration([
+  'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL)',
+  "CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failure_type TEXT NOT NULL CHECK (failure_type IN ('config', 'system')), failed_at TEXT NOT NULL)",
+  'CREATE TABLE transcription (id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL)',
+]);
+
+// Agents read settings.sqlite with sqlite3 -readonly in a sandbox that
+// cannot write its folder, so its -wal and -shm files stay at the close.
+function openSettings(path: string): DatabaseSync {
+  return open(path, {
+    timeout: writerWaitMs,
+    journal: new PersistentWriteAheadLog(),
+  });
+}
+
+// Publishes selected_connectors and the catalog listing it; safe to repeat.
+function publish(database: DatabaseSync, path: string): void {
+  publishSQLiteViews(database, { views: [selectedConnectors] });
+  installSQLiteCatalog({ path });
+}
 
 // An import's folder in its connector's folder is named by the first hex
 // digits of the SHA-256 of its selection.
@@ -102,23 +120,33 @@ export class Settings implements Disposable {
   readonly root: string;
   private readonly settings: DatabaseSync;
 
-  constructor(root: string) {
-    this.root = root;
+  // Makes settings.sqlite under root as declared, with rows saying what a
+  // changed declaration does with the rows it holds, and publishes what
+  // readers see, so they find selected_connectors before anything is
+  // selected. A host calls it before it opens a Settings on root.
+  static install(root: string, { rows }: { rows: Rows }): void {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
-    const path = this.#path;
-    // Agents read settings.sqlite with sqlite3 -readonly in a sandbox that
-    // cannot write this folder, so its -wal and -shm files stay at the close.
-    this.settings = open(path, {
-      timeout: writerWaitMs,
-      journal: new PersistentWriteAheadLog(),
-    });
+    const path = join(root, 'settings.sqlite');
+    using database = openSettings(path);
+    chmodSync(path, 0o600);
+    const built = settingsTables.drift(database).drift !== 'fits';
+    settingsTables.apply(database, { rows });
+    // selected_connectors is described in, and listed by, elt's catalog,
+    // which installing it only checks (#6879). Its descriptions are what
+    // readers see, so a changed declaration keeps them.
+    catalog.apply(database, { rows: 'keep' });
+    if (built) publish(database, path);
+  }
+
+  // Opens the settings that Settings.install made under root, and throws
+  // SchemaDriftError when a table is missing or another version declared it
+  // otherwise.
+  constructor(root: string) {
+    this.root = root;
+    this.settings = openSettings(this.#path);
     try {
-      chmodSync(path, 0o600);
-      const built = settingsTables.drift(this.settings) !== 'fits';
-      settingsTables.apply(this.settings);
-      // Readers find selected_connectors before anything is selected.
-      if (built) this.#publish();
+      settingsTables.check(this.settings);
     } catch (error) {
       this.settings.close();
       throw error;
@@ -194,7 +222,7 @@ export class Settings implements Disposable {
       },
       { mode: 'immediate' },
     );
-    this.#publish();
+    publish(this.settings, this.#path);
   }
 
   // Every import directory but the selected one of each connector, including
@@ -265,12 +293,6 @@ export class Settings implements Disposable {
       signal: controller.signal,
       [Symbol.dispose]: () => held.dispose(),
     };
-  }
-
-  // Publishes selected_connectors and the catalog listing it; safe to repeat.
-  #publish() {
-    publishSQLiteViews(this.settings, { views: [selectedConnectors] });
-    installSQLiteCatalog({ path: this.#path });
   }
 
   // Where a connector's import lives: one directory per selection, so a pass

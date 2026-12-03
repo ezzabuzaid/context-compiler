@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -9,8 +9,9 @@ import {
   SingleFlight,
 } from '@zukhruf/single-flight';
 import type { Locate } from '@zukhruf/sqlite-federation';
+import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
 
-import { type PassState, readPassStatus } from '@eltjs/elt-sqlite';
+import { type PassState, readPassStatus, warehouse } from '@eltjs/elt-sqlite';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
 import { type Selection, Settings } from '@workspace/settings';
@@ -208,6 +209,7 @@ export class Imports {
               own({ connector: connector.name, status: 'watched' });
               return lines;
             }
+            installImport(settings, selection);
             using observed = new SyncPasses(connector, {
               progress: (...args) => observer.progress(...args),
               passed: (_, summary) => own(summary),
@@ -559,6 +561,7 @@ async function keepCurrent(
     owner = await election.campaign({ timeout: Number.POSITIVE_INFINITY });
   // Held until the watch ends; the kernel frees it if the process dies.
   await using _ = owner;
+  installImport(settings, selection);
   using observed = new WatchPasses(connector, {
     progress: (...args) => observer.progress(...args),
     passed: (_, summary) => show(summary),
@@ -575,6 +578,23 @@ async function keepCurrent(
   if (settings.staleImports().includes(directory))
     rmSync(directory, { recursive: true, force: true });
   return outcome.status === 'removed';
+}
+
+// Applies elt's warehouse declaration, checkpoint tables included, to an
+// import's file before its pass, since its destination only checks it
+// (#6879). The sync history and the checkpoints are progress, so a changed
+// declaration keeps the rows. It opens the file as elt's destination
+// does, with a persistent log and its wait for a writer, but leaves the
+// file's mode alone: openDestination makes the file writable again, so a
+// pass into a file that can no longer be written would no longer fail and
+// say so.
+function installImport(settings: Settings, selection: Selection): void {
+  mkdirSync(settings.directory(selection), { recursive: true, mode: 0o700 });
+  using database = open(settings.database(selection), {
+    journal: new PersistentWriteAheadLog(),
+    timeout: 30_000,
+  });
+  warehouse.apply(database, { rows: 'keep' });
 }
 
 // The selection a sync runs, which must name a connector.

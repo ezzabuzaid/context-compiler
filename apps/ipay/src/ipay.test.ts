@@ -23,7 +23,11 @@ import { waitFor } from '@zukhruf/testing/async';
 import { z } from 'zod';
 
 import { Pipeline } from '@eltjs/elt';
-import { SQLiteSyncHistory } from '@eltjs/elt-sqlite';
+import {
+  SQLiteSyncHistory,
+  openDestination,
+  warehouse,
+} from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import MailConnector from '@workspace/connector-apple-mail';
 import MessagesConnector from '@workspace/connector-apple-messages';
@@ -468,6 +472,7 @@ async function contextCompilerSync(
     ],
   ]);
   const of = (name: string) => connectors.get(name)!;
+  Settings.install(join(contextCompiler(home), 'Imports'), { rows: 'keep' });
   using settings = new Settings(join(contextCompiler(home), 'Imports'));
   const selections = names.map((name) => ({
     connector: name,
@@ -482,6 +487,11 @@ async function contextCompilerSync(
       settings.directory(selection),
       selection,
     );
+    // The host applies elt's warehouse declaration before the first load (#6879).
+    {
+      using database = openDestination(settings.database(selection));
+      warehouse.apply(database, { rows: 'keep' });
+    }
     // A copy that does not load fails the run with a PipelineError.
     await new Pipeline({
       clock: globalThis,

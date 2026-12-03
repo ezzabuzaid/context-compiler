@@ -5,6 +5,7 @@ import { join, relative } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
 
 import {
@@ -93,6 +94,7 @@ test('a selection is checked against what each connector can be narrowed by', ()
 
 test('readers find each selected import, where it lives and what access it needs in selected_connectors with the sqlite3 shell', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
+  Settings.install(scratch.path, { rows: 'keep' });
   const notes = {
     connector: 'notes',
     scope: { collectionIds: ['folder-1'] },
@@ -153,6 +155,8 @@ test(
   { skip: process.platform === 'win32' },
   async () => {
     await using scratch = await new TemporaryFiles().directory('store-');
+    Settings.install(scratch.path, { rows: 'keep' });
+    Settings.install(scratch.path, { rows: 'keep' });
     using store = new Settings(scratch.path);
     store.select(
       [{ connector: 'notes', scope: {}, includeAttachments: true }],
@@ -175,6 +179,8 @@ test(
   },
   async () => {
     await using scratch = await new TemporaryFiles().directory('store-');
+    Settings.install(scratch.path, { rows: 'keep' });
+    Settings.install(scratch.path, { rows: 'keep' });
     {
       using store = new Settings(scratch.path);
       store.select(
@@ -202,9 +208,11 @@ test(
 
 test('a store moved to another folder still names its imports, their failures and their databases', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
+  Settings.install(scratch.path, { rows: 'keep' });
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   const before = join(scratch.path, 'before');
   const after = join(scratch.path, 'after');
+  Settings.install(before, { rows: 'keep' });
   {
     using store = new Settings(before);
     store.select([notes], options);
@@ -229,35 +237,64 @@ test('a store moved to another folder still names its imports, their failures an
   ]);
 });
 
-test('readers find selected_connectors empty in a new store and in one whose tables another version declared otherwise, before anything is selected', async () => {
+test('readers find selected_connectors empty in a new store before anything is selected', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
-  const settings = join(scratch.path, 'settings.sqlite');
-  const selected = () =>
-    shell(settings, 'SELECT connector FROM selected_connectors');
 
-  new Settings(scratch.path)[Symbol.dispose]();
-  const fresh = selected();
+  Settings.install(scratch.path, { rows: 'keep' });
+
+  assert.deepEqual(
+    shell(
+      join(scratch.path, 'settings.sqlite'),
+      'SELECT connector FROM selected_connectors',
+    ),
+    { rows: [], stderr: '' },
+  );
+});
+
+test('a store that no install made is refused with SchemaDriftError', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+
+  assert.throws(
+    () => new Settings(scratch.path),
+    (error) =>
+      error instanceof SchemaDriftError &&
+      /selections \(table\) is missing/.test(error.message),
+  );
+});
+
+test('a store whose table another version declared otherwise is refused until an install keeps its selection', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  const notes = { connector: 'notes', scope: {}, includeAttachments: true };
+  Settings.install(scratch.path, { rows: 'keep' });
   {
     using store = new Settings(scratch.path);
-    store.select(
-      [{ connector: 'notes', scope: {}, includeAttachments: true }],
-      options,
-    );
+    store.select([notes], options);
   }
   {
-    using database = open(settings, { journal: new PersistentWriteAheadLog() });
+    using database = open(join(scratch.path, 'settings.sqlite'), {
+      journal: new PersistentWriteAheadLog(),
+    });
     database.exec(`DROP TABLE connection_failures;
       CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL)`);
   }
-  new Settings(scratch.path)[Symbol.dispose]();
-  const rebuilt = selected();
+  const refused = (() => {
+    try {
+      new Settings(scratch.path)[Symbol.dispose]();
+    } catch (error) {
+      return error;
+    }
+  })();
 
-  assert.deepEqual(fresh, { rows: [], stderr: '' });
-  assert.deepEqual(rebuilt, { rows: [], stderr: '' });
+  Settings.install(scratch.path, { rows: 'keep' });
+
+  using store = new Settings(scratch.path);
+  assert.ok(refused instanceof SchemaDriftError);
+  assert.deepEqual(store.selections(), [notes]);
 });
 
 test('a changed selection leaves its previous import stale, and a selection with problems changes nothing', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
+  Settings.install(scratch.path, { rows: 'keep' });
   using store = new Settings(scratch.path);
   const everything = {
     connector: 'notes',
@@ -298,6 +335,7 @@ test('a changed selection leaves its previous import stale, and a selection with
 
 test('removing a connector stops its running import', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
+  Settings.install(scratch.path, { rows: 'keep' });
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   using store = new Settings(scratch.path);
   store.select([notes], options);
@@ -322,6 +360,7 @@ test('removing a connector stops its running import', async () => {
 
 test('a selection that keeps a connector never stops its import', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
+  Settings.install(scratch.path, { rows: 'keep' });
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   const books = { connector: 'books', scope: {}, includeAttachments: true };
   using store = new Settings(scratch.path);
@@ -336,6 +375,7 @@ test('a selection that keeps a connector never stops its import', async () => {
 
 test('a selection that no longer names the import stops it before the first heartbeat', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
+  Settings.install(scratch.path, { rows: 'keep' });
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   using store = new Settings(scratch.path);
   store.select([], options);
@@ -347,6 +387,7 @@ test('a selection that no longer names the import stops it before the first hear
 
 test('a selection that cannot be read stops the import with its error and leaves the process running', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
+  Settings.install(scratch.path, { rows: 'keep' });
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   using store = new Settings(scratch.path);
   store.select([notes], options);
@@ -371,6 +412,7 @@ test('a selection that cannot be read stops the import with its error and leaves
 
 test('a disposed removal checks no more', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
+  Settings.install(scratch.path, { rows: 'keep' });
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   using store = new Settings(scratch.path);
   store.select([notes], options);
@@ -387,6 +429,7 @@ test('the transcription choice persists independently of connector selections an
   await using directory = await new TemporaryFiles().directory(
     'transcription-settings-',
   );
+  Settings.install(directory.path, { rows: 'keep' });
   {
     using settings = new Settings(directory.path);
     assert.equal(settings.transcription(), null);

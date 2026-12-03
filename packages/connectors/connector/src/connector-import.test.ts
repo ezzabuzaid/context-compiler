@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -18,6 +19,7 @@ import {
   Stream,
   passChannels,
 } from '@eltjs/elt';
+import { openDestination, warehouse } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
@@ -191,6 +193,7 @@ test(
         return resume.promise;
       }),
     );
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = {
       connector: connector.name,
@@ -200,6 +203,12 @@ test(
     settings.select([selection], {
       facts: () => connector,
     });
+    // The host applies elt's warehouse declaration before the first pass (#6879).
+    mkdirSync(settings.directory(selection), { recursive: true });
+    {
+      using database = openDestination(settings.database(selection));
+      warehouse.apply(database, { rows: 'keep' });
+    }
     const stop = new AbortController();
     const lost = 'The flight is no longer this pass’s';
     const first = connector.import(settings, selection, stop.signal);
@@ -241,6 +250,7 @@ test(
   { timeout: 30_000 },
   async () => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: unknown[] = [];
     const connector = new OneSourceConnector(
@@ -254,6 +264,12 @@ test(
     settings.select([selection], {
       facts: () => connector,
     });
+    // The host applies elt's warehouse declaration before the first pass (#6879).
+    mkdirSync(settings.directory(selection), { recursive: true });
+    {
+      using database = openDestination(settings.database(selection));
+      warehouse.apply(database, { rows: 'keep' });
+    }
     // The same import in a process of its own, whose source commits the
     // first note and then waits until the process is killed, as a process
     // that runs out of memory or is quit mid-pass leaves its pass.
@@ -366,6 +382,7 @@ test(
     await mkdir(join(scratch.path, 'Store'));
     await writeFile(file, 'Careem invoice 4471');
     const connector = new OneSourceConnector(new OneFileSource(file));
+    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = {
       connector: connector.name,
@@ -375,6 +392,12 @@ test(
     settings.select([selection], {
       facts: () => connector,
     });
+    // The host applies elt's warehouse declaration before the first pass (#6879).
+    mkdirSync(settings.directory(selection), { recursive: true });
+    {
+      using database = openDestination(settings.database(selection));
+      warehouse.apply(database, { rows: 'keep' });
+    }
     const read = (sql: string) => {
       using database = open(settings.database(selection), {
         readOnly: true,

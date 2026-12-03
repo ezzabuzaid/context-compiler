@@ -25,15 +25,15 @@
     "@eltjs/source-apple-macos": "0.0.1",
     "@eltjs/transcription-local": "0.0.1",
     "@workspace/settings": "0.0.1",
-    "@zukhruf/async": "^0.8.280",
-    "@zukhruf/checkpoint": "^0.8.280",
-    "@zukhruf/pool": "^0.8.280",
+    "@zukhruf/async": "^0.8.313",
+    "@zukhruf/checkpoint": "^0.8.313",
+    "@zukhruf/pool": "^0.8.313",
     "p-retry": "^8.0.1"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.280",
-    "@zukhruf/sqlite-open": "^0.8.280",
-    "@zukhruf/testing": "^0.8.280",
+    "@zukhruf/fs": "^0.8.313",
+    "@zukhruf/sqlite-open": "^0.8.313",
+    "@zukhruf/testing": "^0.8.313",
     "ai": "^7.0.177"
   }
 }

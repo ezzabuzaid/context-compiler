@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +15,12 @@ import {
   type SourceMessage,
   Stream,
 } from '@eltjs/elt';
-import { type SQLiteDestination, View } from '@eltjs/elt-sqlite';
+import {
+  type SQLiteDestination,
+  View,
+  openDestination,
+  warehouse,
+} from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
@@ -141,6 +146,7 @@ const both: ViewSpec = {
 async function imports(directory: string, views: readonly ViewSpec[]) {
   const broken = join(directory, 'broken');
   const connector = new TwoStoreConnector(broken, views);
+  Settings.install(join(directory, 'Imports'), { rows: 'keep' });
   const settings = new Settings(join(directory, 'Imports'));
   const selection = {
     connector: connector.name,
@@ -150,6 +156,12 @@ async function imports(directory: string, views: readonly ViewSpec[]) {
   settings.select([selection], {
     facts: () => connector,
   });
+  // The host applies elt's warehouse declaration before the first pass (#6879).
+  mkdirSync(settings.directory(selection), { recursive: true });
+  {
+    using database = openDestination(settings.database(selection));
+    warehouse.apply(database, { rows: 'keep' });
+  }
   return {
     settings,
     selection,

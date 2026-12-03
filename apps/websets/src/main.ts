@@ -9,7 +9,7 @@ import app from './app.ts';
 import { recordEvents } from './events.ts';
 import { runMonitor } from './monitoring.ts';
 import pipeline from './pipeline.ts';
-import queue, { monitors, searches } from './queue.ts';
+import queue, { install, monitors, searches } from './queue.ts';
 import { runSearch } from './searching.ts';
 import store from './store.ts';
 import { commits } from './warehouse.ts';
@@ -25,6 +25,7 @@ const failed = new AbortController();
 const watching = AbortSignal.any([shutdown.signal, failed.signal]);
 
 queue.on('error', (error) => console.error(`queue: ${reasonOf(error)}`));
+install();
 await queue.start();
 await queue.createQueue(searches);
 await queue.work(searches, async ([job]) => runSearch(job?.data, watching));

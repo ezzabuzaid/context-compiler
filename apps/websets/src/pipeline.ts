@@ -4,6 +4,8 @@ import {
   SQLiteDestination,
   SQLiteSyncHistory,
   View,
+  openDestination,
+  warehouse,
 } from '@eltjs/elt-sqlite';
 import {
   LinkReader,
@@ -23,6 +25,14 @@ import { warehousePath } from './warehouse.ts';
 import client from './web-client.ts';
 
 const destination = new SQLiteDestination({ path: warehousePath });
+// The destination only checks the objects of elt's warehouse declaration in
+// its file, checkpoint tables included; the app applies it before the first
+// load (#6879). The sync history and the checkpoints are progress, so a
+// changed declaration keeps the rows.
+{
+  using database = openDestination(destination.path);
+  warehouse.apply(database, { rows: 'keep' });
+}
 // One process runs the passes, so a pass left running belongs to one that
 // stopped.
 const history = new SQLiteSyncHistory({ soleWriter: true });
