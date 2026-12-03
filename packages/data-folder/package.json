@@ -10,7 +10,7 @@
     }
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.313",
-    "@zukhruf/testing": "^0.8.313"
+    "@zukhruf/fs": "^0.8.326",
+    "@zukhruf/testing": "^0.8.326"
   }
 }
