@@ -4,10 +4,10 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.331",
-    "@zukhruf/election": "^0.8.326",
-    "@zukhruf/pipes": "^0.8.326",
-    "@zukhruf/shutdown": "^0.8.326",
-    "@zukhruf/sqlite-open": "^0.8.326",
+    "@zukhruf/election": "^0.8.346",
+    "@zukhruf/pipes": "^0.8.346",
+    "@zukhruf/shutdown": "^0.8.346",
+    "@zukhruf/sqlite-open": "^0.8.346",
     "commander": "15.0.0",
     "zod": "4.6.7"
   }

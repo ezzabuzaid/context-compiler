@@ -33,6 +33,7 @@ import { visionKind } from '@eltjs/source-apple-macos/vision-kind';
 import { Settings } from '@workspace/settings';
 
 import { Connector, type ConnectorHost } from './connector.ts';
+import { installSettings } from './testing/settings.ts';
 import { Transcription } from './transcription.ts';
 
 // A store that the first check of a watch reads as changed, and that never
@@ -121,7 +122,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   await using directory = await new TemporaryFiles().directory(
     'transcription-host-',
   );
-  Settings.install(directory.path, { rows: 'keep' });
+  installSettings(directory.path);
   const audio = join(directory.path, 'voice.opus');
   await writeFile(audio, Buffer.from([0, 1, 2, 3]));
   // A whisper.cpp model's magic is enough for discovery to list the model.

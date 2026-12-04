@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { Command as Program } from 'commander';
 
+import { catalog } from '@eltjs/elt-sqlite';
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
 import { provideHostModules } from '@workspace/connector-manifest/host-modules';
@@ -60,8 +61,15 @@ const { directory, transcriptionModel } = program.opts<{
 }>();
 // The settings only check their tables; the CLI makes them at start
 // (#6879). The selection is the user's, so a changed declaration keeps the
-// rows.
-Settings.install(directory, { rows: 'keep' });
+// rows. selected_connectors is described in, and listed by, elt's catalog,
+// which installing it only checks; its descriptions are what readers see, so
+// a changed declaration keeps them too.
+{
+  using database = Settings.open(directory);
+  Settings.declaration.apply(database, { rows: 'keep' });
+  catalog.apply(database, { rows: 'keep' });
+  Settings.publish(database, directory);
+}
 await using parsing = new Parsing(directory);
 if (transcriptionModel !== undefined)
   await parsing

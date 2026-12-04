@@ -17,8 +17,9 @@ import type { Source } from './sources.ts';
 
 // Rebuilt from the crawled articles on any run, so a changed declaration
 // replaces the rows.
-const declaration = new SqliteDeclaration([
-  `CREATE TABLE report (
+const declaration = new SqliteDeclaration(
+  [
+    `CREATE TABLE report (
       id TEXT PRIMARY KEY,
       url TEXT NOT NULL,
       title TEXT NOT NULL,
@@ -33,13 +34,15 @@ const declaration = new SqliteDeclaration([
       stored_at INTEGER NOT NULL,
       event INTEGER
     ) STRICT`,
-  `CREATE TABLE source (
+    `CREATE TABLE source (
       site TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       kind TEXT NOT NULL CHECK (kind IN ('lab', 'outlet')),
       feed TEXT
     ) STRICT`,
-]);
+  ],
+  { name: '@workspace/what-is-going-on/reports' },
+);
 
 const articleSchema = z.object({
   inputUrl: z.string(),

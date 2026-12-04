@@ -25,6 +25,7 @@ import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-pa
 import { Settings } from '@workspace/settings';
 
 import { Connector } from './connector.ts';
+import { installSettings } from './testing/settings.ts';
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -146,7 +147,7 @@ const both: ViewSpec = {
 async function imports(directory: string, views: readonly ViewSpec[]) {
   const broken = join(directory, 'broken');
   const connector = new TwoStoreConnector(broken, views);
-  Settings.install(join(directory, 'Imports'), { rows: 'keep' });
+  installSettings(join(directory, 'Imports'));
   const settings = new Settings(join(directory, 'Imports'));
   const selection = {
     connector: connector.name,

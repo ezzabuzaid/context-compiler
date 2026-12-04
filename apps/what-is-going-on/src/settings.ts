@@ -9,23 +9,24 @@ import type { Source } from './sources.ts';
 
 // What the user taught the reader. A pipeline run cannot rebuild it, so a
 // changed declaration keeps the rows.
-const declaration = new SqliteDeclaration([
-  `CREATE TABLE interest (
+const declaration = new SqliteDeclaration(
+  [
+    `CREATE TABLE interest (
       name TEXT PRIMARY KEY,
       sentence TEXT NOT NULL,
       created_at INTEGER NOT NULL
     ) STRICT`,
-  // An answer about one report under one interest: [x] on a line, or
-  // [yes] and [no] while the interest is a draft, before it exists.
-  `CREATE TABLE answer (
+    // An answer about one report under one interest: [x] on a line, or
+    // [yes] and [no] while the interest is a draft, before it exists.
+    `CREATE TABLE answer (
       interest TEXT NOT NULL,
       report TEXT NOT NULL,
       verdict TEXT NOT NULL CHECK (verdict IN ('yes', 'no')),
       answered_at INTEGER NOT NULL,
       PRIMARY KEY (interest, report)
     ) STRICT`,
-  // A site the user added on the Sources page, and how it is read.
-  `CREATE TABLE site (
+    // A site the user added on the Sources page, and how it is read.
+    `CREATE TABLE site (
       site TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       kind TEXT NOT NULL CHECK (kind IN ('lab', 'outlet')),
@@ -33,11 +34,13 @@ const declaration = new SqliteDeclaration([
       posts TEXT NOT NULL,
       added_at INTEGER NOT NULL
     ) STRICT`,
-  `CREATE TABLE follow (
+    `CREATE TABLE follow (
       event INTEGER PRIMARY KEY,
       followed_at INTEGER NOT NULL
     ) STRICT`,
-]);
+  ],
+  { name: '@workspace/what-is-going-on/settings' },
+);
 
 const db = open(join(directory, 'settings.sqlite'));
 declaration.apply(db, { rows: 'keep' });

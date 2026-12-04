@@ -11,6 +11,7 @@ import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 import { CopyProgress, PassStarted, Pipeline, passChannels } from '@eltjs/elt';
 import {
   SQLiteSyncHistory,
+  catalog,
   openDestination,
   warehouse,
 } from '@eltjs/elt-sqlite';
@@ -593,7 +594,12 @@ test('mail_messages reads each message with both body formats, recipients, subje
     await t.test(
       `Mail import handles ${name} within its retry bound`,
       async () => {
-        Settings.install(join(scratch.path, name), { rows: 'keep' });
+        {
+          using database = Settings.open(join(scratch.path, name));
+          Settings.declaration.apply(database, { rows: 'keep' });
+          catalog.apply(database, { rows: 'keep' });
+          Settings.publish(database, join(scratch.path, name));
+        }
         using settings = new Settings(join(scratch.path, name));
         const selection = {
           connector: 'mail',

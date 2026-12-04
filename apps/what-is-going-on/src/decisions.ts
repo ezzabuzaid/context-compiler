@@ -23,14 +23,17 @@ import type { Interest } from './settings.ts';
 // question. One question about one text has one answer, so the pipeline asks
 // when reports arrive and a page reads the answer; a new or edited sentence
 // is asked at its first miss (#3430). A run can make every row again.
-const declaration = new SqliteDeclaration([
-  `CREATE TABLE decision (
+const declaration = new SqliteDeclaration(
+  [
+    `CREATE TABLE decision (
       state TEXT NOT NULL,
       question TEXT NOT NULL,
       probability REAL NOT NULL,
       PRIMARY KEY (state, question)
     ) STRICT`,
-]);
+  ],
+  { name: '@workspace/what-is-going-on/decisions' },
+);
 const db = open(join(directory, 'decisions.sqlite'));
 declaration.apply(db, { rows: 'replace' });
 const read = db.prepare(

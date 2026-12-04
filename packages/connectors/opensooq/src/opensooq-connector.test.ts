@@ -9,7 +9,7 @@ import { open } from '@zukhruf/sqlite-open';
 import { Msw } from '@zukhruf/testing/msw';
 import { HttpResponse, http } from 'msw';
 
-import { openDestination, warehouse } from '@eltjs/elt-sqlite';
+import { catalog, openDestination, warehouse } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
@@ -105,7 +105,12 @@ test('an import with no category chosen loads the categories alone, and requests
   await using scratch = await new TemporaryFiles().directory('opensooq-');
   await using wire = openSooq();
   const opensooq = connector();
-  Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+  {
+    using database = Settings.open(join(scratch.path, 'Imports'));
+    Settings.declaration.apply(database, { rows: 'keep' });
+    catalog.apply(database, { rows: 'keep' });
+    Settings.publish(database, join(scratch.path, 'Imports'));
+  }
   using settings = new Settings(join(scratch.path, 'Imports'));
   const selection = {
     connector: opensooq.name,
@@ -174,7 +179,12 @@ test('an import of the categories chosen in setup loads their listings and the c
   const chosen = (categories?.options ?? [])
     .filter(({ label }) => label.includes(' / '))
     .map(({ id }) => id);
-  Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+  {
+    using database = Settings.open(join(scratch.path, 'Imports'));
+    Settings.declaration.apply(database, { rows: 'keep' });
+    catalog.apply(database, { rows: 'keep' });
+    Settings.publish(database, join(scratch.path, 'Imports'));
+  }
   using settings = new Settings(join(scratch.path, 'Imports'));
   const selection = {
     connector: opensooq.name,

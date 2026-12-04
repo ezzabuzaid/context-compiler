@@ -24,6 +24,7 @@ import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-pa
 import { Settings } from '@workspace/settings';
 
 import { Connector } from './connector.ts';
+import { installSettings } from './testing/settings.ts';
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -193,7 +194,7 @@ test(
         return resume.promise;
       }),
     );
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = {
       connector: connector.name,
@@ -250,7 +251,7 @@ test(
   { timeout: 30_000 },
   async () => {
     await using scratch = await new TemporaryFiles().directory('import-');
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: unknown[] = [];
     const connector = new OneSourceConnector(
@@ -382,7 +383,7 @@ test(
     await mkdir(join(scratch.path, 'Store'));
     await writeFile(file, 'Careem invoice 4471');
     const connector = new OneSourceConnector(new OneFileSource(file));
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = {
       connector: connector.name,
