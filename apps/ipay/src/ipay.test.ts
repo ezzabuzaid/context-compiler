@@ -25,6 +25,7 @@ import { z } from 'zod';
 import { Pipeline } from '@eltjs/elt';
 import {
   SQLiteSyncHistory,
+  catalog,
   openDestination,
   warehouse,
 } from '@eltjs/elt-sqlite';
@@ -472,7 +473,12 @@ async function contextCompilerSync(
     ],
   ]);
   const of = (name: string) => connectors.get(name)!;
-  Settings.install(join(contextCompiler(home), 'Imports'), { rows: 'keep' });
+  {
+    using database = Settings.open(join(contextCompiler(home), 'Imports'));
+    Settings.declaration.apply(database, { rows: 'keep' });
+    catalog.apply(database, { rows: 'keep' });
+    Settings.publish(database, join(contextCompiler(home), 'Imports'));
+  }
   using settings = new Settings(join(contextCompiler(home), 'Imports'));
   const selections = names.map((name) => ({
     connector: name,

@@ -23,6 +23,7 @@ import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-pa
 import { Settings } from '@workspace/settings';
 
 import { Connector, CopyCleared, clearedChannel } from './connector.ts';
+import { installSettings } from './testing/settings.ts';
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -178,7 +179,7 @@ test(
   { timeout: 30_000 },
   async () => {
     await using scratch = await new TemporaryFiles().directory('import-');
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(
@@ -255,7 +256,7 @@ test(
   { timeout: 30_000 },
   async () => {
     await using scratch = await new TemporaryFiles().directory('import-');
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(
@@ -310,7 +311,7 @@ test(
   { timeout: 60_000 },
   async () => {
     await using scratch = await new TemporaryFiles().directory('import-');
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(

@@ -3,18 +3,13 @@ import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
-import type { Rows } from '@zukhruf/schema-drift';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { DataVersion } from '@zukhruf/sqlite-data-version';
 import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import type { FailureType } from '@eltjs/elt';
-import {
-  catalog,
-  installSQLiteCatalog,
-  publishSQLiteViews,
-} from '@eltjs/elt-sqlite';
+import { installSQLiteCatalog, publishSQLiteViews } from '@eltjs/elt-sqlite';
 
 import {
   type ConnectorFacts,
@@ -29,16 +24,19 @@ const writerWaitMs = 30_000;
 // as Airbyte's worker sends a heartbeat to learn its sync was cancelled.
 const heartbeatMs = 1_000;
 
-// The tables of settings.sqlite. The host makes them with Settings.install
+// The tables of settings.sqlite. The host applies them as Settings.declaration
 // and chooses what a changed declaration does with their rows; a Settings
 // only checks them (#6879). A selection and a failure name their import by
 // its folder relative to the root, so a store moved to another folder still
 // names its imports.
-const settingsTables = new SqliteDeclaration([
-  'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL)',
-  "CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failure_type TEXT NOT NULL CHECK (failure_type IN ('config', 'system')), failed_at TEXT NOT NULL)",
-  'CREATE TABLE transcription (id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL)',
-]);
+const settingsTables = new SqliteDeclaration(
+  [
+    'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL)',
+    "CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failure_type TEXT NOT NULL CHECK (failure_type IN ('config', 'system')), failed_at TEXT NOT NULL)",
+    'CREATE TABLE transcription (id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL)',
+  ],
+  { name: '@workspace/settings/settings' },
+);
 
 // Agents read settings.sqlite with sqlite3 -readonly in a sandbox that
 // cannot write its folder, so its -wal and -shm files stay at the close.
@@ -120,26 +118,33 @@ export class Settings implements Disposable {
   readonly root: string;
   private readonly settings: DatabaseSync;
 
-  // Makes settings.sqlite under root as declared, with rows saying what a
-  // changed declaration does with the rows it holds, and publishes what
-  // readers see, so they find selected_connectors before anything is
-  // selected. A host calls it before it opens a Settings on root.
-  static install(root: string, { rows }: { rows: Rows }): void {
+  // The tables of settings.sqlite, which the host applies with the rows it
+  // chooses before it opens a Settings on root.
+  static readonly declaration = settingsTables;
+
+  // Opens settings.sqlite under root, making root, for the host to apply the
+  // declarations to; the caller disposes it.
+  static open(root: string): DatabaseSync {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
     const path = join(root, 'settings.sqlite');
-    using database = openSettings(path);
-    chmodSync(path, 0o600);
-    const built = settingsTables.drift(database).drift !== 'fits';
-    settingsTables.apply(database, { rows });
-    // selected_connectors is described in, and listed by, elt's catalog,
-    // which installing it only checks (#6879). Its descriptions are what
-    // readers see, so a changed declaration keeps them.
-    catalog.apply(database, { rows: 'keep' });
-    if (built) publish(database, path);
+    const database = openSettings(path);
+    try {
+      chmodSync(path, 0o600);
+    } catch (error) {
+      database.close();
+      throw error;
+    }
+    return database;
   }
 
-  // Opens the settings that Settings.install made under root, and throws
+  // Publishes what readers see, so they find selected_connectors before
+  // anything is selected. A host calls it after it applies the declarations.
+  static publish(database: DatabaseSync, root: string): void {
+    publish(database, join(root, 'settings.sqlite'));
+  }
+
+  // Opens the settings the host made under root, and throws
   // SchemaDriftError when a table is missing or another version declared it
   // otherwise.
   constructor(root: string) {

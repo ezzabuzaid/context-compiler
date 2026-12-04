@@ -22,6 +22,7 @@ import { Settings } from '@workspace/settings';
 
 import type { Choice } from './choice.ts';
 import { Connector } from './connector.ts';
+import { installSettings } from './testing/settings.ts';
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -209,7 +210,7 @@ test(
         StoreDeniedError,
       ),
     ]);
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = selected(settings, connector, true);
     const written: number[] = [];
@@ -276,7 +277,7 @@ test(
       new Store('chromium:dia', { notes: [{ id: 'n1' }] }, NotesDeniedError),
       tabs,
     ]);
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = selected(settings, connector);
     const denied = new TabsDeniedError('Dia’s archive is behind access.');
@@ -363,7 +364,7 @@ test(
       ),
       new Store('dia-desktop', { notes: [{ id: 'dia' }] }, StoreDeniedError),
     ]);
-    Settings.install(join(scratch.path, 'Imports'), { rows: 'keep' });
+    installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = selected(settings, connector);
 

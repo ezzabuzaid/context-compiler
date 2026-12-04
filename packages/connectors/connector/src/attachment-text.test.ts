@@ -44,6 +44,7 @@ import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-pa
 import { Settings } from '@workspace/settings';
 
 import { Connector } from './connector.ts';
+import { installSettings } from './testing/settings.ts';
 
 const readers = availableParallelism();
 
@@ -389,7 +390,7 @@ async function watchedImport(directory: string, parser: DocumentParser) {
   await mkdir(upstream, { recursive: true });
   const source = new FolderSource(upstream);
   const connector = new FolderConnector({ documentParser: parser }, source);
-  Settings.install(join(directory, 'Imports'), { rows: 'keep' });
+  installSettings(join(directory, 'Imports'));
   const settings = new Settings(join(directory, 'Imports'));
   const selection = {
     connector: connector.name,

@@ -16,13 +16,14 @@ import type { Found } from './search.ts';
 // What the consumers asked for: their datasets, the pages that the search of
 // each found, and their monitors with how each last ran. No pipeline run can
 // rebuild them, so a changed declaration keeps the rows.
-const asked = new SqliteDeclaration([
-  `CREATE TABLE dataset (
+const asked = new SqliteDeclaration(
+  [
+    `CREATE TABLE dataset (
       id TEXT PRIMARY KEY,
       definition TEXT NOT NULL,
       created_at TEXT NOT NULL
     ) STRICT`,
-  `CREATE TABLE search (
+    `CREATE TABLE search (
       dataset TEXT PRIMARY KEY REFERENCES dataset (id) ON DELETE CASCADE,
       state TEXT NOT NULL CHECK (state IN ('pending', 'done', 'failed')),
       error TEXT,
@@ -30,23 +31,25 @@ const asked = new SqliteDeclaration([
       CHECK ((state = 'failed') = (error IS NOT NULL)),
       CHECK ((state = 'pending') = (at IS NULL))
     ) STRICT`,
-  `CREATE TABLE seed (
+    `CREATE TABLE seed (
       dataset TEXT NOT NULL REFERENCES dataset (id) ON DELETE CASCADE,
       url TEXT NOT NULL,
       rank INTEGER NOT NULL,
       PRIMARY KEY (dataset, url)
     ) STRICT`,
-  `CREATE TABLE monitor (
+    `CREATE TABLE monitor (
       id TEXT PRIMARY KEY,
       definition TEXT NOT NULL,
       created_at TEXT NOT NULL
     ) STRICT`,
-  `CREATE TABLE last_run (
+    `CREATE TABLE last_run (
       monitor TEXT PRIMARY KEY REFERENCES monitor (id) ON DELETE CASCADE,
       at TEXT NOT NULL,
       error TEXT
     ) STRICT`,
-]);
+  ],
+  { name: '@workspace/websets/asked' },
+);
 
 // What the API told: the id it gave each item and the fields that its last
 // event reported; what each monitor's last run read, which its next run
@@ -54,9 +57,10 @@ const asked = new SqliteDeclaration([
 // event log of the datasets and the monitors; and why a page did not load. A
 // changed declaration starts a new log with a new epoch, so every cursor of
 // the old log is gone, and each monitor takes its baseline again.
-const told = new SqliteDeclaration([
-  'CREATE TABLE log (epoch TEXT NOT NULL) STRICT',
-  `CREATE TABLE item (
+const told = new SqliteDeclaration(
+  [
+    'CREATE TABLE log (epoch TEXT NOT NULL) STRICT',
+    `CREATE TABLE item (
       dataset TEXT NOT NULL,
       article_url TEXT NOT NULL,
       id TEXT NOT NULL UNIQUE,
@@ -64,16 +68,16 @@ const told = new SqliteDeclaration([
       fields TEXT NOT NULL,
       PRIMARY KEY (dataset, article_url)
     ) STRICT`,
-  `CREATE TABLE snapshot (
+    `CREATE TABLE snapshot (
       monitor TEXT PRIMARY KEY,
       text TEXT NOT NULL,
       read_at TEXT NOT NULL
     ) STRICT`,
-  `CREATE TABLE sighted (
+    `CREATE TABLE sighted (
       monitor TEXT PRIMARY KEY,
       urls TEXT NOT NULL
     ) STRICT`,
-  `CREATE TABLE event (
+    `CREATE TABLE event (
       seq INTEGER PRIMARY KEY AUTOINCREMENT,
       resource TEXT NOT NULL,
       type TEXT NOT NULL,
@@ -81,12 +85,14 @@ const told = new SqliteDeclaration([
       previous TEXT,
       created_at TEXT NOT NULL
     ) STRICT`,
-  `CREATE TABLE failure (
+    `CREATE TABLE failure (
       url TEXT PRIMARY KEY,
       reason TEXT NOT NULL,
       failed_at TEXT NOT NULL
     ) STRICT`,
-]);
+  ],
+  { name: '@workspace/websets/told' },
+);
 
 const datasetRow = z.object({
   id: z.string(),
