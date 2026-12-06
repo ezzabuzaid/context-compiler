@@ -5,14 +5,14 @@ description: Answer questions about Mac app content that the Context Compiler CL
 
 # Query your Mac apps
 
-The Context Compiler CLI (`apps/cli` in `~/Desktop/experiments/context-compiler`) imports each selected connector's data into its own SQLite file when the user runs `sync`, and loads each change while `sync watch` runs, in a terminal or in the background after `sync watch start`. An import's `current_as_of` tells how current it is. The settings file `"$HOME/Library/Application Support/Context Compiler/Imports/settings.sqlite"` has a `selected_connectors` view: each selected `connector`, its scope, the path of its `database` relative to that Imports folder (open it as `"$HOME/Library/Application Support/Context Compiler/Imports/<database>"`), and a `connection_error` when its import failed in a way its `sync_status` cannot record (such as missing macOS access or a database it could not write). Each connector's database describes itself through views: `catalog` has one row per view and per view column, with its type and meaning; `sync_status` has the latest pass, last successful sync and `current_as_of` of each of the connector's sources, one row each (most connectors have one), `stream_status` the same per stream; `extraction_coverage` has what each pass covered. Query the views; `raw_*` tables are their storage. A connector may also ship presets: SQL files in its `presets` folder, each creating one temporary view over its views, such as Mail's `mail_messages` (each message with its sender, recipients, subject, body and attachments). A preset is loaded for one command and stored nowhere, so `catalog` does not list it; the `--` comment lines at the top of its file describe the view and every column. Read every file with `/usr/bin/sqlite3 -readonly`.
+The Context Compiler CLI (`apps/cli` in `~/Desktop/experiments/context-compiler`) imports each selected connector's data into its own SQLite file when the user runs `sync`, and loads each change while `sync watch` runs, in a terminal or in the background after `sync watch start`. An import's `current_as_of` tells how current it is. The settings file `"$HOME/Library/Application Support/Context Compiler/Imports/settings.sqlite"` has a `selected_connectors` view: each selected `connector`, its scope, the path of its `database` relative to that Imports folder (open it as `"$HOME/Library/Application Support/Context Compiler/Imports/<database>"`), and a `connection_error` when its import failed in a way its `sync_status` cannot record (such as missing macOS access or a database it could not write). Each connector's database describes itself through views: `catalog` has one row per view and per view column, with its type and meaning; `sync_status` has the latest pass, last successful sync and `current_as_of` of each of the connector's sources, one row each (most connectors have one), `stream_status` the same per stream; `extraction_coverage` has what each pass covered. Query the views; `raw_*` tables are their storage. A connector may also ship presets: SQL files in its `presets` folder, each creating one temporary view over its views, such as Mail's `mail_messages` (each message with its sender, recipients, subject, body and attachments). A preset is loaded for one command and stored nowhere, so `catalog` does not list it; the `--` comment lines at the top of its file describe the view and every column. Read every file with `sqlite3 -readonly`, an upstream build: `/opt/homebrew/opt/sqlite/bin/sqlite3` on the Mac (Homebrew's keg-only `sqlite`), and `sqlite3` on devbox, whose Imports folder is a read-only copy that the Mac pushes. Every import is in WAL mode, and Apple's `/usr/bin/sqlite3` cannot open one read-only while its `-wal` and `-shm` files are absent, which is whenever no connection holds it open: it fails with `unable to open database file (14)`. An upstream build creates the `-shm` file.
 
 ## Answer a question
 
 1. Find the selected connectors:
 
    ```sh
-   /usr/bin/sqlite3 -readonly -json -cmd '.timeout 30000' \
+   sqlite3 -readonly -json -cmd '.timeout 30000' \
      "$HOME/Library/Application Support/Context Compiler/Imports/settings.sqlite" 'SELECT * FROM selected_connectors'
    ```
 
@@ -22,7 +22,7 @@ The Context Compiler CLI (`apps/cli` in `~/Desktop/experiments/context-compiler`
 3. Read the catalog of each connector you need, and the header comments of its presets:
 
    ```sh
-   /usr/bin/sqlite3 -readonly -json -cmd '.timeout 30000' -cmd 'PRAGMA temp_store = MEMORY' \
+   sqlite3 -readonly -json -cmd '.timeout 30000' -cmd 'PRAGMA temp_store = MEMORY' \
      '<database>' 'SELECT kind, name, data_type, description FROM catalog ORDER BY name'
    ```
 
@@ -31,7 +31,7 @@ The Context Compiler CLI (`apps/cli` in `~/Desktop/experiments/context-compiler`
 4. Query with the same command. Bind user values as parameters with `-cmd`. Write each value as a SQL literal inside double quotes, doubling single quotes inside it:
 
    ```sh
-   /usr/bin/sqlite3 -readonly -json -cmd '.timeout 30000' -cmd 'PRAGMA temp_store = MEMORY' \
+   sqlite3 -readonly -json -cmd '.timeout 30000' -cmd 'PRAGMA temp_store = MEMORY' \
      -cmd ".parameter set @subject \"'It''s the invoice'\"" \
      -cmd "ATTACH '<notes database>' AS notes" \
      '<mail database>' 'SELECT … FROM messages WHERE subject = @subject LIMIT 50'
@@ -44,7 +44,7 @@ The Context Compiler CLI (`apps/cli` in `~/Desktop/experiments/context-compiler`
    Read its header for dependencies and load those first. In particular, `mail_subscription_evidence` needs `mail_messages` loaded on the same connection. Subscription evidence presets return candidates, including offers, trials, cancellations and one-off payments; interpret their text and source context before claiming an active subscription. `occurred_at` is qualified by `date_kind`, and Notes' modification date is never a renewal date. Attachment bytes still need reading separately.
 
    ```sh
-   /usr/bin/sqlite3 -readonly -json -cmd '.timeout 30000' -cmd 'PRAGMA temp_store = MEMORY' \
+   sqlite3 -readonly -json -cmd '.timeout 30000' -cmd 'PRAGMA temp_store = MEMORY' \
      -cmd '.read "<presets folder>/mail_messages.sql"' \
      '<mail database>' "SELECT received_at, sender, subject FROM mail_messages WHERE sender LIKE '%@example.com' LIMIT 50"
    ```
