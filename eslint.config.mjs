@@ -15,6 +15,9 @@ export default defineConfig(
       '**/out-tsc',
       // sdk-it generates it from apps/websets/openapi.ts.
       'packages/websets-client/src',
+      // Test data: stand-ins for user connector packages, which need not be
+      // private or name a repository.
+      'packages/connectors/manifest/src/fixtures',
     ],
   },
   {

@@ -12,14 +12,14 @@
     "@hono/node-server": "2.1.5",
     "@sdk-it/hono": "0.46.11",
     "@workspace/data-folder": "0.0.1",
-    "@zukhruf/async": "^0.8.346",
-    "@zukhruf/embeddings": "^0.8.346",
-    "@zukhruf/event-detection": "^0.8.346",
-    "@zukhruf/relevance-filtering": "^0.8.346",
-    "@zukhruf/schema-drift": "^0.8.346",
-    "@zukhruf/shutdown": "^0.8.346",
-    "@zukhruf/sqlite-open": "^0.8.346",
-    "@zukhruf/sqlite-transaction": "^0.8.346",
+    "@zukhruf/async": "^0.8.389",
+    "@zukhruf/embeddings": "^0.8.389",
+    "@zukhruf/event-detection": "^0.8.389",
+    "@zukhruf/relevance-filtering": "^0.8.389",
+    "@zukhruf/schema-drift": "^0.8.389",
+    "@zukhruf/shutdown": "^0.8.389",
+    "@zukhruf/sqlite-open": "^0.8.389",
+    "@zukhruf/sqlite-transaction": "^0.8.389",
     "ai": "^7.0.177",
     "feedscout": "2.2.1",
     "feedsmith": "3.0.1",
@@ -27,7 +27,7 @@
     "zod": "4.6.5"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.346",
-    "@zukhruf/net": "^0.8.346"
+    "@zukhruf/fs": "^0.8.389",
+    "@zukhruf/net": "^0.8.389"
   }
 }
