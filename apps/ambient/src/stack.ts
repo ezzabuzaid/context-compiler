@@ -21,16 +21,21 @@ import { Journal } from './journal/journal.ts';
 import services from './plugins/changes/services.ts';
 import { Warehouse } from './warehouse/warehouse.ts';
 
-// The private runtime state of Ambient, beside the Context Compiler imports
+// The private runtime state of Ambient, beside the Context Compiler settings
 // it reads. sandbox.ts names the microVM after it.
 export const state = join(
   homedir(),
   'Library/Application Support/Context Compiler/Ambient',
 );
+// The folder of settings.sqlite, which names the selected connectors.
 const imports = join(
   homedir(),
   'Library/Application Support/Context Compiler/Imports',
 );
+// The warehouse every connector loads into, as agent_reader, which reads marts
+// only.
+const warehouse =
+  'postgres://agent_reader@devbox.tailf1764a.ts.net:5432/context_compiler';
 
 export default defineStack(async (resources) => {
   await mkdir(state, { recursive: true, mode: 0o700 });
@@ -62,7 +67,7 @@ export default defineStack(async (resources) => {
     bindings: [
       services.bind({
         journal: resources.use(new Journal(join(state, 'observer.sqlite'))),
-        warehouse: new Warehouse(imports),
+        warehouse: new Warehouse(imports, warehouse),
         streams: streamStore,
         positions: join(state, 'positions'),
       }),

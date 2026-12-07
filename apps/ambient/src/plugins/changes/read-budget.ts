@@ -4,7 +4,10 @@ import type { Evidence } from '../../contracts/evidence.ts';
 export class ReadBudget {
   readonly #turns = new Map<string, { count: number; evidence: Evidence[] }>();
 
-  read(streamId: string, query: () => Evidence[]): Evidence[] {
+  async read(
+    streamId: string,
+    query: () => Promise<Evidence[]>,
+  ): Promise<Evidence[]> {
     let budget = this.#turns.get(streamId);
     if (!budget) {
       budget = { count: 0, evidence: [] };
@@ -14,7 +17,7 @@ export class ReadBudget {
       throw new Error(
         'Read budget exhausted. Decide using the evidence already available.',
       );
-    const rows = query();
+    const rows = await query();
     if (Buffer.byteLength(JSON.stringify([...budget.evidence, ...rows])) > 6000)
       throw new Error(
         'Retrieved evidence exceeds the context budget. Select fewer rows or columns.',

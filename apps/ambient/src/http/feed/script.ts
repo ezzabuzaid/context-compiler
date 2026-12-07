@@ -3,7 +3,6 @@
 export default String.raw`
 const POLL_MS = 5000;
 const SHOWN_TEXT_COLUMNS = 8;
-const CONTEXT_COLUMNS = 4;
 const wide = matchMedia('(min-width: 761px)');
 
 const state = {
@@ -48,7 +47,6 @@ function sourceName(id) {
 function modelName(id) {
   return id.split('-').map((part) => part === 'gpt' ? 'GPT' : part[0].toUpperCase() + part.slice(1)).join('-');
 }
-const OPS = { insert: 'Inserted', update: 'Updated', delete: 'Deleted', read: 'Read', truncate: 'Emptied' };
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -87,41 +85,31 @@ function value(raw) {
   if (raw === null || raw === undefined || raw === '') return h('span', { class: 'dash', 'aria-label': 'empty' }, '—');
   return typeof raw === 'object' ? JSON.stringify(raw) : String(raw);
 }
-function field(name, raw, changed) {
-  return h('div', { class: changed ? 'field is-changed' : 'field' },
-    h('dt', { class: 'code', title: name }, name, changed && h('span', { class: 'changed' }, 'changed')),
+function field(name, raw) {
+  return h('div', { class: 'field' },
+    h('dt', { class: 'code', title: name }, name),
     h('dd', { dir: 'auto' }, value(raw)));
 }
 
-function keyText(key) {
-  return Object.entries(key).map(([name, id]) => name + ' ' + id).join(', ');
-}
-
+// A notice names the view of a stream that loaded; any other evidence is a
+// row that a query read.
 function changeRecord(evidence) {
-  const change = evidence.data;
-  const key = change.key ? keyText(change.key) : null;
-  const head = h('div', { class: 'change-head' },
-    h('span', { class: 'source' }, sourceName(evidence.source)),
-    h('span', { class: 'code' }, change.table),
-    h('span', { class: 'pill' }, OPS[change.op] ?? change.op),
-    key && h('span', { class: 'key code' }, key));
-  if (change.op === 'truncate')
-    return h('section', { class: 'change' }, head, h('p', { class: 'empty' }, 'Every row of this table was removed.'));
-  if (change.op === 'delete')
-    return h('section', { class: 'change' }, head, h('p', { class: 'empty' }, 'This row was deleted.'));
-
-  const columns = Object.entries(change.after);
-  const changed = new Set(change.changed ?? []);
-  const shown = columns.filter(([name]) => changed.has(name));
-  const textColumns = columns.filter(([name, raw]) => !changed.has(name) && isText(raw));
-  shown.push(...textColumns.slice(0, changed.size > 0 ? CONTEXT_COLUMNS : SHOWN_TEXT_COLUMNS));
+  const data = evidence.data;
+  if (typeof data.view === 'string' && typeof data.changedAt === 'string')
+    return h('section', { class: 'change' }, h('div', { class: 'change-head' },
+      h('span', { class: 'source' }, sourceName(evidence.source)),
+      h('span', { class: 'code' }, data.view),
+      h('time', { class: 'key', datetime: data.changedAt }, full.format(new Date(data.changedAt)))));
+  const columns = Object.entries(data);
+  const shown = columns.filter(([, raw]) => isText(raw)).slice(0, SHOWN_TEXT_COLUMNS);
   const shownNames = new Set(shown.map(([name]) => name));
   const rest = columns.filter(([name]) => !shownNames.has(name));
-  return h('section', { class: 'change' }, head,
-    h('dl', { class: 'fields' }, shown.map(([name, raw]) => field(name, raw, changed.has(name)))),
+  return h('section', { class: 'change' },
+    h('div', { class: 'change-head' }, h('span', { class: 'key code' }, evidence.source)),
+    h('dl', { class: 'fields' }, shown.map(([name, raw]) => field(name, raw))),
     rest.length > 0 && h('details', { class: 'more' },
       h('summary', null, 'The other ' + rest.length + ' columns'),
-      h('dl', { class: 'fields' }, rest.map(([name, raw]) => field(name, raw, false)))));
+      h('dl', { class: 'fields' }, rest.map(([name, raw]) => field(name, raw)))));
 }
 
 function placeholderRows(count) {
@@ -135,7 +123,6 @@ function placeholderRows(count) {
 function unreachable() {
   return h('div', { class: 'panel empty', role: 'alert' },
     h('strong', null, 'Ambient is not answering.'),
-    'It does not answer while it takes a baseline of a new source, which can take a few minutes. ',
     h('button', { class: 'link-button', onclick: poll }, 'Retry'));
 }
 
@@ -207,17 +194,16 @@ function decisionsView(id) {
     : h('tbody', null, shown.map((item) => {
       const kind = outcome(item);
       const change = item.event.data;
-      let note;
+      let note = null;
       if (kind === 'failed') note = item.failure;
       else if (kind === 'notified') note = item.decision.message;
-      else note = (OPS[change.op] ?? change.op) + (change.key ? ' ' + keyText(change.key) : '');
       return h('tr', {
         tabindex: '0', 'aria-current': item === selected ? 'true' : null,
         onclick: () => { location.hash = '#/decisions/' + encodeURIComponent(item.id); },
         onkeydown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click(); } else moveFocus(event); },
       },
         h('td', { class: 'when num' }, ago(item.received_at)),
-        h('td', null, sourceName(item.event.source) + ' · ', h('span', { class: 'code' }, change.table), h('span', { class: 'sub', dir: 'auto' }, note)),
+        h('td', null, sourceName(item.event.source) + ' · ', h('span', { class: 'code' }, change.view), note && h('span', { class: 'sub', dir: 'auto' }, note)),
         h('td', null, h('span', { class: 'pill ' + kind }, OUTCOMES[kind])),
         h('td', { class: 'turn num' }, item.duration_ms === null ? h('span', { class: 'dash' }, '—') : seconds(item.duration_ms)));
     }));

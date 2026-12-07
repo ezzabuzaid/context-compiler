@@ -1,84 +1,126 @@
-import { hash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { BackgroundService, ChangeWatcher } from '@zukhruf/async';
-import { ConsumerGroup } from '@zukhruf/checkpoint';
+import { BackgroundService, ChangeWatcher, delay } from '@zukhruf/async';
+import { ConsumerGroup, type Format } from '@zukhruf/checkpoint';
 import { SqliteCheckpointStore } from '@zukhruf/checkpoint/sqlite';
-import {
-  Baseline,
-  type ChangeEvent,
-  Changefeed,
-} from '@zukhruf/sqlite-changefeed';
 import { DataVersion } from '@zukhruf/sqlite-data-version';
 import { open } from '@zukhruf/sqlite-open';
-
-import { isReserved } from '@eltjs/elt-sqlite';
+import postgres from 'postgres';
+import { z } from 'zod';
 
 import type { Warehouse } from './warehouse.ts';
 
-// Own subscriptions, not change detection: the native feed owns snapshots,
-// polling and the checkpoint; a batch is committed once accept took it.
+// A stream of a selected connector that loaded since Ambient last looked:
+// the reader view in marts that shows it, and when the load ended.
+export type StreamNotice = {
+  connector: string;
+  view: string;
+  changedAt: string;
+};
+
+// The latest load Ambient saw of each stream of a connector's connections,
+// by the JSON of [connection, stream].
+const seenFormat: Format<Record<string, string>> = {
+  version: 1,
+  encode: (seen) => seen,
+  decode: (version, json) => {
+    if (version !== 1) throw new TypeError(`Unknown version ${version}`);
+    return z.record(z.string(), z.string()).parse(json);
+  },
+};
+
+// Own subscriptions: one poll of the warehouse's stream_status for each
+// selected connector, and the selection. A notice is committed once accept
+// took it.
 export async function followWarehouse(
   warehouse: Warehouse,
   directory: string,
   signal: AbortSignal,
-  accept: (source: string, changes: ChangeEvent[]) => Promise<void>,
+  accept: (notices: StreamNotice[]) => Promise<void>,
 ): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const stopped = new AbortController();
   const lifetime = AbortSignal.any([signal, stopped.signal]);
   const failure = Promise.withResolvers<never>();
-  // One watch of each selected source's changefeed, by its key.
-  const sources = new Map<string, BackgroundService>();
+  // One poll of each selected connector, by its name.
+  const connectors = new Map<string, BackgroundService>();
 
   async function reconcile() {
-    const selected = new Map(
-      warehouse
-        .sources()
-        .map((source) => [
-          JSON.stringify([source.name, source.database]),
-          source,
-        ]),
-    );
-    for (const [key, worker] of sources) {
-      if (selected.has(key)) continue;
-      sources.delete(key);
+    const selected = new Set(warehouse.sources().map(({ name }) => name));
+    for (const [connector, worker] of connectors) {
+      if (selected.has(connector)) continue;
+      connectors.delete(connector);
       await worker[Symbol.asyncDispose]();
     }
-    for (const [key, source] of selected) {
-      if (sources.has(key)) continue;
-      const checkpoints = join(directory, `${hash('sha256', key)}.sqlite`);
+    for (const connector of selected) {
+      if (connectors.has(connector)) continue;
       const worker = BackgroundService.start(async (watching) => {
-        using database = open(checkpoints);
+        using database = open(join(directory, `${connector}.sqlite`));
         // The checkpoint store only checks its tables; Ambient applies them
         // (#6879). A position is progress, so a changed declaration keeps
         // the rows.
         SqliteCheckpointStore.declaration.apply(database, { rows: 'keep' });
-        // A notice is about a change, not about the rows that were there
-        // before Ambient first ran: the first pass is a baseline.
-        using feed = new Changefeed(source.database, {
-          checkpoints: new ConsumerGroup(
-            'ambient',
-            new SqliteCheckpointStore({ database }),
-          ),
-          stream: source.name,
-          start: new Baseline(),
+        const context = await new ConsumerGroup(
+          'ambient',
+          new SqliteCheckpointStore({ database }),
+        ).claim({ stream: connector, partition: '0' }, seenFormat);
+        // A notice is about a load, not about the loads before Ambient first
+        // followed the connector: the first pass is a baseline.
+        let seen = context.checkpoint?.position;
+        // A poll crosses the tailnet to devbox, so it may take longer than
+        // a local read, but a poll that takes many intervals is stuck.
+        await using sql = postgres(warehouse.url, {
+          max: 1,
+          onnotice: () => {},
+          connect_timeout: 10,
+          connection: { statement_timeout: 10_000 },
         });
-        for await (const batch of feed.watch({
-          interval: 1000,
-          signal: watching,
-          clock: globalThis,
-        })) {
-          // elt's own tables (sync history, coverage, descriptions, file
-          // chunks) record the pipeline, not the user's data.
-          const data = batch.filter((change) => !isReserved(change.table));
-          if (data.length > 0) await accept(source.name, data);
-          await feed.commit();
+        for (;;) {
+          // A running attempt has loaded nothing it vouches for yet.
+          const loads = await sql<
+            {
+              connection: string;
+              stream: string;
+              view: string;
+              attempt: string;
+              completed_at: Date;
+            }[]
+          >`
+            SELECT connector AS connection, stream, target_table AS view,
+              latest_attempt_id::text AS attempt, completed_at
+            FROM marts.stream_status
+            WHERE split_part(connector, ':', 1) = ${connector}
+              AND completed_at IS NOT NULL AND status IN ('succeeded', 'partial')`;
+          const key = (load: (typeof loads)[number]) =>
+            JSON.stringify([load.connection, load.stream]);
+          const newer = loads.filter(
+            (load) =>
+              seen === undefined ||
+              BigInt(load.attempt) > BigInt(seen[key(load)] ?? 0),
+          );
+          if (seen !== undefined && newer.length > 0)
+            await accept(
+              newer.map((load) => ({
+                connector,
+                view: load.view,
+                changedAt: load.completed_at.toISOString(),
+              })),
+            );
+          if (seen === undefined || newer.length > 0) {
+            seen = {
+              ...seen,
+              ...Object.fromEntries(
+                newer.map((load) => [key(load), load.attempt]),
+              ),
+            };
+            await context.commit(seen);
+          }
+          await delay(1000, { clock: globalThis, signal: watching });
         }
       });
       void worker.ended.catch(failure.reject);
-      sources.set(key, worker);
+      connectors.set(connector, worker);
     }
   }
 
@@ -103,7 +145,7 @@ export async function followWarehouse(
     stopped.abort();
     await Promise.allSettled([
       settings,
-      ...Array.from(sources.values(), (worker) =>
+      ...Array.from(connectors.values(), (worker) =>
         worker[Symbol.asyncDispose](),
       ),
     ]);

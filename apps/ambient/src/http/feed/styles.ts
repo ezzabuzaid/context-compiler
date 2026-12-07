@@ -156,8 +156,6 @@ h1 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.01
 @container (max-width: 560px) {
   .field { grid-template-columns: 1fr; gap: 2px; }
 }
-.field .changed { display: block; font-family: var(--font); font-size: 12px; color: var(--muted); }
-.field.is-changed dt { color: var(--text); }
 .dash { color: var(--muted); }
 .more { border-top: 1px solid var(--rule); }
 .more summary { padding: 10px 14px; cursor: pointer; color: var(--muted); font-weight: 500; }

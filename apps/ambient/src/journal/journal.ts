@@ -1,12 +1,12 @@
 import { hash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 
-import type { ChangeEvent } from '@zukhruf/sqlite-changefeed';
 import { open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import type { Decision } from '../contracts/decision.ts';
 import { type Evidence, evidenceSchema } from '../contracts/evidence.ts';
+import type { StreamNotice } from '../warehouse/follow-warehouse.ts';
 import tables from './tables.ts';
 
 export class Journal implements Disposable {
@@ -15,48 +15,39 @@ export class Journal implements Disposable {
   constructor(path: string) {
     this.#db = open(path);
     // The ledger of what Ambient received, decided and told the user: no
-    // run can read it again, since each feed committed past its changes, so
+    // run can read it again, since each poll committed past its notices, so
     // a changed declaration keeps the rows.
     tables.apply(this.#db, { rows: 'keep' });
   }
 
-  capture(source: string, change: ChangeEvent): Evidence {
-    // SQLite integers can be bigint; JSON strings preserve their exact digits.
-    const serialized = JSON.stringify(change, (_, value: unknown) =>
-      typeof value === 'bigint' ? value.toString() : value,
-    );
-    const fingerprint = hash('sha256', serialized);
-    const data: unknown = JSON.parse(serialized);
-    const key =
-      change.op === 'truncate'
-        ? null
-        : JSON.stringify(change.key, (_, value: unknown) =>
-            typeof value === 'bigint' ? value.toString() : value,
-          );
+  capture(notice: StreamNotice): Evidence {
+    const fingerprint = hash('sha256', JSON.stringify(notice));
     return transaction(
       this.#db,
       () => {
-        // A batch replays when the process stops before the feed commits it.
-        // Compare only the latest row state so a later A -> B -> A remains a
-        // new event.
+        // Notices replay when the process stops before the poll commits
+        // them. Compare only the view's latest notice.
         const previous = this.#db
           .prepare(
-            'SELECT fingerprint,event FROM changes WHERE source=? AND table_name=? AND (? IS NULL OR key IS ? OR key IS NULL) ORDER BY seq DESC LIMIT 1',
+            'SELECT fingerprint,event FROM changes WHERE source=? AND view_name=? ORDER BY seq DESC LIMIT 1',
           )
-          .get(source, change.table, key, key);
+          .get(notice.connector, notice.view);
         if (previous?.fingerprint === fingerprint)
           return evidenceSchema.parse(JSON.parse(String(previous.event)));
-        const event = { id: randomUUID(), source, data };
+        const event = {
+          id: randomUUID(),
+          source: notice.connector,
+          data: notice,
+        };
         this.#db
           .prepare(
-            'INSERT INTO changes(id,fingerprint,source,table_name,key,event,received_at) VALUES(?,?,?,?,?,?,?)',
+            'INSERT INTO changes(id,fingerprint,source,view_name,event,received_at) VALUES(?,?,?,?,?,?)',
           )
           .run(
             event.id,
             fingerprint,
-            source,
-            change.table,
-            key,
+            notice.connector,
+            notice.view,
             JSON.stringify(event),
             new Date().toISOString(),
           );

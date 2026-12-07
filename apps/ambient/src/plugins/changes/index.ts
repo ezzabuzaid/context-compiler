@@ -54,15 +54,10 @@ const changes: AgentPluginDefinition<{
       failure: failure.promise,
       async work(host) {
         const following = BackgroundService.start((signal) =>
-          followWarehouse(
-            warehouse,
-            positions,
-            signal,
-            async (source, batch) => {
-              for (const change of batch)
-                await enqueue(host, journal.capture(source, change));
-            },
-          ),
+          followWarehouse(warehouse, positions, signal, async (notices) => {
+            for (const notice of notices)
+              await enqueue(host, journal.capture(notice));
+          }),
         );
         void following.ended.catch(failure.reject);
         return following;

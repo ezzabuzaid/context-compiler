@@ -8,26 +8,25 @@
     "@deepagents/context": "7.7.0",
     "@deepagents/experimental": "7.7.0",
     "@electric-sql/pglite": "0.5.4",
-    "@eltjs/elt-sqlite": "*",
     "@hono/node-server": "2.1.5",
     "@zukhruf/async": "^0.8.391",
     "@zukhruf/checkpoint": "^0.8.391",
     "@zukhruf/schema-drift": "^0.8.391",
     "@zukhruf/shutdown": "^0.8.391",
-    "@zukhruf/sqlite-changefeed": "^0.8.391",
     "@zukhruf/sqlite-data-version": "^0.8.391",
-    "@zukhruf/sqlite-federation": "^0.8.391",
     "@zukhruf/sqlite-open": "^0.8.391",
     "@zukhruf/sqlite-transaction": "^0.8.391",
     "ai": "^7.0.177",
     "hono": "4.13.20",
     "microsandbox": "0.7.16",
     "pg-boss": "12.29.0",
+    "postgres": "^4.2.0",
     "zod": "4.4.3"
   },
   "devDependencies": {
+    "@eltjs/elt": "*",
+    "@eltjs/elt-postgresql": "*",
     "@zukhruf/fs": "^0.8.391",
-    "@zukhruf/process": "^0.8.391",
     "@zukhruf/testing": "^0.8.391"
   }
 }
