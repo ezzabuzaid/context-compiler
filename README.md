@@ -1,8 +1,8 @@
 # Context Compiler
 
-The apps on a Mac keep your mail, chats, notes and calendar in their own stores, each with its own format. An agent cannot read them all. Context Compiler is a CLI that imports these stores into SQLite, one database for each connector, and keeps them current. An agent then reads the databases with `sqlite3 -readonly`. The data stays on the Mac.
+The apps on a Mac keep your mail, chats, notes and calendar in their own stores, each with its own format. An agent cannot read them all. Context Compiler is a CLI that imports these stores into one Postgres database on devbox, a view for each stream of each connector, and keeps it current. An agent on any of your tailnet machines then reads it with `psql` as `agent_reader`, read-only. The data stays on your machines.
 
-A connector is the CLI's use of one [elt](https://github.com/ezzabuzaid/elt) source. elt is the ELT (extract, load, transform) library that reads each app and loads SQLite.
+A connector is the CLI's use of one [elt](https://github.com/ezzabuzaid/elt) source. elt is the ELT (extract, load, transform) library that reads each app and loads Postgres.
 
 | Group  | Connectors                                                                                                                                    |
 | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -58,7 +58,7 @@ apps/cli/              The CLI
 apps/                  Other pipelines and agents on elt (ambient, ipay, startup-credits, …)
 packages/connectors/   One package for each connector, with Connector and its discovery
 packages/settings/     The selection that the CLI keeps in settings.sqlite
-docs/                  How the CLI loads connectors and runs imports
+docs/                  Ledgers of copied code
 ```
 
 The root `package.json` links every elt package from `../elt` as an npm workspace. It does not take the published `@eltjs` packages from npm: a linked source loads elt's own copy of `@eltjs/elt`, and a `Stream` of one copy is not a `Stream` of the other. Build elt again after you change it.
@@ -70,4 +70,4 @@ npx nx run-many -t typecheck   # format, lint, then type-check
 npx nx run-many -t test
 ```
 
-To add a connector, write its source in elt with elt's [add-elt-source skill](https://github.com/ezzabuzaid/elt/blob/main/.agents/skills/add-elt-source/SKILL.md). Then register it here with the [register-connector skill](.agents/skills/register-connector/SKILL.md). [Connectors and their hosts](docs/connectors-and-hosts.md) tells how the CLI finds, loads and imports connectors.
+To add a connector, write its source in elt with elt's [add-elt-source skill](https://github.com/ezzabuzaid/elt/blob/main/.agents/skills/add-elt-source/SKILL.md). Then register it here with the [register-connector skill](.agents/skills/register-connector/SKILL.md).

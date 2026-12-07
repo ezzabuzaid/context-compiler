@@ -18,7 +18,7 @@ Paths are relative to the repository root. The _source_ is the elt package that 
 - `Connectors` in `packages/connectors/manifest` discovers every connector folder. The CLI reads `packages/connectors`. Nothing lists connectors by name.
 - A connector's presets are SQL files in `packages/connectors/<name>/presets`. Each `presets/<view>.sql` holds one `CREATE TEMP VIEW <view>`, after `-- <view>: …` and `-- <column>: …` comment lines.
 - A connector outside the repository goes in `~/Library/Application Support/Context Compiler/Connectors/<name>/`. Its `package.json` names a `.ts` entry. The entry is strip-only TypeScript. It imports only Node built-ins and the host modules in `packages/connectors/manifest/src/host-modules.ts`. The model is `packages/connectors/manifest/src/fixtures/photos`.
-- Each import loads each stream into its own `data.sqlite`, read through a `<snake_stream>` view over the table `raw_<snake_stream>`. See [Connectors and their hosts](../../../docs/connectors-and-hosts.md).
+- Each import loads each stream into the Postgres warehouse on devbox, read through the view `marts.<connector>_<snake_stream>` over the table `_warehouse.raw_<connector>_<snake_stream>`.
 
 ## Steps
 
@@ -28,7 +28,7 @@ Paths are relative to the repository root. The _source_ is the elt package that 
 4. Write `src/<name>-connector.ts`. Start from the connector whose app is most similar.
 5. Add `@workspace/connector-<source>` to the dependencies of `apps/cli/package.json`. Nx then builds it before the CLI.
 6. Run `npm install`. Nx keeps the TypeScript project references current itself (`sync.applyChanges` in `nx.json`).
-7. Add the connector's row to the permissions table in `README.md`: the grant it needs, and whether its app must be open or run for the import to be current. Describe host behavior in `docs/connectors-and-hosts.md` only when this connector changes it. Stream details go in the README of the source's package in elt; elt's `docs/reference.md` is being retired, so add nothing to it.
+7. Add the connector's row to the permissions table in `README.md`: the grant it needs, and whether its app must be open or run for the import to be current. Stream details go in the README of the source's package in elt; elt's `docs/reference.md` is being retired, so add nothing to it.
 8. Run `npx nx run connector-<source>:typecheck` and `npx nx run cli:typecheck`.
 9. Run `npx nx run connector-manifest:test` and `npx nx run cli:test`.
 
