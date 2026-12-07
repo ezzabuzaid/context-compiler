@@ -1,0 +1,398 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { promisify } from 'node:util';
+
+import { TemporaryFiles } from '@zukhruf/fs';
+import { prePush } from '@zukhruf/git-hooks/testing';
+
+import { FollowElt } from './follow-elt.ts';
+
+const absent = '0'.repeat(40);
+
+function git(root: string, ...args: string[]) {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+}
+
+async function write(path: string, content: unknown) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(
+    path,
+    typeof content === 'string'
+      ? content
+      : `${JSON.stringify(content, null, 2)}\n`,
+  );
+}
+
+// A repo at `<folder>/cc` that pins and locks each @zukhruf package of
+// `ours`, committed on main, and a sibling `<folder>/elt` that installs each
+// package of `elt` (none when `elt` is undefined).
+async function checkout(
+  folder: string,
+  {
+    ours,
+    elt,
+  }: {
+    readonly ours: Readonly<Record<string, string>>;
+    readonly elt: Readonly<Record<string, string>> | undefined;
+  },
+) {
+  const root = join(folder, 'cc');
+  const names = Object.keys(ours);
+  await write(join(root, 'package.json'), {
+    name: 'cc',
+    private: true,
+    dependencies: Object.fromEntries(
+      names.map((name) => [name, `^${ours[name]}`]),
+    ),
+  });
+  await write(join(root, 'package-lock.json'), {
+    name: 'cc',
+    lockfileVersion: 3,
+    requires: true,
+    packages: {
+      '': {
+        name: 'cc',
+        dependencies: Object.fromEntries(
+          names.map((name) => [name, `^${ours[name]}`]),
+        ),
+      },
+      ...Object.fromEntries(
+        names.map((name) => [
+          `node_modules/${name}`,
+          { version: ours[name], license: 'MIT' },
+        ]),
+      ),
+    },
+  });
+  for (const [name, version] of Object.entries(elt ?? {}))
+    await write(join(folder, 'elt', 'node_modules', name, 'package.json'), {
+      name,
+      version,
+    });
+  await commitAll(root);
+  return { root, head: git(root, 'rev-parse', 'HEAD') };
+}
+
+async function commitAll(root: string) {
+  git(root, 'init', '--quiet', '--initial-branch=main');
+  git(root, 'config', 'user.name', 'test');
+  git(root, 'config', 'user.email', 'test@example.com');
+  git(root, 'config', 'commit.gpgsign', 'false');
+  git(root, 'add', '--all');
+  git(root, 'commit', '--quiet', '--message', 'initial');
+}
+
+function push(root: string, input: string) {
+  return prePush(
+    {
+      root,
+      environment: process.env,
+      remote: { name: 'origin', url: join(root, '..', 'remote.git') },
+      input,
+    },
+    [new FollowElt({ root })],
+  );
+}
+
+function sendingMain(head: string) {
+  return `refs/heads/main ${head} refs/heads/main ${absent}\n`;
+}
+
+// npm cannot install a version that no registry serves, and the public
+// registry cannot serve made-up @zukhruf releases, so the bump test runs npm
+// against this stand-in: an HTTP registry that serves the packuments and the
+// tarballs (made by npm pack) of the versions the test publishes.
+async function registry(folder: string) {
+  const packuments = new Map<string, Map<string, object>>();
+  const tarballs = new Map<string, Buffer>();
+  const server = createServer((request, response) => {
+    const path = decodeURIComponent(
+      new URL(request.url ?? '/', 'http://registry').pathname,
+    ).slice(1);
+    const tarball = tarballs.get(path);
+    const versions = packuments.get(path);
+    if (tarball !== undefined) {
+      response.writeHead(200, { 'content-type': 'application/octet-stream' });
+      response.end(tarball);
+    } else if (versions === undefined) {
+      response.writeHead(404, { 'content-type': 'application/json' });
+      response.end('{"error":"not found"}');
+    } else {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          name: path,
+          'dist-tags': { latest: [...versions.keys()].at(-1) },
+          versions: Object.fromEntries(versions),
+        }),
+      );
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string')
+    throw new Error('the registry listens on no TCP port');
+  const url = `http://127.0.0.1:${address.port}/`;
+  return {
+    url,
+    async publish(name: string, version: string) {
+      const source = join(folder, 'packages', name, version);
+      await write(join(source, 'package.json'), {
+        name,
+        version,
+        license: 'MIT',
+      });
+      // npm 12 prints the pack of each package under its name.
+      const packed: Record<
+        string,
+        { filename: string; shasum: string; integrity: string }
+      > = JSON.parse(
+        execFileSync('npm', ['pack', '--json', '--pack-destination', source], {
+          cwd: source,
+          encoding: 'utf8',
+        }),
+      );
+      const pack = packed[name];
+      if (pack === undefined) throw new Error(`npm pack printed no ${name}`);
+      const { filename, shasum, integrity } = pack;
+      const file = `-/${filename}`;
+      tarballs.set(file, await readFile(join(source, filename)));
+      packuments.set(
+        name,
+        (packuments.get(name) ?? new Map()).set(version, {
+          name,
+          version,
+          dist: { tarball: `${url}${file}`, shasum, integrity },
+        }),
+      );
+    },
+    [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
+  };
+}
+
+test('the step passes and changes nothing when this repo installs the @zukhruf version of elt', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  const { root, head } = await checkout(folder.path, {
+    ours: { '@zukhruf/x': '0.8.2', '@zukhruf/only-here': '0.8.2' },
+    elt: { '@zukhruf/x': '0.8.2', '@zukhruf/only-elt': '0.8.2' },
+  });
+
+  // Act
+  const outcomes = await push(root, sendingMain(head));
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    { kind: 'pass', message: '@zukhruf packages are at 0.8.2, as in ../elt' },
+  ]);
+  assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(root, 'status', '--porcelain'), '');
+});
+
+test('the step skips when ../elt installs no @zukhruf package', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  const { root, head } = await checkout(folder.path, {
+    ours: { '@zukhruf/x': '0.8.1' },
+    elt: undefined,
+  });
+
+  // Act
+  const outcomes = await push(root, sendingMain(head));
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    {
+      kind: 'skip',
+      message:
+        'skipped: ../elt has no node_modules/@zukhruf, so there is nothing to follow',
+    },
+  ]);
+});
+
+test('the step skips when the push does not send the checked-out branch at HEAD', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  const { root, head } = await checkout(folder.path, {
+    ours: { '@zukhruf/x': '0.8.1' },
+    elt: { '@zukhruf/x': '0.8.2' },
+  });
+  git(root, 'branch', 'other');
+
+  // Act
+  const outcomes = await push(
+    root,
+    `refs/heads/other ${head} refs/heads/other ${absent}\n`,
+  );
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    {
+      kind: 'skip',
+      message: `skipped: the push does not send main at HEAD (${head.slice(0, 7)})`,
+    },
+  ]);
+});
+
+test('the step fails and says elt is behind when this repo installs a newer @zukhruf', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  const { root, head } = await checkout(folder.path, {
+    ours: { '@zukhruf/x': '0.8.10' },
+    elt: { '@zukhruf/x': '0.8.9' },
+  });
+
+  // Act
+  const [outcome] = await push(root, sendingMain(head));
+
+  // Assert
+  assert.equal(outcome?.kind, 'fail');
+  assert.equal(
+    outcome.message,
+    [
+      'elt is behind: ../elt installs @zukhruf 0.8.9, and this repo installs',
+      '  @zukhruf/x 0.8.10',
+      'pull elt and run npm install in ../elt to bring it level, then push again',
+    ].join('\n'),
+  );
+  assert.equal(git(root, 'status', '--porcelain'), '');
+});
+
+test('the step fails and names each version when elt installs more than one @zukhruf version', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  const { root, head } = await checkout(folder.path, {
+    ours: { '@zukhruf/x': '0.8.2', '@zukhruf/y': '0.8.2' },
+    elt: { '@zukhruf/x': '0.8.2', '@zukhruf/y': '0.8.1' },
+  });
+
+  // Act
+  const [outcome] = await push(root, sendingMain(head));
+
+  // Assert
+  assert.equal(outcome?.kind, 'fail');
+  assert.equal(
+    outcome.message,
+    [
+      '../elt installs more than one @zukhruf version, so there is no one version to follow:',
+      '  0.8.2: @zukhruf/x',
+      '  0.8.1: @zukhruf/y',
+      'pull elt and run npm install in ../elt to bring them level, then push again',
+    ].join('\n'),
+  );
+});
+
+test('the step fails and touches no file when a manifest it would move has changes that are not committed', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  const { root, head } = await checkout(folder.path, {
+    ours: { '@zukhruf/x': '0.8.1' },
+    elt: { '@zukhruf/x': '0.8.2' },
+  });
+  const manifest = join(root, 'package.json');
+  const edited = (await readFile(manifest, 'utf8')).replace(
+    '"private": true',
+    '"private": true,\n  "description": "a peer is editing this"',
+  );
+  await writeFile(manifest, edited);
+  const lockfile = await readFile(join(root, 'package-lock.json'), 'utf8');
+
+  // Act
+  const [outcome] = await push(root, sendingMain(head));
+
+  // Assert
+  assert.equal(outcome?.kind, 'fail');
+  assert.equal(
+    outcome.message,
+    [
+      '@zukhruf is behind 0.8.2, the version ../elt installs, but these files have changes that are not committed, so nothing moved:',
+      '   M package.json',
+      'when their owner commits them, push again',
+    ].join('\n'),
+  );
+  assert.equal(await readFile(manifest, 'utf8'), edited);
+  assert.equal(
+    await readFile(join(root, 'package-lock.json'), 'utf8'),
+    lockfile,
+  );
+  assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+});
+
+test('the step moves every @zukhruf pin to the version of elt, installs, commits, and stops the push once', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  await using npm = await registry(folder.path);
+  await npm.publish('@zukhruf/x', '0.8.1');
+  await npm.publish('@zukhruf/y', '0.8.1');
+  const root = join(folder.path, 'cc');
+  await write(join(root, 'package.json'), {
+    name: 'cc',
+    private: true,
+    workspaces: ['packages/*'],
+    dependencies: { '@zukhruf/x': '^0.8.1' },
+  });
+  await write(join(root, 'packages', 'a', 'package.json'), {
+    name: 'a',
+    version: '0.0.0',
+    dependencies: { '@zukhruf/y': '^0.8.1' },
+  });
+  await write(
+    join(root, '.npmrc'),
+    `@zukhruf:registry=${npm.url}\ncache=${join(folder.path, 'npm-cache')}\nupdate-notifier=false\n`,
+  );
+  await write(join(root, '.gitignore'), 'node_modules\n');
+  // Not execFileSync: the registry answers from this process.
+  await promisify(execFile)('npm', ['install', '--no-audit', '--no-fund'], {
+    cwd: root,
+  });
+  await commitAll(root);
+  await npm.publish('@zukhruf/x', '0.8.2');
+  await npm.publish('@zukhruf/y', '0.8.2');
+  await write(
+    join(folder.path, 'elt', 'node_modules', '@zukhruf', 'x', 'package.json'),
+    { name: '@zukhruf/x', version: '0.8.2' },
+  );
+
+  // Act
+  const [outcome] = await push(
+    root,
+    sendingMain(git(root, 'rev-parse', 'HEAD')),
+  );
+
+  // Assert
+  const head = git(root, 'rev-parse', 'HEAD');
+  assert.deepEqual(outcome, {
+    kind: 'fail',
+    message: `moved @zukhruf to 0.8.2 in ${head.slice(0, 7)}; push again`,
+  });
+  assert.equal(
+    git(root, 'log', '-1', '--format=%s'),
+    'chore(deps): @zukhruf follows elt to 0.8.2',
+  );
+  assert.deepEqual(
+    git(root, 'show', '--name-only', '--format=', 'HEAD').split('\n'),
+    ['package-lock.json', 'package.json', 'packages/a/package.json'],
+  );
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  const lockfile = JSON.parse(
+    await readFile(join(root, 'package-lock.json'), 'utf8'),
+  );
+  assert.deepEqual(
+    [
+      lockfile.packages['node_modules/@zukhruf/x'].version,
+      lockfile.packages['node_modules/@zukhruf/y'].version,
+      lockfile.packages[''].dependencies['@zukhruf/x'],
+      lockfile.packages['packages/a'].dependencies['@zukhruf/y'],
+    ],
+    ['0.8.2', '0.8.2', '^0.8.2', '^0.8.2'],
+  );
+  assert.deepEqual(await push(root, sendingMain(head)), [
+    { kind: 'pass', message: '@zukhruf packages are at 0.8.2, as in ../elt' },
+  ]);
+});
