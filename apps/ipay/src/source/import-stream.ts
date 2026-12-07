@@ -1,4 +1,4 @@
-import type { SQLOutputValue } from 'node:sqlite';
+import type postgres from 'postgres';
 
 import {
   type Properties,
@@ -8,16 +8,23 @@ import {
   type SyncMode,
   validateRecords,
 } from '@eltjs/elt';
+import type { PostgresReading } from '@eltjs/elt-postgresql';
 
 import type { ImportConnector } from '../imports.ts';
-import type { ImportsScan } from './imports-scan.ts';
 
-export type ImportRow = Record<string, SQLOutputValue>;
+// One statement of a stream's read, with its parameters.
+export type ImportQuery = {
+  readonly text: string;
+  readonly parameters: postgres.ParameterOrJSON<never>[];
+};
+
+// How many rows a read takes from the warehouse at once.
+const batch = 100;
 
 // A stream of the rows ipay copies from one Context Compiler import. Reading
-// is the same for every stream: select the rows from the import's snapshot,
-// shape each into a record, validate it against the schema; a stream gives
-// the import, the rows and the shape.
+// is the same for every stream: select the rows in the pass's reading of the
+// warehouse, shape each into a record, validate it against the schema; a
+// stream gives the import, the query and the shape.
 export abstract class ImportStream<P extends Properties> {
   abstract readonly name: string;
   abstract readonly jsonSchema: {
@@ -44,12 +51,14 @@ export abstract class ImportStream<P extends Properties> {
     return new Stream(this);
   }
 
-  *read(scan: ImportsScan): Generator<SchemaRecord<P>> {
-    for (const row of this.rows(scan))
-      yield* validateRecords(this, [this.record(row)], 'ipay');
+  async *read(reading: PostgresReading): AsyncGenerator<SchemaRecord<P>> {
+    const { text, parameters } = await this.query(reading);
+    for await (const rows of reading.sql.unsafe(text, parameters).cursor(batch))
+      for (const row of rows)
+        yield* validateRecords(this, [this.record(row)], 'ipay');
   }
 
-  protected abstract rows(scan: ImportsScan): Iterable<ImportRow>;
+  protected abstract query(reading: PostgresReading): Promise<ImportQuery>;
 
-  protected abstract record(row: ImportRow): RecordDraft<P>;
+  protected abstract record(row: postgres.Row): RecordDraft<P>;
 }

@@ -1,6 +1,5 @@
 import { ClosedWorld } from '@zukhruf/snapshot-differential';
-import { DataVersion } from '@zukhruf/sqlite-data-version';
-import { UnavailableError, open } from '@zukhruf/sqlite-open';
+import postgres from 'postgres';
 
 import {
   Catalog,
@@ -13,10 +12,14 @@ import {
   type Stream,
   diffSnapshot,
 } from '@eltjs/elt';
+import {
+  PostgresDestination,
+  type PostgresReading,
+} from '@eltjs/elt-postgresql';
 
-import { type ImportConnector, ImportUnavailableError } from '../imports.ts';
+import { ImportUnavailableError } from '../imports.ts';
 import type { ImportStream } from './import-stream.ts';
-import { ImportsScan } from './imports-scan.ts';
+import { ImportVersion } from './import-version.ts';
 import { BankMessagesStream } from './streams/bank-messages-stream.ts';
 import { InvoiceEmailsStream } from './streams/invoice-emails-stream.ts';
 
@@ -30,33 +33,38 @@ const catalog = new Catalog(
 const readersByName = new Map<string, ImportStream<Properties>>(
   Object.values(readers).map((reader) => [reader.name, reader]),
 );
-// How often a watch checks the imports for commits.
-const pollIntervalMs = 1000;
+// How often a watch checks the imports for passes. Each check crosses the
+// network to the warehouse, so it may take up to the whole interval.
+const pollIntervalMs = 5000;
 
-// Reads what ipay needs from the Context Compiler imports, which Context
-// Compiler writes and ipay only reads: candidate invoices from Mail and the
-// bank's texts from Messages.
-export class ImportsSource extends Source<ImportsScan> {
+// Reads what ipay needs from the Context Compiler imports in the warehouse,
+// which Context Compiler loads and ipay only reads: candidate invoices from
+// Mail and the bank's texts from Messages.
+export class ImportsSource extends Source<PostgresReading> {
   readonly identity = 'context-compiler-imports';
   protected readonly catalog = catalog;
   readonly invoiceEmails = catalog.get(readers.invoiceEmails.name);
   readonly bankMessages = catalog.get(readers.bankMessages.name);
-  readonly #paths: Readonly<Record<ImportConnector, string>>;
+  readonly #url: string;
+  // Reads only: no pass loads through it.
+  readonly #warehouse: PostgresDestination;
 
-  constructor(paths: Readonly<Record<ImportConnector, string>>) {
+  constructor(url: string) {
     super();
-    this.#paths = paths;
+    this.#url = url;
+    this.#warehouse = new PostgresDestination({ url });
     Object.freeze(this);
   }
 
-  protected override async open(): Promise<ImportsScan> {
-    return new ImportsScan(this.#paths);
+  // One read-only transaction as of the newest position, where no pass is
+  // half loaded, so both imports are read at one moment.
+  protected override async open(): Promise<PostgresReading> {
+    const reading = await this.#warehouse.reading();
+    if ('expired' in reading) throw new Error(reading.expired);
+    return reading;
   }
 
-  protected override readonly configErrors = [
-    UnavailableError,
-    ImportUnavailableError,
-  ];
+  protected override readonly configErrors = [ImportUnavailableError];
 
   override coverage(stream: Stream): ExtractionCoverage {
     return {
@@ -66,29 +74,26 @@ export class ImportsSource extends Source<ImportsScan> {
   }
 
   // As current as the import's least current stream that the rows come from,
-  // by the import's own stream_status.
+  // by the warehouse's stream_status; an import with no status for one of
+  // them is missing.
   override async currentAsOf(stream: Stream): Promise<Date | null> {
     const reader = this.#reader(stream);
-    using database = open(this.#paths[reader.connector], { readOnly: true });
-    const [row] = database
-      .prepare(
-        `SELECT min(current_as_of) AS at, count(current_as_of) AS known FROM stream_status WHERE stream IN (${reader.reads.map(() => '?').join(', ')})`,
-      )
-      .all(...reader.reads);
-    if (row?.known !== reader.reads.length || typeof row.at !== 'string')
+    await using sql = postgres(this.#url, { max: 1, onnotice: () => {} });
+    const [row] = await sql<[{ at: Date | null; known: number }]>`
+      SELECT min(current_as_of) AS at, count(current_as_of)::int AS known
+      FROM marts.stream_status
+      WHERE split_part(connector, ':', 1) = ${reader.connector} AND stream = ANY(${reader.reads})`;
+    if (row.known !== reader.reads.length || row.at === null)
       throw new ImportUnavailableError(reader.connector);
-    return new Date(row.at);
+    return row.at;
   }
 
-  // One change signal for each import that the streams read. The reads are
-  // local, so a check that takes the whole interval is stuck. DataVersion
-  // opens its import when it is made, so an import file that is missing stops
-  // the connection.
+  // One change signal for each import that the streams read.
   override changeSignals(streams: readonly Stream[]) {
     return Map.groupBy(streams, (stream) => this.#reader(stream).connector)
       .entries()
       .map(([connector, watched]) => ({
-        gauge: new DataVersion(this.#paths[connector]),
+        gauge: new ImportVersion(this.#url, connector),
         streams: watched,
         interval: pollIntervalMs,
         timeout: pollIntervalMs,
@@ -99,13 +104,13 @@ export class ImportsSource extends Source<ImportsScan> {
     configuration: CopyConfiguration,
     _state: unknown,
     _partition: null,
-    scan: ImportsScan,
+    reading: PostgresReading,
     signal: AbortSignal | undefined,
     states: PartitionStates,
   ): AsyncGenerator<SourceMessage> {
     yield* diffSnapshot(
       configuration,
-      this.#reader(configuration.stream).read(scan),
+      this.#reader(configuration.stream).read(reading),
       states,
       { policy: new ClosedWorld(), signal },
     );

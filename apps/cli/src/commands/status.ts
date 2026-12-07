@@ -1,5 +1,3 @@
-import { relative } from 'node:path';
-
 import { table } from '../table.ts';
 import { Command, type Output } from './command.ts';
 
@@ -26,7 +24,7 @@ export class StatusCommand extends Command {
   protected configure(): void {}
 
   protected async run(): Promise<Output> {
-    const statuses = this.imports.status();
+    const statuses = await this.imports.status();
     return {
       data: statuses,
       text: () => {
@@ -43,7 +41,6 @@ export class StatusCommand extends Command {
               'Last success',
               'Current as of',
               'Scope',
-              'Database',
             ],
             statuses.map((status) => [
               status.title,
@@ -52,9 +49,6 @@ export class StatusCommand extends Command {
               status.enabled ? ago(status.lastSuccessAt) : '—',
               status.enabled ? ago(status.currentAsOf) : '—',
               status.selection,
-              status.database === null
-                ? ''
-                : relative(process.cwd(), status.database),
             ]),
           ),
           ...failures,

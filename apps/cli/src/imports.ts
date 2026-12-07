@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -9,12 +9,25 @@ import {
   SingleFlight,
 } from '@zukhruf/single-flight';
 import type { Locate } from '@zukhruf/sqlite-federation';
-import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
+import postgres from 'postgres';
 
-import { type PassState, readPassStatus, warehouse } from '@eltjs/elt-sqlite';
+import {
+  type PassState,
+  type PassStatus,
+  Pipeline,
+  type StreamPassStatus,
+  combinedPass,
+  recordedPassStatus,
+  recordedStreamStatus,
+} from '@eltjs/elt';
+import { PostgresSyncHistory } from '@eltjs/elt-postgresql';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
-import { type Selection, Settings } from '@workspace/settings';
+import {
+  type Selection,
+  Settings,
+  selectionProblems,
+} from '@workspace/settings';
 
 import type { BackgroundWatch } from './background-watch.ts';
 import type { Parsing } from './parsing.ts';
@@ -72,7 +85,6 @@ export type ConnectorStatus = {
   readonly title: string;
   readonly enabled: boolean;
   readonly selection: string | null;
-  readonly database: string | null;
   // null: disabled. never: enabled, not synced yet.
   readonly state: 'never' | PassState | null;
   readonly completedAt: string | null;
@@ -89,25 +101,29 @@ export type ConnectorStatus = {
   }[];
 };
 
-// The CLI's imports in the chosen directory: the mediator every command goes
-// through. It knows the connectors and keeps their selection in
-// settings.sqlite and each selection's import in its own folder: data.sqlite,
-// which keeps its checkpoints, and attachment files. Everything here can be
-// rebuilt by syncing again.
+// The CLI's imports: the mediator every command goes through. It knows the
+// connectors and keeps their selection in settings.sqlite in the chosen
+// directory, with each selection's folder for the locks of its import, and
+// every import loads into the one warehouse, which keeps their rows, files,
+// checkpoints and sync history. Everything there can be rebuilt by syncing
+// again.
 export class Imports {
   readonly root: string;
   readonly connectors: readonly Connector[];
+  readonly #warehouse: string;
   readonly #parsing: Parsing;
   readonly #background: BackgroundWatch;
 
   constructor(
     connectors: readonly Connector[],
     directory: string,
+    warehouse: string,
     parsing: Parsing,
     background: BackgroundWatch,
   ) {
     this.connectors = connectors;
     this.root = resolve(directory);
+    this.#warehouse = warehouse;
     this.#parsing = parsing;
     this.#background = background;
   }
@@ -138,13 +154,33 @@ export class Imports {
   }
 
   // Replaces the selection. A connector that left it, or whose scope changed,
-  // loses its import, so the next sync reads it again from the start; a sync
-  // importing it now stops, and the next setup or sync removes that import.
+  // loses its import: what it loaded into the warehouse is cleared first, so
+  // the next sync reads it again from the start; a sync importing it now
+  // stops, and the next setup or sync removes that import's folder. A clear
+  // that fails, as when Google or Instagram cannot be reached to build the
+  // import's copies, fails the setup and saves nothing. A connector that is
+  // no longer loaded cannot name its copies, so its rows stay.
   async select(selections: readonly Selection[]): Promise<void> {
     using settings = new Settings(this.root);
-    settings.select(selections, {
-      facts: (name) => this.connector(name),
-    });
+    const facts = (name: string) => this.connector(name);
+    // Checked before the clear, which settings.select cannot undo.
+    const problems = selectionProblems(selections, facts);
+    if (problems.length > 0) throw new Error(problems.join('\n'));
+    const kept = new Set(
+      selections.map((selection) => settings.directory(selection)),
+    );
+    for (const selection of settings.selections()) {
+      const directory = settings.directory(selection);
+      const connector = this.#loaded(selection.connector);
+      if (kept.has(directory) || connector === undefined) continue;
+      const { connections } = await connector.connections(directory, selection);
+      await new Pipeline({
+        connections,
+        history: new PostgresSyncHistory({ url: this.#warehouse }),
+        clock: globalThis,
+      }).clear();
+    }
+    settings.select(selections, { facts });
     await using flights = this.#flights();
     await removeStale(settings, flights);
   }
@@ -209,7 +245,6 @@ export class Imports {
               own({ connector: connector.name, status: 'watched' });
               return lines;
             }
-            installImport(settings, selection);
             using observed = new SyncPasses(connector, {
               progress: (...args) => observer.progress(...args),
               passed: (_, summary) => own(summary),
@@ -399,12 +434,12 @@ export class Imports {
   // Every connector, enabled ones first: disabled connectors have no sync
   // state; enabled ones show their connection failure, each stream whose
   // latest attempt failed, or else their import's latest pass.
-  status(): ConnectorStatus[] {
+  async status(): Promise<ConnectorStatus[]> {
     using settings = new Settings(this.root);
     const selections = settings.selections();
+    const recorded = await recordedPasses(this.#warehouse);
     const statuses: ConnectorStatus[] = selections.map((selection) => {
       const connector = this.#loaded(selection.connector);
-      const path = settings.database(selection);
       const base = {
         connector: selection.connector,
         title: connector?.title ?? selection.connector,
@@ -414,7 +449,6 @@ export class Imports {
           connector === undefined
             ? 'its saved selection'
             : connector.describe(selection.scope),
-        database: existsSync(path) ? path : null,
       };
       const never = {
         ...base,
@@ -439,7 +473,10 @@ export class Imports {
           completedAt: failure.failedAt,
           error: failure.error,
         };
-      const { pass, streams } = readPassStatus(path);
+      const { pass, streams } = recorded.get(connector.name) ?? {
+        pass: null,
+        streams: [],
+      };
       // Not synced yet, or no pass began.
       if (pass === null) return never;
       // A pass reads only the streams whose change signal changed, so a
@@ -479,7 +516,6 @@ export class Imports {
           title,
           enabled: false,
           selection: null,
-          database: null,
           state: null,
           completedAt: null,
           lastSuccessAt: null,
@@ -504,6 +540,81 @@ function streamFailures(
     failed,
     ([error, streams]) => `${streams.join(', ')}: ${error}`,
   ).join('; ');
+}
+
+type Recorded = {
+  readonly pass: PassStatus | null;
+  readonly streams: readonly StreamPassStatus[];
+};
+
+// Each connector's latest pass and each of its streams' latest outcome, with
+// the errors of its failures in that attempt, from the sync history views of
+// the warehouse, read in one snapshot. A connection is named
+// `<connector>:<source identity>`, so the part before the colon tells whose
+// it is, and the latest passes of a connector's connections read as one. The
+// queries and their mapping are those of elt-postgresql's readPassStatus
+// (src/postgres-passes.ts), which reads every connection of a database as
+// one pass.
+async function recordedPasses(url: string): Promise<Map<string, Recorded>> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  return await sql.begin(
+    'ISOLATION LEVEL REPEATABLE READ READ ONLY',
+    async (tx) => {
+      const passes = await tx<Record<string, unknown>[]>`
+      SELECT split_part(connector, ':', 1) AS name, status, started_at,
+        completed_at, error, failure_type, last_successful_sync_at,
+        current_as_of
+      FROM marts.sync_status`;
+      const streams = await tx<Record<string, unknown>[]>`
+      SELECT split_part(s.connector, ':', 1) AS name, s.stream, s.status,
+        s.last_successful_sync_at, s.current_as_of,
+        (SELECT string_agg(f.value->>'error', E'\n' ORDER BY f.ordinality)
+          FROM marts.extraction_coverage c,
+            jsonb_array_elements(c.failures) WITH ORDINALITY f
+          WHERE c.attempt_id = s.latest_attempt_id AND c.stream = s.stream) AS error
+      FROM marts.stream_status s ORDER BY s.stream COLLATE "C"`;
+      const recorded = new Map<string, Recorded>();
+      for (const [name, rows] of Map.groupBy(passes, (row) =>
+        String(row.name),
+      )) {
+        const [first, ...others] = rows.map((row) =>
+          recordedPassStatus({
+            status: row.status,
+            startedAt: instant(row.started_at),
+            completedAt: optionalInstant(row.completed_at),
+            error: row.error,
+            failureType: row.failure_type,
+            lastSucceededAt: optionalInstant(row.last_successful_sync_at),
+            currentAsOf: optionalInstant(row.current_as_of),
+          }),
+        );
+        recorded.set(name, {
+          pass: first === undefined ? null : combinedPass([first, ...others]),
+          streams: streams
+            .filter((row) => row.name === name)
+            .map((row) =>
+              recordedStreamStatus({
+                stream: row.stream,
+                status: row.status,
+                error: row.error,
+                lastSucceededAt: optionalInstant(row.last_successful_sync_at),
+                currentAsOf: optionalInstant(row.current_as_of),
+              }),
+            ),
+        });
+      }
+      return recorded;
+    },
+  );
+}
+
+function instant(value: unknown): string {
+  if (value instanceof Date) return value.toISOString();
+  throw new TypeError(`A sync history view gave ${String(value)} for a time`);
+}
+
+function optionalInstant(value: unknown): string | null {
+  return value === null ? null : instant(value);
 }
 
 // Ctrl-C and SIGTERM for a sync or a watch, until disposed. The signal ends
@@ -561,7 +672,6 @@ async function keepCurrent(
     owner = await election.campaign({ timeout: Number.POSITIVE_INFINITY });
   // Held until the watch ends; the kernel frees it if the process dies.
   await using _ = owner;
-  installImport(settings, selection);
   using observed = new WatchPasses(connector, {
     progress: (...args) => observer.progress(...args),
     passed: (_, summary) => show(summary),
@@ -578,23 +688,6 @@ async function keepCurrent(
   if (settings.staleImports().includes(directory))
     rmSync(directory, { recursive: true, force: true });
   return outcome.status === 'removed';
-}
-
-// Applies elt's warehouse declaration, checkpoint tables included, to an
-// import's file before its pass, since its destination only checks it
-// (#6879). The sync history and the checkpoints are progress, so a changed
-// declaration keeps the rows. It opens the file as elt's destination
-// does, with a persistent log and its wait for a writer, but leaves the
-// file's mode alone: openDestination makes the file writable again, so a
-// pass into a file that can no longer be written would no longer fail and
-// say so.
-function installImport(settings: Settings, selection: Selection): void {
-  mkdirSync(settings.directory(selection), { recursive: true, mode: 0o700 });
-  using database = open(settings.database(selection), {
-    journal: new PersistentWriteAheadLog(),
-    timeout: 30_000,
-  });
-  warehouse.apply(database, { rows: 'keep' });
 }
 
 // The selection a sync runs, which must name a connector.

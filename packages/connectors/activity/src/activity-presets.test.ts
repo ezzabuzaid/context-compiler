@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -8,13 +7,15 @@ import { crc32 } from 'node:zlib';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import postgres from 'postgres';
 
 import { Pipeline } from '@eltjs/elt';
 import {
-  SQLiteSyncHistory,
-  openDestination,
+  PostgresSyncHistory,
+  postgresSession,
   warehouse,
-} from '@eltjs/elt-sqlite';
+} from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector, Preset } from '@workspace/connector/connector';
 
@@ -23,15 +24,30 @@ import ActivityConnector from './activity-connector.ts';
 // This package's folder, which holds its manifest and presets.
 const folder = fileURLToPath(new URL('..', import.meta.url));
 
+// The warehouses of the tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it
+// before a pass (#6879).
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouse.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouse.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
 // The connector as a host builds it, with the test's folder as the home its
-// stores are under.
-function connectorUnder(home: string): Connector {
+// stores are under, loading into the warehouse at url.
+function connectorUnder(home: string, url: string): Connector {
   const { contextCompiler } = JSON.parse(
     readFileSync(join(folder, 'package.json'), 'utf8'),
   );
   // Activity reads nothing through EventKit.
   return new ActivityConnector(
     {
+      warehouse: url,
       clock: globalThis,
       home,
       env: {},
@@ -42,12 +58,13 @@ function connectorUnder(home: string): Connector {
   );
 }
 
-// The import the CLI makes: one pass into data.sqlite with sync history
-// and catalog.
+// The import the CLI makes: one pass into the warehouse at url with sync
+// history and catalog.
 async function importActivity(
   connector: Connector,
   directory: string,
-): Promise<string> {
+  url: string,
+): Promise<void> {
   const {
     connections: [connection],
     derived,
@@ -56,47 +73,30 @@ async function importActivity(
     scope: {},
     includeAttachments: false,
   });
-  // The host applies elt's warehouse declaration before the first load (#6879).
-  {
-    using database = openDestination(join(directory, 'data.sqlite'));
-    warehouse.apply(database, { rows: 'keep' });
-  }
-  const history = new SQLiteSyncHistory();
   await new Pipeline({
     clock: globalThis,
     connections: [connection],
-    history,
+    history: new PostgresSyncHistory({ url }),
     derived,
   }).run();
-  return join(directory, 'data.sqlite');
 }
 
-// Runs a query as query tells the agent to: the macOS sqlite3 shell,
-// read-only, with the presets loaded through -cmd. A failing statement fails
-// the test rather than reading as no rows.
-function read(
-  database: string,
+// Runs a query as a reader of marts does, on a session of its own with the
+// presets loaded first. A failing statement fails the test rather than
+// reading as no rows.
+async function read(
+  url: string,
   presets: readonly Preset[],
   sql: string,
-): Record<string, unknown>[] {
-  const result = spawnSync(
-    '/usr/bin/sqlite3',
-    [
-      '-readonly',
-      '-json',
-      '-cmd',
-      '.timeout 30000',
-      '-cmd',
-      'PRAGMA temp_store = MEMORY',
-      ...presets.flatMap(({ file }) => ['-cmd', `.read "${file}"`]),
-      database,
-      sql,
-    ],
-    { encoding: 'utf8' },
-  );
-  assert.equal(result.stderr, '');
-  assert.equal(result.status, 0);
-  return JSON.parse(result.stdout || '[]');
+): Promise<Record<string, unknown>[]> {
+  await using session = postgres(url, {
+    max: 1,
+    onnotice: () => {},
+    connection: { search_path: 'marts' },
+  });
+  for (const { file } of presets)
+    await session.unsafe(readFileSync(file, 'utf8'));
+  return (await session.unsafe(sql)).map((row) => ({ ...row }));
 }
 
 // The names a preset's header describes, in order: the view, then each column.
@@ -233,10 +233,11 @@ const bluetooth = (address: string, connected: boolean) =>
     [11, 'varint', 76],
   ]);
 
-test('Activity presets pair each start with its end into sessions, visits and spans', async () => {
+test('Activity presets pair each start with its end into sessions, visits and spans', async (t) => {
   await using scratch = await new TemporaryFiles().directory(
     'activity-presets-',
   );
+  await using database = await warehouses.database({ signal: t.signal });
   const home = scratch.path;
   // An app switch writes the app left and the app entered at one instant;
   // Safari's end is missing, so Mail's start ends it; Codex is still in front.
@@ -347,11 +348,19 @@ test('Activity presets pair each start with its end into sessions, visits and sp
     knowledge.exec(knowledgeSchema);
   }
 
-  const connector = connectorUnder(home);
-  const database = await importActivity(connector, join(home, 'import'));
+  const connector = connectorUnder(home, database.connectionString);
+  await importActivity(
+    connector,
+    join(home, 'import'),
+    database.connectionString,
+  );
   const presets = connector.presets();
   const rows = (view: string) =>
-    read(database, presets, `SELECT * FROM ${view} ORDER BY 1, 2, 3, 4`);
+    read(
+      database.connectionString,
+      presets,
+      `SELECT * FROM ${view} ORDER BY 1, 2, 3, 4`,
+    );
 
   assert.deepEqual(
     presets.map(({ name }) => name),
@@ -369,10 +378,13 @@ test('Activity presets pair each start with its end into sessions, visits and sp
       described(preset),
       [
         preset.name,
-        ...read(
-          database,
-          presets,
-          `SELECT name FROM pragma_table_info('${preset.name}')`,
+        ...(
+          await read(
+            database.connectionString,
+            presets,
+            `SELECT column_name AS name FROM information_schema.columns
+             WHERE table_name = '${preset.name}' ORDER BY ordinal_position`,
+          )
         ).map(({ name }) => name),
       ],
       `${preset.file} describes its view and every column, in order`,
@@ -382,17 +394,17 @@ test('Activity presets pair each start with its end into sessions, visits and sp
     ended_at: to === null ? null : iso(to),
     seconds: to === null ? null : (to - from) * 60,
   });
-  assert.deepEqual(rows('app_focus_sessions'), [
+  assert.deepEqual(await rows('app_focus_sessions'), [
     { origin: 'PHONE-1', bundle_id: 'net.whatsapp.WhatsApp', ...span(5, 7) },
     { origin: 'local', bundle_id: 'com.apple.Notes', ...span(0, 10) },
     { origin: 'local', bundle_id: 'com.apple.Safari', ...span(10, 25) },
     { origin: 'local', bundle_id: 'com.apple.mail', ...span(25, 30) },
     { origin: 'local', bundle_id: 'com.openai.codex', ...span(40, null) },
   ]);
-  assert.deepEqual(rows('screen_time_sessions'), [
+  assert.deepEqual(await rows('screen_time_sessions'), [
     { origin: 'local', bundle_id: 'com.apple.Notes', ...span(0, 10) },
   ]);
-  assert.deepEqual(rows('media_sessions'), [
+  assert.deepEqual(await rows('media_sessions'), [
     {
       origin: 'local',
       usage_id: 'PLAY-1',
@@ -414,11 +426,11 @@ test('Activity presets pair each start with its end into sessions, visits and sp
     bundle_id: 'com.apple.Safari',
     safari_profile_id: null,
   });
-  assert.deepEqual(rows('web_visits'), [
+  assert.deepEqual(await rows('web_visits'), [
     { ...visit('VISIT-1'), ...span(0, 2) },
     { ...visit('VISIT-2'), ...span(6, 9) },
   ]);
-  assert.deepEqual(rows('focus_mode_spans'), [
+  assert.deepEqual(await rows('focus_mode_spans'), [
     {
       origin: 'local',
       mode_id: 'MODE-S',
@@ -432,7 +444,7 @@ test('Activity presets pair each start with its end into sessions, visits and sp
       ...span(0, 60),
     },
   ]);
-  assert.deepEqual(rows('bluetooth_sessions'), [
+  assert.deepEqual(await rows('bluetooth_sessions'), [
     {
       origin: 'local',
       address: 'AA:00:00:00:00:01',

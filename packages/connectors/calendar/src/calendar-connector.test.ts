@@ -21,9 +21,11 @@ test('an import that stores no attachments needs no Google session, and one that
     readFileSync(join(folder, 'package.json'), 'utf8'),
   );
   // The CLI's host with no Google client file: asking it for a Google session
-  // throws. Setting up an import reads nothing through EventKit.
+  // throws. Setting up an import reads nothing through EventKit and connects
+  // to no warehouse.
   const calendar = new CalendarConnector(
     {
+      warehouse: 'postgres://localhost/unused',
       clock: globalThis,
       documentParser: new MacOSDocumentParser(),
       home: '',

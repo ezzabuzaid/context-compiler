@@ -10,4 +10,9 @@ A decision model by its id, through `@ai-sdk/typesafe-ai`, at OpenRouter's `/api
 ## Where Context Compiler keeps its files
 
 **`apps/cli/src/main.ts` (`--directory` default) → `src/imports.ts` (`contextCompiler`).**
-`~/Library/Application Support/Context Compiler`, with the imports and `settings.sqlite` in `Imports`. ipay reads only the `selected_connectors` view of `settings.sqlite`, and its code does not import `@workspace/settings`, whose `Settings` writes the file it opens; a shared constant would be a new dependency for one line. Only its tests import `Settings`, to set Context Compiler up as a user does.
+`~/Library/Application Support/Context Compiler`. ipay keeps its own files in its `ipay` folder there, and reads the imports from Context Compiler's warehouse. A shared constant would be a new dependency for one line.
+
+## The warehouses of the tests
+
+**`packages/connectors/mail/src/mail-presets.test.ts` (`warehouses`) → `src/imports-source.test.ts` (`warehouses`), unchanged.**
+A `@zukhruf/testing/postgres` template database where elt-postgresql's warehouse declaration is applied, cloned for each test. The connector tests hold the same copy. The repo keeps no shared test module, and elt exports no `./test` helper for it (#7574), so each test file keeps its copy.

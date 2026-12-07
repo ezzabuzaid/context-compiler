@@ -15,12 +15,12 @@
   },
   "devDependencies": {
     "@eltjs/elt": "*",
-    "@eltjs/elt-sqlite": "*",
+    "@eltjs/elt-postgresql": "*",
     "@eltjs/sdk-chromium-cookies": "0.0.1",
     "@zukhruf/fs": "^0.8.391",
     "@zukhruf/pool": "^0.8.391",
-    "@zukhruf/sqlite-open": "^0.8.391",
     "@zukhruf/testing": "^0.8.391",
-    "msw": "^3.0.3"
+    "msw": "^3.0.3",
+    "postgres": "^4.2.0"
   }
 }

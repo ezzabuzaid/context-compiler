@@ -6,13 +6,15 @@ import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import postgres from 'postgres';
 
 import { Pipeline, PipelineError } from '@eltjs/elt';
 import {
-  SQLiteSyncHistory,
-  openDestination,
+  PostgresSyncHistory,
+  postgresSession,
   warehouse,
-} from '@eltjs/elt-sqlite';
+} from '@eltjs/elt-postgresql';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector } from '@workspace/connector/connector';
@@ -22,15 +24,30 @@ import WhatsAppConnector from './whatsapp-connector.ts';
 // This package's folder, which holds its manifest.
 const folder = fileURLToPath(new URL('..', import.meta.url));
 
+// The warehouses of the tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it
+// before a pass (#6879).
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouse.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouse.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
 // The connector as a host builds it, with the test's folder as the home its
-// stores are under.
-function connectorUnder(home: string): Connector {
+// stores are under, loading into the warehouse at url.
+function connectorUnder(home: string, url: string): Connector {
   const { contextCompiler } = JSON.parse(
     readFileSync(join(folder, 'package.json'), 'utf8'),
   );
   // WhatsApp reads nothing through EventKit.
   return new WhatsAppConnector(
     {
+      warehouse: url,
       clock: globalThis,
       home,
       env: {},
@@ -94,13 +111,16 @@ function whatsappContainer(home: string): void {
   );
 }
 
-// One pass of the import the hosts make for a selection, and the loaded
-// streams a reader finds in its data.sqlite, by row count.
+// One pass of the import the hosts make for a selection, into a warehouse of
+// its own, and the loaded streams a reader finds there, by row count.
 async function importWhatsApp(
-  connector: Connector,
+  home: string,
   directory: string,
   scope: ImportScope,
+  signal: AbortSignal,
 ) {
+  await using database = await warehouses.database({ signal });
+  const connector = connectorUnder(home, database.connectionString);
   const {
     connections: [connection],
     derived,
@@ -109,12 +129,7 @@ async function importWhatsApp(
     scope,
     includeAttachments: false,
   });
-  // The host applies elt's warehouse declaration before the first load (#6879).
-  {
-    using database = openDestination(join(directory, 'data.sqlite'));
-    warehouse.apply(database, { rows: 'keep' });
-  }
-  const history = new SQLiteSyncHistory();
+  const history = new PostgresSyncHistory({ url: database.connectionString });
   try {
     await new Pipeline({
       clock: globalThis,
@@ -126,40 +141,42 @@ async function importWhatsApp(
     // The stores this container lacks fail their streams; the rest load.
     if (!(error instanceof PipelineError)) throw error;
   }
-  using database = open(join(directory, 'data.sqlite'), {
-    readOnly: true,
+  await using sql = postgres(database.connectionString, {
+    max: 1,
+    onnotice: () => {},
   });
-  return Object.fromEntries(
-    connection.steps
-      .filter(
-        ({ to }) =>
-          database
-            .prepare(
-              "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = ?",
-            )
-            .get(to.name) !== undefined,
-      )
-      .map(({ from, to }) => [
-        from.name,
-        database.prepare(`SELECT count(*) AS n FROM "${to.name}"`).get()?.n,
-      ]),
+  const views = new Set(
+    (
+      await sql<{ name: string }[]>`
+        SELECT table_name AS name FROM information_schema.views
+        WHERE table_schema = 'marts'`
+    ).map(({ name }) => name),
   );
+  const counts: Record<string, number> = {};
+  for (const { from, to } of connection.steps)
+    if (views.has(to.name)) {
+      const [row] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM ${sql('marts')}.${sql(to.name)}`;
+      counts[from.name] = Number(row?.n);
+    }
+  return counts;
 }
 
-test('an import narrowed to a chat loads that chat and what hangs off it, and leaves out statuses and the other streams that belong to no chat', async () => {
+test('an import narrowed to a chat loads that chat and what hangs off it, and leaves out statuses and the other streams that belong to no chat', async (t) => {
   await using home = await new TemporaryFiles().directory('whatsapp-home-');
   whatsappContainer(home.path);
-  const connector = connectorUnder(home.path);
 
   const everything = await importWhatsApp(
-    connector,
+    home.path,
     join(home.path, 'all'),
     {},
+    t.signal,
   );
   const narrowed = await importWhatsApp(
-    connector,
+    home.path,
     join(home.path, 'narrowed'),
     { collectionIds: ['15550001001@s.whatsapp.net'] },
+    t.signal,
   );
 
   assert.equal(everything.statuses, 1);

@@ -1,4 +1,4 @@
-import type { SQLiteDestination } from '@eltjs/elt-sqlite';
+import type { PostgresDestination } from '@eltjs/elt-postgresql';
 import { AccountsStore, accountsStorePath } from '@eltjs/sdk-apple-accounts';
 import { MailChangingError, mailDirectory } from '@eltjs/sdk-apple-mail';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
@@ -45,8 +45,8 @@ export default class MailConnector extends Connector {
   // Each message's raw .emlx; messageParts already holds its decoded text.
   protected readonly storeCopies = ['messageFiles'];
 
-  protected override derived(destination: SQLiteDestination) {
-    return [mailContentStatus(destination)];
+  protected override derived(destination: PostgresDestination) {
+    return [mailContentStatus(destination, (stream) => this.view(stream))];
   }
 
   protected override retryImport(error: unknown): boolean {

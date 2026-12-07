@@ -20,7 +20,6 @@ import {
   DocumentText,
   EscalatedFailure,
   type FailureType,
-  LocalFiles,
   Pipeline,
   type PipelineClock,
   PipelineError,
@@ -33,11 +32,11 @@ import {
 } from '@eltjs/elt';
 import {
   ComputedDataset,
-  SQLiteColumns,
-  SQLiteDestination,
-  SQLiteSyncHistory,
-  type SQLiteTable,
-} from '@eltjs/elt-sqlite';
+  PostgresColumns,
+  PostgresDestination,
+  PostgresSyncHistory,
+  type PostgresTable,
+} from '@eltjs/elt-postgresql';
 import type { GoogleRequester } from '@eltjs/google-auth';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import {
@@ -65,6 +64,10 @@ export type ConnectorHost = {
   // The clock of every pipeline a connector builds: a host gives globalThis,
   // a test a fake clock that it moves (elt ADR 0019).
   readonly clock: PipelineClock;
+  // The postgres:// URL of the one database every import loads into, with
+  // its sync history and checkpoints. The host applies elt-postgresql's
+  // warehouse declaration to it before the first pass (its ADR 0014).
+  readonly warehouse: string;
   // A Google session for content an app keeps in Google, such as
   // Calendar attachments in Drive and Gmail. Without one, it stays a link.
   google?(scopes: readonly string[]): Promise<GoogleRequester>;
@@ -100,9 +103,9 @@ export const clearedChannel = channel('context-compiler:copy.cleared');
  * so its next pass loads the stream from the start.
  */
 export class CopyCleared {
-  readonly copy: Copy<SQLiteTable>;
+  readonly copy: Copy<PostgresTable>;
   readonly error: StreamChangeError;
-  constructor(copy: Copy<SQLiteTable>, error: StreamChangeError) {
+  constructor(copy: Copy<PostgresTable>, error: StreamChangeError) {
     this.copy = copy;
     this.error = error;
   }
@@ -144,10 +147,11 @@ export abstract class Connector {
   // load metadata only.
   protected abstract readonly storeCopies: readonly string[];
   // Data the import keeps in step with what it loads, such as Mail's
-  // mail_content_status view; the pipeline refreshes it after each pass.
+  // mail_content_status view, each named by view(); the pipeline refreshes it
+  // after each pass.
   protected derived(
-    _destination: SQLiteDestination,
-  ): readonly DerivedDataset<SQLiteTable>[] {
+    _destination: PostgresDestination,
+  ): readonly DerivedDataset<PostgresTable>[] {
     return [];
   }
 
@@ -180,7 +184,7 @@ export abstract class Connector {
 
   // The elt sources that read the app, such as the Chromium source every
   // Chromium browser shares and one that reads what only Dia keeps. An import
-  // loads all of them into one file, one connection for each.
+  // loads all of them into the warehouse, one connection for each.
   protected abstract sources(
     scope: ImportScope,
   ): readonly [Source, ...Source[]];
@@ -239,10 +243,18 @@ export abstract class Connector {
     return covers === 'everything' ? this.title : `${this.title} (${covers})`;
   }
 
-  // The reader view of a stream: inlineAttachments reads as
-  // inline_attachments.
+  // The name of a relation this connector's imports publish in the one
+  // warehouse every connector loads into, the reader view of a stream or a
+  // derived dataset: the connector's name first, so two connectors' messages
+  // never share a view. Mail's inlineAttachments reads as
+  // mail_inline_attachments, Notification Center's notifications as
+  // notification_center_notifications.
   view(stream: string): string {
-    return stream.replaceAll(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+    const snake = stream.replaceAll(
+      /[A-Z]/g,
+      (letter) => `_${letter.toLowerCase()}`,
+    );
+    return `${this.name.replaceAll('-', '_')}_${snake}`;
   }
 
   // The rows of the streams this connector can be narrowed by. Opening the
@@ -453,7 +465,7 @@ export abstract class Connector {
     // The caller's own stop, which the load combines with the removal.
     signal: AbortSignal | undefined,
     load: (
-      pipeline: Pipeline<SQLiteTable>,
+      pipeline: Pipeline<PostgresTable>,
       removal: AbortSignal,
     ) => Promise<unknown>,
   ): Promise<ImportOutcome> {
@@ -471,9 +483,7 @@ export abstract class Connector {
     }
     settings.clearConnectionFailure(selection);
     const { connections, derived } = built;
-    // Every host loads an import only while it owns it, so no other process
-    // can: a pass of it still recorded running is one whose process ended.
-    const history = new SQLiteSyncHistory({ soleWriter: true });
+    const history = new PostgresSyncHistory({ url: this.host.warehouse });
     try {
       await load(
         new Pipeline({
@@ -511,22 +521,24 @@ export abstract class Connector {
   }
 
   // The streams of the connector's sources, loaded incrementally into the
-  // import directory's data.sqlite, which also keeps their checkpoints, and
-  // read through each stream's documented view, with attachment copies in
-  // files/ beside it: one connection for each source, named by the source's identity.
-  // Two sources that declare one stream are two writers of its table, which
-  // the destination refuses rather than mixing their rows. Its derived
-  // datasets are its own and, when it stores files, attachment_text, the text
-  // of each file any of its sources stored.
+  // host's warehouse, which also keeps their checkpoints, and read through
+  // each stream's documented view, named by view(), with attachment copies in
+  // the warehouse's own file storage: one connection for each source, named
+  // `<connector>:<source identity>`, such as mail:apple-mail, so the sync
+  // history tells each connector's passes apart. Two sources that declare one
+  // stream are two writers of its table, which the destination refuses rather
+  // than mixing their rows. Its derived datasets are its own and, when it
+  // stores files, attachment_text, the text of each file any of its sources
+  // stored.
   async connections(
     directory: string,
     selection: Selection,
   ): Promise<{
     connections: readonly [
-      Connection<SQLiteTable>,
-      ...Connection<SQLiteTable>[],
+      Connection<PostgresTable>,
+      ...Connection<PostgresTable>[],
     ];
-    derived: readonly DerivedDataset<SQLiteTable>[];
+    derived: readonly DerivedDataset<PostgresTable>[];
   }> {
     const { scope, includeAttachments } = selection;
     const sources = await this.importSources(selection, directory);
@@ -535,12 +547,13 @@ export abstract class Connector {
       includeAttachments &&
       stream.supportsFileTransfer === true &&
       !this.storeCopies.includes(stream.name);
+    // The folder of the files a source keeps of its own, such as an HTTP
+    // cache.
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const destination = new SQLiteDestination({
-      path: join(directory, 'data.sqlite'),
-    });
-    const files = new LocalFiles({ directory: join(directory, 'files') });
+    const destination = new PostgresDestination({ url: this.host.warehouse });
+    const files = destination.files();
     const load = async (source: Source) => {
+      const connectionName = `${this.name}:${source.identity}`;
       const { streams } = await source.discover();
       const copies = streams
         .filter(({ name }) => !(narrowed && this.unscoped.includes(name)))
@@ -550,20 +563,20 @@ export abstract class Connector {
             this.view(stream.name),
             withFiles(stream)
               ? (columns) => [
-                  ...SQLiteColumns.fromSchema(stream.jsonSchema),
+                  ...PostgresColumns.fromSchema(stream.jsonSchema),
                   columns.text('attachmentRef').from(stream.file.store(files)),
                 ]
               : undefined,
           ),
         }));
       const connection = new Connection({
-        name: source.identity,
+        name: connectionName,
         source,
         destination,
         steps: copies.map(
           ({ stream, target }) =>
             new Copy(stream, target, {
-              id: `${source.identity}:${stream.name}`,
+              id: `${connectionName}:${stream.name}`,
               syncMode: 'incremental',
               destinationSyncMode: 'append_dedup',
             }),
@@ -594,7 +607,7 @@ export abstract class Connector {
           : [
               new ComputedDataset({
                 into: destination,
-                name: 'attachment_text',
+                name: this.view('attachmentText'),
                 description:
                   'One row per file this import stored, with the text its parser extracted, read after each sync. A stored file not read yet has no row, so search results are complete only once the text caught up with the sync. Primary key ref.',
                 from: stored,
@@ -619,8 +632,8 @@ export abstract class Connector {
 // and the host repairs what fails (Ezz, 2026-11-28). Every other copy keeps
 // its rows and its checkpoint.
 async function clearChanged(
-  pipeline: Pipeline<SQLiteTable>,
-  outcomes: readonly CopyOutcome<SQLiteTable>[],
+  pipeline: Pipeline<PostgresTable>,
+  outcomes: readonly CopyOutcome<PostgresTable>[],
 ): Promise<void> {
   for (const { copy, failures } of outcomes) {
     const changed = failures

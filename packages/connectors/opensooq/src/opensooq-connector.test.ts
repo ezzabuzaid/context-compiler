@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { open } from '@zukhruf/sqlite-open';
 import { Msw } from '@zukhruf/testing/msw';
+import { Postgres } from '@zukhruf/testing/postgres';
 import { HttpResponse, http } from 'msw';
+import postgres from 'postgres';
 
-import { catalog, openDestination, warehouse } from '@eltjs/elt-sqlite';
+import { postgresSession, warehouse } from '@eltjs/elt-postgresql';
+import { catalog } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
@@ -20,13 +22,37 @@ const msw = new Msw();
 // This package's folder, which holds its manifest.
 const folder = fileURLToPath(new URL('..', import.meta.url));
 
-function connector(): OpenSooqConnector {
+// The warehouses of the tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it
+// before a pass (#6879).
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouse.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouse.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
+// The rows a query gives in the warehouse at url, on a session of its own.
+async function query(
+  url: string,
+  text: string,
+): Promise<Record<string, unknown>[]> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+}
+
+function connector(url: string): OpenSooqConnector {
   const { contextCompiler } = JSON.parse(
     readFileSync(join(folder, 'package.json'), 'utf8'),
   );
   // OpenSooq reads nothing through EventKit.
   return new OpenSooqConnector(
     {
+      warehouse: url,
       clock: globalThis,
       documentParser: new MacOSDocumentParser(),
       home: '',
@@ -101,10 +127,11 @@ function openSooq() {
   );
 }
 
-test('an import with no category chosen loads the categories alone, and requests no category page', async () => {
+test('an import with no category chosen loads the categories alone, and requests no category page', async (t) => {
   await using scratch = await new TemporaryFiles().directory('opensooq-');
+  await using database = await warehouses.database({ signal: t.signal });
   await using wire = openSooq();
-  const opensooq = connector();
+  const opensooq = connector(database.connectionString);
   {
     using database = Settings.open(join(scratch.path, 'Imports'));
     Settings.declaration.apply(database, { rows: 'keep' });
@@ -120,29 +147,22 @@ test('an import with no category chosen loads the categories alone, and requests
   settings.select([selection], {
     facts: () => opensooq,
   });
-  // The host applies elt's warehouse declaration before the first pass (#6879).
-  mkdirSync(settings.directory(selection), { recursive: true });
-  {
-    using database = openDestination(settings.database(selection));
-    warehouse.apply(database, { rows: 'keep' });
-  }
 
   const outcome = await opensooq.import(settings, selection);
 
   assert.deepEqual(outcome, { status: 'imported' });
   assert.equal(settings.connectionFailure(selection), undefined);
-  using database = open(settings.database(selection), { readOnly: true });
-  assert.ok(
-    Number(
-      database
-        .prepare('SELECT count(*) AS count FROM opensooq_categories')
-        .get()?.count,
-    ) > 0,
+  const [categories] = await query(
+    database.connectionString,
+    'SELECT count(*)::int AS count FROM marts.opensooq_opensooq_categories',
   );
-  assert.equal(
-    database.prepare('SELECT count(*) AS count FROM opensooq_listings').get()
-      ?.count,
-    0,
+  assert.ok(Number(categories?.count) > 0);
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT count(*)::int AS count FROM marts.opensooq_opensooq_listings',
+    ),
+    [{ count: 0 }],
   );
   assert.deepEqual(
     [
@@ -155,7 +175,10 @@ test('an import with no category chosen loads the categories alone, and requests
 test('setup offers the categories of OpenSooq Jordan, each under its top-level category', async () => {
   await using _wire = openSooq();
 
-  const [categories] = await connector().listChoices();
+  // Listing choices loads nothing, so no warehouse answers at this address.
+  const [categories] = await connector(
+    'postgres://localhost/unused',
+  ).listChoices();
 
   assert.deepEqual(categories?.options, [
     { id: 'https://jo.opensooq.com/en/cars', label: 'Autos' },
@@ -171,10 +194,11 @@ test('setup offers the categories of OpenSooq Jordan, each under its top-level c
   ]);
 });
 
-test('an import of the categories chosen in setup loads their listings and the categories, from jo.opensooq.com alone', async () => {
+test('an import of the categories chosen in setup loads their listings and the categories, from jo.opensooq.com alone', async (t) => {
   await using scratch = await new TemporaryFiles().directory('opensooq-');
+  await using database = await warehouses.database({ signal: t.signal });
   await using wire = openSooq();
-  const opensooq = connector();
+  const opensooq = connector(database.connectionString);
   const [categories] = await opensooq.listChoices();
   const chosen = (categories?.options ?? [])
     .filter(({ label }) => label.includes(' / '))
@@ -194,33 +218,22 @@ test('an import of the categories chosen in setup loads their listings and the c
   settings.select([selection], {
     facts: () => opensooq,
   });
-  // The host applies elt's warehouse declaration before the first pass (#6879).
-  mkdirSync(settings.directory(selection), { recursive: true });
-  {
-    using database = openDestination(settings.database(selection));
-    warehouse.apply(database, { rows: 'keep' });
-  }
 
   const outcome = await opensooq.import(settings, selection);
 
   assert.deepEqual(outcome, { status: 'imported' });
-  using database = open(settings.database(selection), {
-    readOnly: true,
-  });
   assert.deepEqual(
-    database
-      .prepare('SELECT status FROM sync_attempts')
-      .all()
-      .map(({ status }) => status),
-    ['succeeded'],
+    await query(
+      database.connectionString,
+      'SELECT status FROM marts.sync_attempts',
+    ),
+    [{ status: 'succeeded' }],
   );
   assert.deepEqual(
-    database
-      .prepare(
-        'SELECT inputUrl, title, price, currency FROM opensooq_listings ORDER BY id',
-      )
-      .all()
-      .map((row) => ({ ...row })),
+    await query(
+      database.connectionString,
+      'SELECT "inputUrl", title, price, currency FROM marts.opensooq_opensooq_listings ORDER BY id',
+    ),
     [
       {
         inputUrl: 'https://jo.opensooq.com/en/cars/motorcycles',
@@ -236,10 +249,12 @@ test('an import of the categories chosen in setup loads their listings and the c
       },
     ],
   );
-  assert.equal(
-    database.prepare('SELECT count(*) AS count FROM opensooq_categories').get()
-      ?.count,
-    4,
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT count(*)::int AS count FROM marts.opensooq_opensooq_categories',
+    ),
+    [{ count: 4 }],
   );
   assert.deepEqual(
     [...new Set(wire.requests.map((request) => new URL(request.url).host))],

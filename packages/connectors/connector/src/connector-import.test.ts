@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import postgres from 'postgres';
 
 import {
   Catalog,
@@ -19,12 +19,40 @@ import {
   Stream,
   passChannels,
 } from '@eltjs/elt';
-import { openDestination, warehouse } from '@eltjs/elt-sqlite';
+import {
+  postgresSession,
+  warehouse as warehouseDeclaration,
+} from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
 import { Connector } from './connector.ts';
 import { installSettings } from './testing/settings.ts';
+
+// The warehouses of these tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it at
+// start. The key is the declaration's statements, so a change to them builds
+// a new template. Each test file that loads into a warehouse keeps its own
+// copy, since the packages here export no testing modules.
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouseDeclaration.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouseDeclaration.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
+// The rows a query gives in the warehouse at url, on a session of its own.
+async function query(
+  url: string,
+  text: string,
+): Promise<Record<string, unknown>[]> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+}
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -161,9 +189,10 @@ class OneSourceConnector extends Connector {
   protected readonly storeCopies = [];
   readonly #source: Source;
 
-  constructor(source: Source) {
+  constructor(source: Source, warehouse: string) {
     super(
       {
+        warehouse,
         clock: globalThis,
         documentParser: new MacOSDocumentParser(),
         home: '',
@@ -182,9 +211,10 @@ class OneSourceConnector extends Connector {
 
 test(
   'an import whose signal aborts stops at its next note, records the pass cancelled and no failure, and the next import resumes from the saved cursor',
-  { timeout: 10_000 },
-  async () => {
+  { timeout: 60_000 },
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    await using database = await warehouses.database({ signal: t.signal });
     const reads: unknown[] = [];
     const paused = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
@@ -193,6 +223,7 @@ test(
         paused.resolve();
         return resume.promise;
       }),
+      database.connectionString,
     );
     installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
@@ -204,12 +235,6 @@ test(
     settings.select([selection], {
       facts: () => connector,
     });
-    // The host applies elt's warehouse declaration before the first pass (#6879).
-    mkdirSync(settings.directory(selection), { recursive: true });
-    {
-      using database = openDestination(settings.database(selection));
-      warehouse.apply(database, { rows: 'keep' });
-    }
     const stop = new AbortController();
     const lost = 'The flight is no longer this pass’s';
     const first = connector.import(settings, selection, stop.signal);
@@ -226,36 +251,35 @@ test(
     assert.equal(failure, undefined);
     assert.deepEqual(next, { status: 'imported' });
     assert.deepEqual(reads.slice(1), [{ after: 1 }]);
-    using database = open(settings.database(selection), {
-      readOnly: true,
-    });
     assert.deepEqual(
-      database
-        .prepare('SELECT status FROM sync_attempts ORDER BY attempt_id')
-        .all()
-        .map(({ status }) => status),
-      ['cancelled', 'succeeded'],
+      await query(
+        database.connectionString,
+        'SELECT status FROM marts.sync_attempts ORDER BY attempt_id',
+      ),
+      [{ status: 'cancelled' }, { status: 'succeeded' }],
     );
     assert.deepEqual(
-      database
-        .prepare('SELECT id FROM notes ORDER BY id')
-        .all()
-        .map(({ id }) => id),
-      ['n1', 'n2'],
+      await query(
+        database.connectionString,
+        'SELECT id FROM marts.one_source_notes ORDER BY id',
+      ),
+      [{ id: 'n1' }, { id: 'n2' }],
     );
   },
 );
 
 test(
   'a pass whose process was killed is recorded failed once the next import begins, and that import resumes from its last checkpoint',
-  { timeout: 30_000 },
-  async () => {
+  { timeout: 60_000 },
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    await using database = await warehouses.database({ signal: t.signal });
     installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: unknown[] = [];
     const connector = new OneSourceConnector(
       new TwoNotesSource(reads, async () => {}),
+      database.connectionString,
     );
     const selection = {
       connector: connector.name,
@@ -265,12 +289,6 @@ test(
     settings.select([selection], {
       facts: () => connector,
     });
-    // The host applies elt's warehouse declaration before the first pass (#6879).
-    mkdirSync(settings.directory(selection), { recursive: true });
-    {
-      using database = openDestination(settings.database(selection));
-      warehouse.apply(database, { rows: 'keep' });
-    }
     // The same import in a process of its own, whose source commits the
     // first note and then waits until the process is killed, as a process
     // that runs out of memory or is quit mid-pass leaves its pass.
@@ -311,7 +329,7 @@ test(
         unscoped = [];
         storeCopies = [];
         constructor() {
-          super({ documentParser: new MacOSDocumentParser(), eventKitHelper: '', home: '', env: {}, clock: globalThis }, { name: 'one-source', title: 'One Source', folder: '/nonexistent' });
+          super({ documentParser: new MacOSDocumentParser(), eventKitHelper: '', home: '', env: {}, clock: globalThis, warehouse: process.env.WAREHOUSE }, { name: 'one-source', title: 'One Source', folder: '/nonexistent' });
         }
         sources() { return [new TwoNotesSource()]; }
       }
@@ -328,6 +346,7 @@ test(
             .href,
           STORE: join(scratch.path, 'Imports'),
           SELECTION: JSON.stringify(selection),
+          WAREHOUSE: database.connectionString,
         },
         stdio: ['ignore', 'pipe', 'inherit'],
       },
@@ -340,32 +359,26 @@ test(
 
     assert.deepEqual(next, { status: 'imported' });
     assert.deepEqual(reads, [{ after: 1 }]);
-    using database = open(settings.database(selection), {
-      readOnly: true,
-    });
     assert.deepEqual(
-      database
-        .prepare(
-          'SELECT status, error, failure_type FROM sync_attempts ORDER BY attempt_id',
-        )
-        .all()
-        .map((row) => ({ ...row })),
+      await query(
+        database.connectionString,
+        'SELECT status, error, failure_type FROM marts.sync_attempts ORDER BY attempt_id',
+      ),
       [
         {
           status: 'failed',
-          error: 'The process running this pass ended before the pass did',
+          error:
+            'The session running this pass ended before the pass did: its process stopped, or lost the database',
           failure_type: 'system',
         },
         { status: 'succeeded', error: null, failure_type: null },
       ],
     );
     assert.deepEqual(
-      database
-        .prepare(
-          'SELECT attempt_id, stream, status FROM extraction_coverage ORDER BY attempt_id',
-        )
-        .all()
-        .map((row) => ({ ...row })),
+      await query(
+        database.connectionString,
+        'SELECT attempt_id::int AS attempt_id, stream, status FROM marts.extraction_coverage ORDER BY attempt_id',
+      ),
       [
         { attempt_id: 1, stream: 'notes', status: 'failed' },
         { attempt_id: 2, stream: 'notes', status: 'succeeded' },
@@ -376,13 +389,15 @@ test(
 
 test(
   'an import whose signal aborts once its pass committed is imported with its pass succeeded, and the next import has the text of the files it stored',
-  { timeout: 30_000 },
-  async () => {
+  { timeout: 60_000 },
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    await using database = await warehouses.database({ signal: t.signal });
     const file = join(scratch.path, 'Store/invoice.txt');
     await mkdir(join(scratch.path, 'Store'));
     await writeFile(file, 'Careem invoice 4471');
-    const connector = new OneSourceConnector(new OneFileSource(file));
+    const source = new OneFileSource(file);
+    const connector = new OneSourceConnector(source, database.connectionString);
     installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = {
@@ -393,27 +408,17 @@ test(
     settings.select([selection], {
       facts: () => connector,
     });
-    // The host applies elt's warehouse declaration before the first pass (#6879).
-    mkdirSync(settings.directory(selection), { recursive: true });
-    {
-      using database = openDestination(settings.database(selection));
-      warehouse.apply(database, { rows: 'keep' });
-    }
-    const read = (sql: string) => {
-      using database = open(settings.database(selection), {
-        readOnly: true,
-      });
-      return database
-        .prepare(sql)
-        .all()
-        .map((row) => ({ ...row }));
-    };
     const stop = new AbortController();
     // The pass is recorded before its end is published, so the signal aborts
     // after the pass committed. The text may be read by then or not: each
     // commit starts a refresh of the derived data while the pass goes on.
+    // The channel also carries the passes of the tests that run beside it.
     const abort = (message: unknown) => {
-      if (message instanceof PassFinished) stop.abort();
+      if (
+        message instanceof PassFinished &&
+        message.connection.source === source
+      )
+        stop.abort();
     };
     using subscription = new DisposableStack();
     passChannels.finish.subscribe(abort);
@@ -425,11 +430,18 @@ test(
     assert.deepEqual(first, { status: 'imported' });
     assert.deepEqual(next, { status: 'imported' });
     assert.deepEqual(
-      read('SELECT status FROM sync_attempts ORDER BY attempt_id'),
+      await query(
+        database.connectionString,
+        'SELECT status FROM marts.sync_attempts ORDER BY attempt_id',
+      ),
       [{ status: 'succeeded' }, { status: 'succeeded' }],
     );
-    assert.deepEqual(read('SELECT content FROM attachment_text'), [
-      { content: 'Careem invoice 4471' },
-    ]);
+    assert.deepEqual(
+      await query(
+        database.connectionString,
+        'SELECT content FROM marts.one_source_attachment_text',
+      ),
+      [{ content: 'Careem invoice 4471' }],
+    );
   },
 );

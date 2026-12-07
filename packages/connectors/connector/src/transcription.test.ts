@@ -12,7 +12,8 @@ import {
   Pool,
   PoolWorkers,
 } from '@zukhruf/pool';
-import { open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import postgres from 'postgres';
 
 import {
   Catalog,
@@ -23,10 +24,10 @@ import {
   Stream,
 } from '@eltjs/elt';
 import {
-  SQLiteSyncHistory,
-  openDestination,
-  warehouse,
-} from '@eltjs/elt-sqlite';
+  PostgresSyncHistory,
+  postgresSession,
+  warehouse as warehouseDeclaration,
+} from '@eltjs/elt-postgresql';
 import { SpeechModels } from '@eltjs/sdk-macos-speech-models';
 import { VisionWorker } from '@eltjs/source-apple-macos/vision';
 import { visionKind } from '@eltjs/source-apple-macos/vision-kind';
@@ -35,6 +36,31 @@ import { Settings } from '@workspace/settings';
 import { Connector, type ConnectorHost } from './connector.ts';
 import { installSettings } from './testing/settings.ts';
 import { Transcription } from './transcription.ts';
+
+// The warehouses of these tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it at
+// start. The key is the declaration's statements, so a change to them builds
+// a new template. Each test file that loads into a warehouse keeps its own
+// copy, since the packages here export no testing modules.
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouseDeclaration.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouseDeclaration.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
+// The rows a query gives in the warehouse at url, on a session of its own.
+async function query(
+  url: string,
+  text: string,
+): Promise<Record<string, unknown>[]> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+}
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -118,10 +144,11 @@ class VoiceNoteConnector extends Connector {
   }
 }
 
-test('an existing import pipeline reads audio with a model saved or disabled by another host', async () => {
+test('an existing import pipeline reads audio with a model saved or disabled by another host', async (t) => {
   await using directory = await new TemporaryFiles().directory(
     'transcription-host-',
   );
+  await using database = await warehouses.database({ signal: t.signal });
   installSettings(directory.path);
   const audio = join(directory.path, 'voice.opus');
   await writeFile(audio, Buffer.from([0, 1, 2, 3]));
@@ -173,6 +200,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   // the CLI's TerminalHost does.
   const connector = new VoiceNoteConnector(
     {
+      warehouse: database.connectionString,
       clock: globalThis,
       get documentParser() {
         return host.parser;
@@ -192,25 +220,21 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
     scope: {},
     includeAttachments: true,
   });
-  // The host applies elt's warehouse declaration before the first load (#6879).
-  {
-    using database = openDestination(join(imported, 'data.sqlite'));
-    warehouse.apply(database, { rows: 'keep' });
-  }
   const pipeline = new Pipeline({
     clock: globalThis,
     connections: [connection],
-    history: new SQLiteSyncHistory({ soleWriter: true }),
+    history: new PostgresSyncHistory({ url: database.connectionString }),
     derived,
   });
-  const status = () => {
-    using data = open(join(imported, 'data.sqlite'), {
-      readOnly: true,
-    });
-    return data.prepare('SELECT status FROM attachment_text').get()?.status;
-  };
+  const status = async () =>
+    (
+      await query(
+        database.connectionString,
+        'SELECT status FROM marts.voice_note_attachment_text',
+      )
+    )[0]?.status;
   await pipeline.run();
-  assert.equal(status(), 'empty');
+  assert.equal(await status(), 'empty');
   other.setTranscription('ggml-small.bin');
   await host.refresh();
   // The stored voice note as the attachment text rule gives it to the parser.
@@ -223,7 +247,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   // The real decoder fails on these deliberately corrupt bytes. Its failure
   // proves that the already-built pipeline used the newly enabled model.
   await pipeline.run();
-  assert.equal(status(), 'failed');
+  assert.equal(await status(), 'failed');
   // A model not installed on this Mac reads no audio.
   other.setTranscription('missing');
   await host.refresh();
@@ -231,5 +255,5 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   other.setTranscription(null);
   await host.refresh();
   await pipeline.run();
-  assert.equal(status(), 'empty');
+  assert.equal(await status(), 'empty');
 });

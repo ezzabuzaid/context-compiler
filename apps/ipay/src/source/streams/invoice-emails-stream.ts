@@ -1,7 +1,26 @@
-import type { RecordDraft } from '@eltjs/elt';
+import { readFileSync } from 'node:fs';
+import { findPackageJSON } from 'node:module';
+import { dirname, join } from 'node:path';
 
-import { type ImportRow, ImportStream } from '../import-stream.ts';
-import type { ImportsScan } from '../imports-scan.ts';
+import type postgres from 'postgres';
+
+import type { RecordDraft } from '@eltjs/elt';
+import type { PostgresReading } from '@eltjs/elt-postgresql';
+
+import { type ImportQuery, ImportStream } from '../import-stream.ts';
+
+// Mail's own model of a message as its reader sees it, the mail_full_messages
+// preset the Mail connector keeps in its presets folder: a query that a
+// reader names in a WITH clause.
+const fullMessages = readFileSync(
+  join(
+    dirname(
+      findPackageJSON('@workspace/connector-apple-mail', import.meta.url)!,
+    ),
+    'presets/mail_full_messages.sql',
+  ),
+  'utf8',
+);
 
 const text = { type: ['string', 'null'] } as const;
 
@@ -70,8 +89,6 @@ const subjectTerms = [
 const bodyNames = ['invoice', ' fare'];
 const bodySums = ['total', 'charged', 'amount', 'receipt', 'paid'];
 
-const any = (column: string, terms: readonly string[]) =>
-  `(${terms.map(() => `${column} LIKE ?`).join(' OR ')})`;
 const patterns = (terms: readonly string[]) => terms.map((term) => `%${term}%`);
 
 export class InvoiceEmailsStream extends ImportStream<typeof properties> {
@@ -87,25 +104,27 @@ export class InvoiceEmailsStream extends ImportStream<typeof properties> {
     required: Object.keys(properties),
   } as const;
 
-  protected *rows(scan: ImportsScan): Iterable<ImportRow> {
-    const mail = scan.snapshot('mail');
+  protected async query({ sql }: PostgresReading): Promise<ImportQuery> {
     // An import that copies no attachments has no text of them.
-    const attachmentText =
-      mail.all("SELECT 1 FROM sqlite_schema WHERE name = 'attachment_text'")
-        .length === 0
-        ? "json('[]')"
-        : "(SELECT json_group_array(t.content) FROM attachments a JOIN attachment_text t ON t.ref = a.attachmentRef WHERE a.messageId = m.id AND t.status = 'computed')";
+    const [{ copied }] = await sql<[{ copied: boolean }]>`
+      SELECT to_regclass('marts.mail_attachment_text') IS NOT NULL AS copied`;
+    const attachmentText = copied
+      ? `coalesce((SELECT jsonb_agg(t.content ORDER BY a."partId") FROM marts.mail_attachments a JOIN marts.mail_attachment_text t ON t.ref = a."attachmentRef" WHERE a."messageId" = m.id AND t.status = 'computed'), '[]'::jsonb)`
+      : `'[]'::jsonb`;
     const subject = "lower(coalesce(m.subject, ''))";
     const body =
-      "lower(coalesce(m.body_text, '') || char(10) || coalesce(m.body_html, ''))";
-    yield* mail.iterate(
-      `SELECT m.id, m.conversation_id, m.received_at, m.sender, m.sender_name, m.subject, m.body_text, m.body_html, ${attachmentText} AS attachment_text
-        FROM mail_messages m
-        WHERE ${any(subject, subjectTerms)} OR (${any(body, bodyNames)} AND ${any(body, bodySums)})`,
-      ...patterns(subjectTerms),
-      ...patterns(bodyNames),
-      ...patterns(bodySums),
-    );
+      "lower(coalesce(m.body_text, '') || E'\\n' || coalesce(m.body_html, ''))";
+    return {
+      text: `WITH mail_full_messages AS (${fullMessages})
+        SELECT m.id, m.conversation_id, m.received_at, m.sender, m.sender_name, m.subject, m.body_text, m.body_html, ${attachmentText} AS attachment_text
+        FROM mail_full_messages m
+        WHERE ${subject} LIKE ANY($1) OR (${body} LIKE ANY($2) AND ${body} LIKE ANY($3))`,
+      parameters: [
+        patterns(subjectTerms),
+        patterns(bodyNames),
+        patterns(bodySums),
+      ],
+    };
   }
 
   protected record({
@@ -118,17 +137,17 @@ export class InvoiceEmailsStream extends ImportStream<typeof properties> {
     body_text,
     body_html,
     attachment_text,
-  }: ImportRow): RecordDraft<typeof properties> {
+  }: postgres.Row): RecordDraft<typeof properties> {
     return {
       id,
       conversation_id,
-      received_at,
+      received_at: received_at?.toISOString() ?? null,
       sender,
       sender_name,
       subject,
       body_text,
       body_html,
-      attachment_text: JSON.parse(String(attachment_text)),
+      attachment_text,
     };
   }
 }

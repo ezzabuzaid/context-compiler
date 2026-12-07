@@ -11,7 +11,7 @@ import {
   warehouse,
 } from '@eltjs/elt-sqlite';
 
-import { contextCompiler, importPaths } from './imports.ts';
+import { contextCompiler } from './imports.ts';
 import { BankCharges } from './rules/bank-charges.ts';
 import { InvoicePayments } from './rules/invoice-payments.ts';
 import { PaymentKinds } from './rules/payment-kinds.ts';
@@ -31,7 +31,10 @@ const destination = new SQLiteDestination({
   using database = openDestination(destination.path);
   warehouse.apply(database, { rows: 'keep' });
 }
-const source = new ImportsSource(importPaths());
+// The imports in Context Compiler's warehouse, as its read-only reader role.
+const source = new ImportsSource(
+  'postgres://agent_reader@devbox.tailf1764a.ts.net:5432/context_compiler',
+);
 const invoiceEmails = destination.table('invoice_emails');
 const bankMessages = destination.table('bank_messages');
 

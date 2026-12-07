@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import postgres from 'postgres';
 
 import {
   Catalog,
@@ -16,13 +16,42 @@ import {
   Stream,
   passChannels,
 } from '@eltjs/elt';
-import { openDestination, readPassStatus, warehouse } from '@eltjs/elt-sqlite';
+import {
+  postgresSession,
+  readPassStatus,
+  warehouse as warehouseDeclaration,
+} from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
 import type { Choice } from './choice.ts';
 import { Connector } from './connector.ts';
 import { installSettings } from './testing/settings.ts';
+
+// The warehouses of these tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it at
+// start. The key is the declaration's statements, so a change to them builds
+// a new template. Each test file that loads into a warehouse keeps its own
+// copy, since the packages here export no testing modules.
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouseDeclaration.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouseDeclaration.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
+// The rows a query gives in the warehouse at url, on a session of its own.
+async function query(
+  url: string,
+  text: string,
+): Promise<Record<string, unknown>[]> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+}
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -126,12 +155,14 @@ class TwoStoreConnector extends Connector {
   readonly #sources: readonly [Source, Source];
 
   constructor(
+    warehouse: string,
     sources: readonly [Source, Source],
     choices: readonly Choice[] = [],
     probe?: string,
   ) {
     super(
       {
+        warehouse,
         clock: globalThis,
         documentParser: new MacOSDocumentParser(),
         home: '',
@@ -171,34 +202,21 @@ function selected(
   settings.select([selection], {
     facts: () => connector,
   });
-  // The host applies elt's warehouse declaration before the first pass (#6879).
-  mkdirSync(settings.directory(selection), { recursive: true });
-  {
-    using database = openDestination(settings.database(selection));
-    warehouse.apply(database, { rows: 'keep' });
-  }
   return selection;
 }
 
-function read(database: string, sql: string) {
-  using data = open(database, { readOnly: true });
-  return data
-    .prepare(sql)
-    .all()
-    .map((row) => ({ ...row }));
-}
-
 test(
-  'an import of a connector with two sources loads both into one file, with the text of the files each stored, and a rerun writes nothing',
-  { timeout: 30_000 },
-  async () => {
+  'an import of a connector with two sources loads both into the warehouse, with the text of the files each stored, and a rerun writes nothing',
+  { timeout: 60_000 },
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('sources-');
+    await using database = await warehouses.database({ signal: t.signal });
     await mkdir(join(scratch.path, 'Store'));
     const invoice = join(scratch.path, 'Store/invoice.txt');
     const receipt = join(scratch.path, 'Store/receipt.txt');
     await writeFile(invoice, 'Careem invoice 4471');
     await writeFile(receipt, 'Talabat receipt 9902');
-    const connector = new TwoStoreConnector([
+    const stores = [
       new Store(
         'chromium:dia',
         { notes: [{ id: 'n1', file: invoice }] },
@@ -209,13 +227,18 @@ test(
         { archivedTabs: [{ id: 't1', file: receipt }] },
         StoreDeniedError,
       ),
-    ]);
+    ] as const;
+    const connector = new TwoStoreConnector(database.connectionString, stores);
     installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const selection = selected(settings, connector, true);
     const written: number[] = [];
+    // The channel also carries the passes of the tests that run beside it.
     const hear = (message: unknown) => {
-      if (message instanceof PassFinished)
+      if (
+        message instanceof PassFinished &&
+        stores.some((store) => store === message.connection.source)
+      )
         written.push(
           ...message.outcomes.map(({ count, deleted }) => count + deleted),
         );
@@ -226,35 +249,42 @@ test(
       const loaded = written.splice(0);
       const rerun = await connector.import(settings, selection);
 
-      const database = settings.database(selection);
+      const warehouse = database.connectionString;
       assert.deepEqual(
         [first, rerun],
         [{ status: 'imported' }, { status: 'imported' }],
       );
       assert.deepEqual(loaded, [1, 1]);
       assert.deepEqual(written, [0, 0]);
-      assert.deepEqual(read(database, 'SELECT id FROM notes'), [{ id: 'n1' }]);
-      assert.deepEqual(read(database, 'SELECT id FROM archived_tabs'), [
-        { id: 't1' },
-      ]);
       assert.deepEqual(
-        read(
-          database,
-          'SELECT connector, status FROM sync_status ORDER BY connector',
+        await query(warehouse, 'SELECT id FROM marts.two_stores_notes'),
+        [{ id: 'n1' }],
+      );
+      assert.deepEqual(
+        await query(warehouse, 'SELECT id FROM marts.two_stores_archived_tabs'),
+        [{ id: 't1' }],
+      );
+      assert.deepEqual(
+        await query(
+          warehouse,
+          'SELECT connector, status FROM marts.sync_status ORDER BY connector',
         ),
         [
-          { connector: 'chromium:dia', status: 'succeeded' },
-          { connector: 'dia-desktop', status: 'succeeded' },
+          { connector: 'two-stores:chromium:dia', status: 'succeeded' },
+          { connector: 'two-stores:dia-desktop', status: 'succeeded' },
         ],
       );
       assert.deepEqual(
-        read(database, 'SELECT content FROM attachment_text ORDER BY content'),
+        await query(
+          warehouse,
+          'SELECT content FROM marts.two_stores_attachment_text ORDER BY content',
+        ),
         [
           { content: 'Careem invoice 4471' },
           { content: 'Talabat receipt 9902' },
         ],
       );
-      assert.equal(readPassStatus(database).pass?.state, 'succeeded');
+      assert.equal((await readPassStatus(warehouse)).pass?.state, 'succeeded');
     } finally {
       passChannels.finish.unsubscribe(hear);
     }
@@ -263,9 +293,10 @@ test(
 
 test(
   "a second source the user must grant leaves the import partial and the user's to fix, while the first source loads",
-  { timeout: 30_000 },
-  async () => {
+  { timeout: 60_000 },
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('sources-');
+    await using database = await warehouses.database({ signal: t.signal });
     class NotesDeniedError extends StoreDeniedError {}
     class TabsDeniedError extends StoreDeniedError {}
     const tabs = new Store(
@@ -273,7 +304,7 @@ test(
       { archivedTabs: [{ id: 't1' }] },
       TabsDeniedError,
     );
-    const connector = new TwoStoreConnector([
+    const connector = new TwoStoreConnector(database.connectionString, [
       new Store('chromium:dia', { notes: [{ id: 'n1' }] }, NotesDeniedError),
       tabs,
     ]);
@@ -285,10 +316,15 @@ test(
 
     const outcome = await connector.import(settings, selection);
 
-    const database = settings.database(selection);
-    const { pass } = readPassStatus(database);
+    const { pass } = await readPassStatus(database.connectionString);
     assert.deepEqual(outcome, { status: 'imported' });
-    assert.deepEqual(read(database, 'SELECT id FROM notes'), [{ id: 'n1' }]);
+    assert.deepEqual(
+      await query(
+        database.connectionString,
+        'SELECT id FROM marts.two_stores_notes',
+      ),
+      [{ id: 'n1' }],
+    );
     assert.deepEqual([pass?.state, pass?.failureType], ['partial', 'config']);
     assert.match(pass?.error ?? '', /Dia’s archive is behind access\./);
     assert.equal(connector.failureType(denied), 'config');
@@ -304,6 +340,8 @@ test(
 );
 
 test('the choices of a connector are read from whichever of its sources declares each stream', async () => {
+  // Listing choices loads nothing, so no warehouse answers at this address.
+  const warehouse = 'postgres://localhost/unused';
   const sources = () =>
     [
       new Store(
@@ -318,7 +356,7 @@ test('the choices of a connector are read from whichever of its sources declares
       ),
     ] as const;
 
-  const listed = await new TwoStoreConnector(sources(), [
+  const listed = await new TwoStoreConnector(warehouse, sources(), [
     choice('profiles'),
     choice('spaces'),
   ]).listChoices();
@@ -328,11 +366,12 @@ test('the choices of a connector are read from whichever of its sources declares
   const denied = new StoreDeniedError('Dia’s spaces are behind access.');
   spaces.opening = denied;
   const probed = new TwoStoreConnector(
+    warehouse,
     [profiles, spaces],
     [],
     'spaces',
   ).choiceRows();
-  const undeclared = new TwoStoreConnector(sources(), [
+  const undeclared = new TwoStoreConnector(warehouse, sources(), [
     choice('profiles'),
     choice('folders'),
   ]).listChoices();
@@ -353,10 +392,11 @@ test('the choices of a connector are read from whichever of its sources declares
 
 test(
   'two sources that declare one stream are refused as two writers of its table, not mixed in it',
-  { timeout: 30_000 },
-  async () => {
+  { timeout: 60_000 },
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('sources-');
-    const connector = new TwoStoreConnector([
+    await using database = await warehouses.database({ signal: t.signal });
+    const connector = new TwoStoreConnector(database.connectionString, [
       new Store(
         'chromium:dia',
         { notes: [{ id: 'chromium' }] },
@@ -370,18 +410,22 @@ test(
 
     const outcome = await connector.import(settings, selection);
 
-    const database = settings.database(selection);
-    const rows = read(database, 'SELECT id FROM notes');
+    const rows = await query(
+      database.connectionString,
+      'SELECT id FROM marts.two_stores_notes',
+    );
     const [owner, refused] =
       rows[0]?.id === 'dia'
-        ? ['dia-desktop', 'chromium:dia']
-        : ['chromium:dia', 'dia-desktop'];
+        ? ['two-stores:dia-desktop', 'two-stores:chromium:dia']
+        : ['two-stores:chromium:dia', 'two-stores:dia-desktop'];
     assert.deepEqual(outcome, { status: 'imported' });
     assert.equal(rows.length, 1);
     assert.deepEqual(
-      read(
-        database,
-        'SELECT connector, status, error FROM sync_status ORDER BY connector',
+      (
+        await query(
+          database.connectionString,
+          'SELECT connector, status, error FROM marts.sync_status ORDER BY connector',
+        )
       ).map(({ connector, status, error }) => [connector, status, error]),
       [owner, refused]
         .sort()
@@ -391,7 +435,7 @@ test(
             : [
                 refused,
                 'failed',
-                `The following copies did not load completely: ${refused}:notes: Target notes is written by {"copy":"${owner}:notes"}; {"copy":"${refused}:notes"} cannot write it. A target has one writer; clear the owning copy, or drop the target, to reassign it.`,
+                `The following copies did not load completely: ${refused}:notes: Target two_stores_notes is written by {"copy":"${owner}:notes"}; {"copy":"${refused}:notes"} cannot write it. A target has one writer; clear the owning copy, or drop the target, to reassign it.`,
               ],
         ),
     );

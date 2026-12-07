@@ -13,9 +13,11 @@ import { GoogleClientFile } from './google-client-file.ts';
 export class TerminalHost implements ConnectorHost {
   readonly #parser: () => DocumentParser;
   readonly clock = globalThis;
+  readonly warehouse: string;
 
-  constructor(parser: () => DocumentParser) {
+  constructor(parser: () => DocumentParser, warehouse: string) {
     this.#parser = parser;
+    this.warehouse = warehouse;
   }
 
   get documentParser(): DocumentParser {

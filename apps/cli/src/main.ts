@@ -3,7 +3,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { Command as Program } from 'commander';
+import postgres from 'postgres';
 
+import {
+  grantReading,
+  postgresSession,
+  warehouse as warehouseDeclaration,
+} from '@eltjs/elt-postgresql';
 import { catalog } from '@eltjs/elt-sqlite';
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
@@ -70,6 +76,19 @@ const { directory, transcriptionModel } = program.opts<{
   catalog.apply(database, { rows: 'keep' });
   Settings.publish(database, directory);
 }
+// The one database every import loads into, on devbox, which trusts this
+// Mac's tailnet address for the role.
+const warehouse =
+  'postgres://context_compiler@devbox.tailf1764a.ts.net:5432/context_compiler';
+// The destination only checks the warehouse's objects; the host applies them
+// (elt-postgresql ADR 0014). The sync history and the checkpoints are
+// progress, so a changed declaration keeps the rows. Then agent_reader, the
+// role agents read marts as, may read the warehouse as of a position.
+{
+  await using sql = postgres(warehouse, { max: 1, onnotice: () => {} });
+  await warehouseDeclaration.apply(postgresSession(sql), { rows: 'keep' });
+  await grantReading(postgresSession(sql), 'agent_reader');
+}
 await using parsing = new Parsing(directory);
 if (transcriptionModel !== undefined)
   await parsing
@@ -84,12 +103,18 @@ const background = new BackgroundWatch(directory, import.meta.filename);
 const { connectors, broken } = await new Connectors([
   builtInConnectors,
   userConnectors,
-]).load(new TerminalHost(() => parsing.parser));
+]).load(new TerminalHost(() => parsing.parser, warehouse));
 
 for (const { title, error } of broken)
   process.stderr.write(`${title} could not be loaded: ${error}\n`);
 
-const imports = new Imports(connectors, directory, parsing, background);
+const imports = new Imports(
+  connectors,
+  directory,
+  warehouse,
+  parsing,
+  background,
+);
 
 for (const command of [
   new SetupCommand(imports),

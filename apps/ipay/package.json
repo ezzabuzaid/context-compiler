@@ -6,28 +6,24 @@
     "@ai-sdk/typesafe-ai": "^3.0.41",
     "@deepagents/experimental": "7.7.0",
     "@eltjs/elt": "*",
+    "@eltjs/elt-postgresql": "*",
     "@eltjs/elt-sqlite": "*",
     "@workspace/connector-apple-mail": "0.0.1",
     "@workspace/model-calls": "0.0.1",
     "@workspace/quote-grounding": "0.0.1",
     "@zukhruf/shutdown": "^0.8.391",
     "@zukhruf/snapshot-differential": "^0.8.391",
-    "@zukhruf/sqlite-data-version": "^0.8.391",
-    "@zukhruf/sqlite-open": "^0.8.391",
-    "@zukhruf/sqlite-snapshot": "^0.8.391",
     "ai": "^7.0.177",
     "html-to-text": "10.0.1",
+    "postgres": "^4.2.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@eltjs/source-apple-macos": "0.0.1",
     "@types/html-to-text": "9.0.4",
     "@workspace/connector-apple-messages": "0.0.1",
-    "@workspace/settings": "0.0.1",
     "@zukhruf/fs": "^0.8.391",
-    "@zukhruf/parameterized-test": "^0.8.391",
-    "@zukhruf/process": "^0.8.391",
-    "@zukhruf/testing": "^0.8.391",
-    "msw": "^3.0.3"
+    "@zukhruf/sqlite-open": "^0.8.391",
+    "@zukhruf/testing": "^0.8.391"
   }
 }

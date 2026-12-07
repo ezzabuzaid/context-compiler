@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import postgres from 'postgres';
 
 import {
   Catalog,
@@ -16,16 +17,41 @@ import {
   Stream,
 } from '@eltjs/elt';
 import {
-  type SQLiteDestination,
+  type PostgresDestination,
   View,
-  openDestination,
-  warehouse,
-} from '@eltjs/elt-sqlite';
+  postgresSession,
+  warehouse as warehouseDeclaration,
+} from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
 import { Connector } from './connector.ts';
 import { installSettings } from './testing/settings.ts';
+
+// The warehouses of these tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it at
+// start. The key is the declaration's statements, so a change to them builds
+// a new template. Each test file that loads into a warehouse keeps its own
+// copy, since the packages here export no testing modules.
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouseDeclaration.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouseDeclaration.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
+// The rows a query gives in the warehouse at url, on a session of its own.
+async function query(
+  url: string,
+  text: string,
+): Promise<Record<string, unknown>[]> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+}
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -106,9 +132,10 @@ class TwoStoreConnector extends Connector {
   readonly #broken: string;
   readonly #views: readonly ViewSpec[];
 
-  constructor(broken: string, views: readonly ViewSpec[]) {
+  constructor(broken: string, views: readonly ViewSpec[], warehouse: string) {
     super(
       {
+        warehouse,
         clock: globalThis,
         documentParser: new MacOSDocumentParser(),
         home: '',
@@ -121,8 +148,11 @@ class TwoStoreConnector extends Connector {
     this.#views = views;
   }
 
-  protected override derived(destination: SQLiteDestination) {
-    return this.#views.map((view) => new View({ into: destination, ...view }));
+  protected override derived(destination: PostgresDestination) {
+    return this.#views.map(
+      (view) =>
+        new View({ into: destination, ...view, name: this.view(view.name) }),
+    );
   }
 
   protected sources() {
@@ -134,19 +164,23 @@ const everyone: ViewSpec = {
   name: 'everyone',
   description: 'Each person.',
   columns: { person: 'A people id.' },
-  sql: 'SELECT id AS person FROM people',
+  sql: 'SELECT id AS person FROM two_stores_people',
 };
 
 const both: ViewSpec = {
   name: 'both',
   description: 'Each person with each call.',
   columns: { person: 'A people id.', call: 'A calls id.' },
-  sql: 'SELECT p.id AS person, c.id AS call FROM people p, calls c',
+  sql: 'SELECT p.id AS person, c.id AS call FROM two_stores_people p, two_stores_calls c',
 };
 
-async function imports(directory: string, views: readonly ViewSpec[]) {
+async function imports(
+  directory: string,
+  warehouse: string,
+  views: readonly ViewSpec[],
+) {
   const broken = join(directory, 'broken');
-  const connector = new TwoStoreConnector(broken, views);
+  const connector = new TwoStoreConnector(broken, views, warehouse);
   installSettings(join(directory, 'Imports'));
   const settings = new Settings(join(directory, 'Imports'));
   const selection = {
@@ -157,67 +191,72 @@ async function imports(directory: string, views: readonly ViewSpec[]) {
   settings.select([selection], {
     facts: () => connector,
   });
-  // The host applies elt's warehouse declaration before the first pass (#6879).
-  mkdirSync(settings.directory(selection), { recursive: true });
-  {
-    using database = openDestination(settings.database(selection));
-    warehouse.apply(database, { rows: 'keep' });
-  }
   return {
     settings,
     selection,
     break: () => writeFile(broken, ''),
     repair: () => rm(broken),
     import: () => connector.import(settings, selection),
-    views: () => {
-      using database = open(settings.database(selection), {
-        readOnly: true,
-      });
-      return database
-        .prepare(
-          `SELECT name FROM sqlite_schema WHERE type = 'view' AND name IN ('both', 'everyone')
-           UNION ALL SELECT name FROM catalog WHERE name IN ('both', 'everyone') ORDER BY name`,
+    views: async () =>
+      (
+        await query(
+          warehouse,
+          `SELECT table_name AS name FROM information_schema.views
+           WHERE table_schema = 'marts' AND table_name IN ('two_stores_both', 'two_stores_everyone')
+           UNION ALL SELECT name FROM marts.catalog
+           WHERE name IN ('two_stores_both', 'two_stores_everyone') ORDER BY name`,
         )
-        .all()
-        .map(({ name }) => name);
-    },
+      ).map(({ name }) => name),
   };
 }
 
-test("a connector's view that reads a stream whose first pass failed waits for it without failing the import, its other views publish, and it is published once the stream loaded", async () => {
+test("a connector's view that reads a stream whose first pass failed waits for it without failing the import, its other views publish, and it is published once the stream loaded", async (t) => {
   await using scratch = await new TemporaryFiles().directory('views-');
-  const app = await imports(scratch.path, [both, everyone]);
+  await using database = await warehouses.database({ signal: t.signal });
+  const app = await imports(scratch.path, database.connectionString, [
+    both,
+    everyone,
+  ]);
   try {
     await app.break();
 
     // The calls failure is in the sync history; both has nothing to read yet.
     assert.deepEqual(await app.import(), { status: 'imported' });
-    assert.deepEqual(app.views(), ['everyone', 'everyone']);
+    assert.deepEqual(await app.views(), [
+      'two_stores_everyone',
+      'two_stores_everyone',
+    ]);
     assert.equal(app.settings.connectionFailure(app.selection), undefined);
 
     await app.repair();
     assert.deepEqual(await app.import(), { status: 'imported' });
 
     // Published, and described in the catalog.
-    assert.deepEqual(app.views(), ['both', 'both', 'everyone', 'everyone']);
+    assert.deepEqual(await app.views(), [
+      'two_stores_both',
+      'two_stores_both',
+      'two_stores_everyone',
+      'two_stores_everyone',
+    ]);
   } finally {
     app.settings[Symbol.dispose]();
   }
 });
 
-test('a view that cannot be published once every stream loaded fails the import, which the settings keep', async () => {
+test('a view that cannot be published once every stream loaded fails the import, which the settings keep', async (t) => {
   await using scratch = await new TemporaryFiles().directory('views-');
-  const app = await imports(scratch.path, [
+  await using database = await warehouses.database({ signal: t.signal });
+  const app = await imports(scratch.path, database.connectionString, [
     {
       ...both,
-      sql: 'SELECT p.id AS person, c.missing AS call FROM people p, calls c',
+      sql: 'SELECT p.id AS person, c.missing AS call FROM two_stores_people p, two_stores_calls c',
     },
   ]);
   try {
-    await assert.rejects(app.import(), /no such column: c\.missing/);
+    await assert.rejects(app.import(), /column c\.missing does not exist/);
     assert.match(
       app.settings.connectionFailure(app.selection)?.error ?? '',
-      /no such column: c\.missing/,
+      /column c\.missing does not exist/,
     );
   } finally {
     app.settings[Symbol.dispose]();

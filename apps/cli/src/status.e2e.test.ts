@@ -38,7 +38,6 @@ test('status lists disabled connectors and keeps configuration separate from syn
     assert.equal(row.enabled, false);
     assert.equal(row.state, null);
     assert.equal(row.selection, null);
-    assert.equal(row.database, null);
     assert.equal(row.completedAt, null);
     assert.equal(row.lastSuccessAt, null);
     assert.equal(row.currentAsOf, null);

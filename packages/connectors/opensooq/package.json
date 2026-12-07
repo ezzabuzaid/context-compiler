@@ -15,10 +15,12 @@
     "@eltjs/source-web-pages": "0.0.1"
   },
   "devDependencies": {
+    "@eltjs/elt-postgresql": "*",
+    "@eltjs/elt-sqlite": "*",
     "@workspace/settings": "0.0.1",
     "@zukhruf/fs": "^0.8.391",
-    "@zukhruf/sqlite-open": "^0.8.391",
     "@zukhruf/testing": "^0.8.391",
-    "msw": "^3.0.3"
+    "msw": "^3.0.3",
+    "postgres": "^4.2.0"
   }
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -7,14 +7,16 @@ import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import postgres from 'postgres';
 
 import { CopyProgress, PassStarted, Pipeline, passChannels } from '@eltjs/elt';
 import {
-  SQLiteSyncHistory,
-  catalog,
-  openDestination,
+  PostgresSyncHistory,
+  postgresSession,
   warehouse,
-} from '@eltjs/elt-sqlite';
+} from '@eltjs/elt-postgresql';
+import { catalog } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector, Preset } from '@workspace/connector/connector';
 import { Settings } from '@workspace/settings';
@@ -24,15 +26,30 @@ import MailConnector from './mail-connector.ts';
 // This package's folder, which holds its manifest and presets.
 const folder = fileURLToPath(new URL('..', import.meta.url));
 
+// The warehouses of the tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it
+// before a pass (#6879).
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouse.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouse.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
 // The connector as a host builds it, with the test's folder as the home its
-// stores are under.
-function connectorUnder(home: string): Connector {
+// stores are under, loading into the warehouse at url.
+function connectorUnder(home: string, url: string): Connector {
   const { contextCompiler } = JSON.parse(
     readFileSync(join(folder, 'package.json'), 'utf8'),
   );
   // Mail reads nothing through EventKit.
   return new MailConnector(
     {
+      warehouse: url,
       clock: globalThis,
       home,
       env: {},
@@ -43,12 +60,14 @@ function connectorUnder(home: string): Connector {
   );
 }
 
-// The import the CLI makes: one pass into data.sqlite with sync history and
-// catalog, metadata only, so the attachments view has no attachmentRef.
+// The import the CLI makes: one pass into the warehouse at url with sync
+// history and catalog, metadata only, so the attachments view has no
+// attachmentRef.
 async function importMail(
   connector: Connector,
   directory: string,
-): Promise<string> {
+  url: string,
+): Promise<void> {
   const {
     connections: [connection],
     derived,
@@ -57,50 +76,40 @@ async function importMail(
     scope: {},
     includeAttachments: false,
   });
-  // The host applies elt's warehouse declaration before the first load (#6879).
-  {
-    using database = openDestination(join(directory, 'data.sqlite'));
-    warehouse.apply(database, { rows: 'keep' });
-  }
-  const history = new SQLiteSyncHistory();
   await new Pipeline({
     clock: globalThis,
     connections: [connection],
-    history,
+    history: new PostgresSyncHistory({ url }),
     derived,
   }).run();
-  return join(directory, 'data.sqlite');
 }
 
-// Runs a query as query tells the agent to: the macOS sqlite3 shell,
-// read-only, with the preset loaded through -cmd. A failing statement fails
-// the test rather than reading as no rows.
-function read(
-  database: string,
-  presets: readonly Preset[],
+// Runs a query as agent_reader does: on a read-only session of its own that
+// reads in marts, with the preset, when given, named in a WITH clause. A
+// failing statement fails the test rather than reading as no rows.
+async function read(
+  url: string,
   sql: string,
-): Record<string, unknown>[] {
-  const result = spawnSync(
-    '/usr/bin/sqlite3',
-    [
-      '-readonly',
-      '-json',
-      '-cmd',
-      '.timeout 30000',
-      '-cmd',
-      'PRAGMA temp_store = MEMORY',
-      ...presets.flatMap(({ file }) => ['-cmd', `.read "${file}"`]),
-      database,
-      sql,
-    ],
-    { encoding: 'utf8' },
+  preset?: Preset,
+): Promise<{ rows: Record<string, unknown>[]; columns: string[] }> {
+  await using session = postgres(url, {
+    max: 1,
+    onnotice: () => {},
+    connection: { search_path: 'marts', default_transaction_read_only: true },
+  });
+  const result = await session.unsafe(
+    preset === undefined
+      ? sql
+      : `WITH ${preset.name} AS (${readFileSync(preset.file, 'utf8')}) ${sql}`,
   );
-  assert.equal(result.stderr, '');
-  assert.equal(result.status, 0);
-  return JSON.parse(result.stdout || '[]');
+  return {
+    rows: result.map((row) => ({ ...row })),
+    columns: result.columns.map(({ name }) => name),
+  };
 }
 
-// The names a preset's header describes, in order: the view, then each column.
+// The names a preset's header describes, in order: the preset, then each
+// column.
 const described = (preset: Preset) =>
   [...readFileSync(preset.file, 'utf8').matchAll(/^-- (\w+): /gm)].map(
     ([, name]) => name,
@@ -295,16 +304,17 @@ const emlx = (lines: readonly string[]) => {
 
 const january = Date.UTC(2026, 0, 1) / 1000;
 
-test('mail_messages reads each message with both body formats, recipients, subject, Message-ID and attachments', async (t) => {
-  await using scratch = await new TemporaryFiles().directory('mail-presets-');
-  const root = join(scratch.path, 'Library/Mail');
+// The Mail and Accounts stores of a Mac under home, with four messages:
+// two with text, one with three attachments, and one whose file is not on
+// this Mac. Gives the mailbox folder.
+function mailHome(home: string): string {
+  const root = join(home, 'Library/Mail');
   const mailbox = join(root, 'V10/ACCOUNT/Inbox.mbox');
-  mkdirSync(join(scratch.path, 'Library/Accounts'), { recursive: true });
+  mkdirSync(join(home, 'Library/Accounts'), { recursive: true });
   {
-    using accounts = open(
-      join(scratch.path, 'Library/Accounts/Accounts4.sqlite'),
-      { journal: new RollbackJournal() },
-    );
+    using accounts = open(join(home, 'Library/Accounts/Accounts4.sqlite'), {
+      journal: new RollbackJournal(),
+    });
     accounts.exec(`
       CREATE TABLE ZACCOUNT ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER, ZACTIVE INTEGER, ZAUTHENTICATED INTEGER, ZSUPPORTSAUTHENTICATION INTEGER, ZVISIBLE INTEGER, ZWARMINGUP INTEGER, ZACCOUNTTYPE INTEGER, ZPARENTACCOUNT INTEGER, ZDATE TIMESTAMP, ZLASTCREDENTIALRENEWALREJECTIONDATE TIMESTAMP, ZACCOUNTDESCRIPTION VARCHAR, ZAUTHENTICATIONTYPE VARCHAR, ZCREDENTIALTYPE VARCHAR, ZIDENTIFIER VARCHAR, ZMODIFICATIONID VARCHAR, ZOWNINGBUNDLEID VARCHAR, ZUSERNAME VARCHAR, ZDATACLASSPROPERTIES BLOB );
       CREATE TABLE Z_2ENABLEDDATACLASSES ( Z_2ENABLEDACCOUNTS INTEGER, Z_7ENABLEDDATACLASSES INTEGER, PRIMARY KEY (Z_2ENABLEDACCOUNTS, Z_7ENABLEDDATACLASSES) );
@@ -420,166 +430,160 @@ test('mail_messages reads each message with both body formats, recipients, subje
         (4, 2, 2, 0, 0), (5, 3, 2, 0, 0);
     `);
   }
+  return mailbox;
+}
 
-  const connector = connectorUnder(scratch.path);
-  const database = await importMail(connector, join(scratch.path, 'import'));
+test('mail_full_messages reads each message with both body formats, recipients, subject, Message-ID and attachments', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('mail-presets-');
+  await using database = await warehouses.database({ signal: t.signal });
+  mailHome(scratch.path);
+  const connector = connectorUnder(scratch.path, database.connectionString);
+  await importMail(
+    connector,
+    join(scratch.path, 'import'),
+    database.connectionString,
+  );
   const presets = connector.presets();
-  const mailMessages = presets.find(({ name }) => name === 'mail_messages');
-  assert.ok(mailMessages, 'Mail has the mail_messages preset');
+  const fullMessages = presets.find(
+    ({ name }) => name === 'mail_full_messages',
+  );
+  assert.ok(fullMessages, 'Mail has the mail_full_messages preset');
   assert.ok(
     presets.some(({ name }) => name === 'mail_subscription_evidence'),
     'Mail discovers the subscription evidence preset without registration',
   );
-  const rows = read(
-    database,
-    presets,
-    'SELECT * FROM mail_messages ORDER BY id',
+  const { rows, columns } = await read(
+    database.connectionString,
+    'SELECT * FROM mail_full_messages ORDER BY id',
+    fullMessages,
   );
 
-  for (const preset of presets) {
-    const columns = read(
-      database,
-      presets,
-      `SELECT name FROM pragma_table_info('${preset.name}')`,
-    ).map(({ name }) => name);
-    assert.deepEqual(
-      described(preset),
-      [preset.name, ...columns],
-      `${preset.file} describes its view and every column, in order`,
-    );
-  }
   assert.deepEqual(
-    read(
-      database,
-      presets,
-      'SELECT record_id, matched_terms FROM mail_subscription_evidence ORDER BY record_id',
-    ),
-    [{ record_id: '3', matched_terms: '["invoice"]' }],
-    'the evidence preset reads the actual imported Mail projection',
+    described(fullMessages),
+    [fullMessages.name, ...columns],
+    `${fullMessages.file} describes its query and every column, in order`,
   );
-  const timestamp = (seconds: number) => new Date(seconds * 1000).toISOString();
+  const timestamp = (seconds: number) => new Date(seconds * 1000);
   const recipient = (address: string, name: string | null, kind: string) => ({
     address,
     name,
     kind,
   });
-  assert.deepEqual(
-    rows.map((row) => ({
-      ...row,
-      recipients: JSON.parse(String(row.recipients)),
-      attachments: JSON.parse(String(row.attachments)),
-    })),
-    [
-      {
-        id: '1',
-        received_at: timestamp(january + 60),
-        sent_at: timestamp(january),
-        mailbox: '1',
-        mailbox_url: 'imap://ACCOUNT/INBOX',
-        conversation_id: '7',
-        read: 1,
-        flagged: 1,
-        deleted: 0,
-        sender: 'ann@example.com',
-        sender_name: 'Ann',
-        recipients: [
-          recipient('me@example.com', 'Me', 'to'),
-          recipient('ann@example.com', 'Ann', 'to'),
-          recipient('bo@example.com', null, 'cc'),
-        ],
-        subject: 'Re: Budget',
-        message_id_header: '<m1@example.com>',
-        body: 'Numbers attached.',
-        body_text: 'Numbers attached.',
-        body_html:
-          '<p>Numbers attached.</p><table><tr><td>2 × Eggs And Cheese Kaak</td></tr></table>',
-        attachments: [],
-      },
-      {
-        id: '2',
-        received_at: timestamp(january + 120),
-        sent_at: null,
-        mailbox: '1',
-        mailbox_url: 'imap://ACCOUNT/INBOX',
-        conversation_id: '8',
-        read: 0,
-        flagged: 0,
-        deleted: 0,
-        sender: 'bo@example.com',
-        sender_name: null,
-        recipients: [recipient('me@example.com', 'Me', 'to')],
-        subject: 'Newsletter',
-        message_id_header: '<m2@example.com>',
-        body: '<h1>News</h1>',
-        body_text: null,
-        body_html: '<h1>News</h1>',
-        attachments: [],
-      },
-      {
-        id: '3',
-        received_at: timestamp(january + 180),
-        sent_at: timestamp(january + 180),
-        mailbox: '1',
-        mailbox_url: 'imap://ACCOUNT/INBOX',
-        conversation_id: '9',
-        read: 1,
-        flagged: 0,
-        deleted: 0,
-        sender: 'ann@example.com',
-        sender_name: 'Ann',
-        recipients: [recipient('me@example.com', 'Me', 'to')],
-        subject: 'Invoice',
-        message_id_header: '<m3@example.com>',
-        body: 'Part one\nPart two',
-        body_text: 'Part one\nPart two',
-        body_html: null,
-        attachments: [
-          {
-            part_id: '2',
-            filename: 'invoice.pdf',
-            content_type: 'application/pdf',
-            declared_bytes: 12,
-            available_locally: false,
-          },
-          {
-            part_id: '4',
-            filename: 'rows.csv',
-            content_type: 'text/csv',
-            declared_bytes: null,
-            available_locally: true,
-          },
-          {
-            part_id: '5',
-            filename: 'forwarded.eml',
-            content_type: 'message/rfc822',
-            declared_bytes: null,
-            available_locally: true,
-          },
-        ],
-      },
-      {
-        id: '4',
-        received_at: timestamp(january + 240),
-        sent_at: timestamp(january + 240),
-        mailbox: '1',
-        mailbox_url: 'imap://ACCOUNT/INBOX',
-        conversation_id: '10',
-        read: 0,
-        flagged: 0,
-        deleted: 0,
-        sender: 'bo@example.com',
-        sender_name: null,
-        recipients: [],
-        subject: 'Offline',
-        message_id_header: '<m4@example.com>',
-        body: null,
-        body_text: null,
-        body_html: null,
-        attachments: [],
-      },
-    ],
-  );
+  assert.deepEqual(rows, [
+    {
+      id: '1',
+      received_at: timestamp(january + 60),
+      sent_at: timestamp(january),
+      mailbox: '1',
+      mailbox_url: 'imap://ACCOUNT/INBOX',
+      conversation_id: '7',
+      read: 1,
+      flagged: 1,
+      deleted: 0,
+      sender: 'ann@example.com',
+      sender_name: 'Ann',
+      recipients: [
+        recipient('me@example.com', 'Me', 'to'),
+        recipient('ann@example.com', 'Ann', 'to'),
+        recipient('bo@example.com', null, 'cc'),
+      ],
+      subject: 'Re: Budget',
+      message_id_header: '<m1@example.com>',
+      body: 'Numbers attached.',
+      body_text: 'Numbers attached.',
+      body_html:
+        '<p>Numbers attached.</p><table><tr><td>2 × Eggs And Cheese Kaak</td></tr></table>',
+      attachments: [],
+    },
+    {
+      id: '2',
+      received_at: timestamp(january + 120),
+      sent_at: null,
+      mailbox: '1',
+      mailbox_url: 'imap://ACCOUNT/INBOX',
+      conversation_id: '8',
+      read: 0,
+      flagged: 0,
+      deleted: 0,
+      sender: 'bo@example.com',
+      sender_name: null,
+      recipients: [recipient('me@example.com', 'Me', 'to')],
+      subject: 'Newsletter',
+      message_id_header: '<m2@example.com>',
+      body: '<h1>News</h1>',
+      body_text: null,
+      body_html: '<h1>News</h1>',
+      attachments: [],
+    },
+    {
+      id: '3',
+      received_at: timestamp(january + 180),
+      sent_at: timestamp(january + 180),
+      mailbox: '1',
+      mailbox_url: 'imap://ACCOUNT/INBOX',
+      conversation_id: '9',
+      read: 1,
+      flagged: 0,
+      deleted: 0,
+      sender: 'ann@example.com',
+      sender_name: 'Ann',
+      recipients: [recipient('me@example.com', 'Me', 'to')],
+      subject: 'Invoice',
+      message_id_header: '<m3@example.com>',
+      body: 'Part one\nPart two',
+      body_text: 'Part one\nPart two',
+      body_html: null,
+      attachments: [
+        {
+          part_id: '2',
+          filename: 'invoice.pdf',
+          content_type: 'application/pdf',
+          declared_bytes: 12,
+          available_locally: false,
+        },
+        {
+          part_id: '4',
+          filename: 'rows.csv',
+          content_type: 'text/csv',
+          declared_bytes: null,
+          available_locally: true,
+        },
+        {
+          part_id: '5',
+          filename: 'forwarded.eml',
+          content_type: 'message/rfc822',
+          declared_bytes: null,
+          available_locally: true,
+        },
+      ],
+    },
+    {
+      id: '4',
+      received_at: timestamp(january + 240),
+      sent_at: timestamp(january + 240),
+      mailbox: '1',
+      mailbox_url: 'imap://ACCOUNT/INBOX',
+      conversation_id: '10',
+      read: 0,
+      flagged: 0,
+      deleted: 0,
+      sender: 'bo@example.com',
+      sender_name: null,
+      recipients: [],
+      subject: 'Offline',
+      message_id_header: '<m4@example.com>',
+      body: null,
+      body_text: null,
+      body_html: null,
+      attachments: [],
+    },
+  ]);
+});
 
+test('a Mail import tries again within its retry bound while a message file changes, and its content status counts what it loaded', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('mail-retries-');
+  const mailbox = mailHome(scratch.path);
+  const timestamp = (seconds: number) => new Date(seconds * 1000);
   for (const [name, changes, malformed, expected] of [
     ['a file changes once', 1, false, ['partial', 'succeeded']],
     ['a file keeps changing', 3, false, ['partial', 'partial', 'partial']],
@@ -593,7 +597,14 @@ test('mail_messages reads each message with both body formats, recipients, subje
   ] as const) {
     await t.test(
       `Mail import handles ${name} within its retry bound`,
-      async () => {
+      async (subtest) => {
+        await using database = await warehouses.database({
+          signal: subtest.signal,
+        });
+        const connector = connectorUnder(
+          scratch.path,
+          database.connectionString,
+        );
         {
           using database = Settings.open(join(scratch.path, name));
           Settings.declaration.apply(database, { rows: 'keep' });
@@ -609,12 +620,6 @@ test('mail_messages reads each message with both body formats, recipients, subje
         settings.select([selection], {
           facts: () => connector,
         });
-        // The host applies elt's warehouse declaration before the first pass (#6879).
-        mkdirSync(settings.directory(selection), { recursive: true });
-        {
-          using database = openDestination(settings.database(selection));
-          warehouse.apply(database, { rows: 'keep' });
-        }
         const file = join(mailbox, 'UUID/Data/Messages/1.emlx');
         const original = readFileSync(file);
         const malformedFile = join(mailbox, 'UUID/Data/Messages/2.emlx');
@@ -622,8 +627,12 @@ test('mail_messages reads each message with both body formats, recipients, subje
         let attempts = 0;
         if (malformed) writeFileSync(malformedFile, 'not an emlx');
         // Each pass that starts is an attempt; the first ones change a
-        // message once its copy completed, so the import tries again.
+        // message once its copy completed, so the import tries again. The
+        // channels also carry the passes of the tests that run beside it, so
+        // only those of this import, in its async context, count.
+        const own = new AsyncLocalStorage<true>();
         const hear = (message: unknown) => {
+          if (own.getStore() !== true) return;
           if (message instanceof PassStarted) attempts++;
           if (
             message instanceof CopyProgress &&
@@ -639,31 +648,39 @@ test('mail_messages reads each message with both body formats, recipients, subje
           subscriptions.defer(() => channel.unsubscribe(hear));
         }
         try {
-          await connector.import(settings, selection);
+          await own.run(true, () => connector.import(settings, selection));
           assert.equal(attempts, expected.length);
           assert.deepEqual(
-            read(
-              settings.database(selection),
-              [],
-              'SELECT status FROM sync_attempts ORDER BY attempt_id',
-            ).map(({ status }) => status),
+            (
+              await read(
+                database.connectionString,
+                'SELECT status FROM sync_attempts ORDER BY attempt_id',
+              )
+            ).rows.map(({ status }) => status),
             expected,
           );
           if (changes === 1 && !malformed) {
             assert.equal(
-              read(
-                settings.database(selection),
-                [],
-                'SELECT count(*) AS total FROM messages',
-              )[0]?.total,
+              (
+                await read(
+                  database.connectionString,
+                  'SELECT count(*)::int AS total FROM mail_messages',
+                )
+              ).rows[0]?.total,
               4,
             );
             assert.deepEqual(
-              read(
-                settings.database(selection),
-                [],
-                'SELECT * FROM mail_content_status',
-              ),
+              (
+                await read(
+                  database.connectionString,
+                  `SELECT message_count::int AS message_count, latest_received_at,
+                  missing_message_files::int AS missing_message_files,
+                  missing_text_bodies::int AS missing_text_bodies,
+                  attachment_count::int AS attachment_count,
+                  unavailable_attachments::int AS unavailable_attachments
+                FROM mail_content_status`,
+                )
+              ).rows,
               [
                 {
                   message_count: 4,

@@ -2,6 +2,7 @@ import { Shutdown } from '@zukhruf/shutdown';
 
 import { CallFailures } from '@workspace/model-calls/call-failures';
 
+import { ImportUnavailableError } from './imports.ts';
 import pipeline from './pipeline.ts';
 
 using shutdown = new Shutdown();
@@ -22,7 +23,10 @@ for await (const event of pipeline.watch({ signal: shutdown.signal })) {
   for (const { failures, cancelled } of event.outcomes) {
     // A pass that the stop ended is cancelled, not failed.
     if (cancelled) continue;
-    for (const { error } of failures)
+    for (const { error } of failures) {
+      // Only the user can set up a connector that ipay reads, so ipay stops.
+      if (error instanceof ImportUnavailableError) throw error;
       console.log(`could not read: ${reasonOf(error)}`);
+    }
   }
 }

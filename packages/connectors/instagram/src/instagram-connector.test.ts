@@ -14,16 +14,17 @@ import {
   Pool,
   PoolWorkers,
 } from '@zukhruf/pool';
-import { open } from '@zukhruf/sqlite-open';
 import { Msw } from '@zukhruf/testing/msw';
+import { Postgres } from '@zukhruf/testing/postgres';
 import { HttpResponse, http } from 'msw';
+import postgres from 'postgres';
 
 import { type DocumentParser, Pipeline } from '@eltjs/elt';
 import {
-  SQLiteSyncHistory,
-  openDestination,
+  PostgresSyncHistory,
+  postgresSession,
   warehouse,
-} from '@eltjs/elt-sqlite';
+} from '@eltjs/elt-postgresql';
 import { ScratchMac } from '@eltjs/sdk-chromium-cookies/test';
 import { ImageFormat } from '@eltjs/source-apple-macos/image-format';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
@@ -37,9 +38,28 @@ const msw = new Msw();
 // This package's folder, which holds its manifest.
 const folder = fileURLToPath(new URL('..', import.meta.url));
 
+// The warehouses of the tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it
+// before a pass (#6879).
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouse.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouse.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
+// Listing choices and declaring an import load nothing, so no warehouse
+// answers at this address.
+const unused = 'postgres://localhost/unused';
+
 function connector(
   documentParser: DocumentParser,
   home: string,
+  url: string,
 ): InstagramConnector {
   const { contextCompiler } = JSON.parse(
     readFileSync(join(folder, 'package.json'), 'utf8'),
@@ -47,6 +67,7 @@ function connector(
   // Instagram reads nothing through EventKit.
   return new InstagramConnector(
     {
+      warehouse: url,
       clock: globalThis,
       home,
       env: {},
@@ -283,6 +304,7 @@ test('setup offers the accounts the browser’s Instagram account follows, by us
   const [profiles] = await connector(
     new MacOSDocumentParser(),
     mac.path,
+    unused,
   ).listChoices();
 
   assert.deepEqual(profiles?.options, [
@@ -341,7 +363,11 @@ test('an everything import keeps each followed profile once across overlapping p
       },
     ),
   );
-  const instagramConnector = connector(new MacOSDocumentParser(), mac.path);
+  const instagramConnector = connector(
+    new MacOSDocumentParser(),
+    mac.path,
+    unused,
+  );
 
   const {
     connections: [connection],
@@ -364,7 +390,8 @@ test('an everything import keeps each followed profile once across overlapping p
   ]);
 });
 
-test('an import that keeps attachments, as setup does by default, makes the text on a timetable slide searchable', async () => {
+test('an import that keeps attachments, as setup does by default, makes the text on a timetable slide searchable', async (t) => {
+  await using database = await warehouses.database({ signal: t.signal });
   await using vision = await new TemporaryFiles().directory(
     'instagram-vision-',
   );
@@ -407,6 +434,7 @@ test('an import that keeps attachments, as setup does by default, makes the text
   const instagramConnector = connector(
     new MacOSDocumentParser([new ImageFormat(ocr)]),
     mac.path,
+    database.connectionString,
   );
   const {
     connections: [connection],
@@ -416,12 +444,7 @@ test('an import that keeps attachments, as setup does by default, makes the text
     scope: { collectionIds: [hive.pk] },
     includeAttachments: true,
   });
-  // The host applies elt's warehouse declaration before the first load (#6879).
-  {
-    using database = openDestination(join(imports.path, 'data.sqlite'));
-    warehouse.apply(database, { rows: 'keep' });
-  }
-  const history = new SQLiteSyncHistory();
+  const history = new PostgresSyncHistory({ url: database.connectionString });
 
   await new Pipeline({
     clock: globalThis,
@@ -430,19 +453,17 @@ test('an import that keeps attachments, as setup does by default, makes the text
     derived,
   }).run();
 
-  using database = open(join(imports.path, 'data.sqlite'), {
-    readOnly: true,
+  const sql = postgres(database.connectionString, {
+    max: 1,
+    onnotice: () => {},
   });
-  const found = database
-    .prepare(
-      `SELECT p.code, m.position, t.status, t.content
-       FROM media m
-       JOIN posts p ON p.id = m."postId" AND p."profileId" = m."profileId"
-       JOIN attachment_text t ON t.ref = m."attachmentRef"
-       ORDER BY m.position`,
-    )
-    .all()
-    .map((row) => ({ ...row }));
+  const found = await sql`
+    SELECT p.code, m.position, t.status, t.content
+    FROM marts.instagram_media m
+    JOIN marts.instagram_posts p
+      ON p.id = m."postId" AND p."profileId" = m."profileId"
+    JOIN marts.instagram_attachment_text t ON t.ref = m."attachmentRef"
+    ORDER BY m.position`.finally(() => sql.end());
   assert.equal(found.length, 2);
   assert.equal(found[0]?.code, 'DeEQ0U9kau9');
   assert.equal(found[0]?.status, 'computed');

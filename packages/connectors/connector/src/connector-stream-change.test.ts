@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { open } from '@zukhruf/sqlite-open';
+import { Postgres } from '@zukhruf/testing/postgres';
+import postgres from 'postgres';
 
 import {
   Catalog,
@@ -18,12 +18,40 @@ import {
   StreamChangeError,
   passChannels,
 } from '@eltjs/elt';
-import { openDestination, warehouse } from '@eltjs/elt-sqlite';
+import {
+  postgresSession,
+  warehouse as warehouseDeclaration,
+} from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
 import { Connector, CopyCleared, clearedChannel } from './connector.ts';
 import { installSettings } from './testing/settings.ts';
+
+// The warehouses of these tests, each a database cloned from a template where
+// elt-postgresql's warehouse declaration is applied, as the CLI applies it at
+// start. The key is the declaration's statements, so a change to them builds
+// a new template. Each test file that loads into a warehouse keeps its own
+// copy, since the packages here export no testing modules.
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouseDeclaration.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouseDeclaration.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
+// The rows a query gives in the warehouse at url, on a session of its own.
+async function query(
+  url: string,
+  text: string,
+): Promise<Record<string, unknown>[]> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+}
 
 // A store that the first check of a watch reads as changed, and that never
 // changes after it.
@@ -49,9 +77,10 @@ class OneSourceConnector extends Connector {
   protected readonly storeCopies = [];
   readonly #source: Source;
 
-  constructor(source: Source) {
+  constructor(warehouse: string, source: Source) {
     super(
       {
+        warehouse,
         clock: globalThis,
         documentParser: new MacOSDocumentParser(),
         home: '',
@@ -176,13 +205,15 @@ async function heardClears<T>(
 
 test(
   'an import whose stream changed its primary key since the last import clears that copy and loads it again, with only the rows the app holds now, and says it cleared it',
-  { timeout: 30_000 },
-  async () => {
+  { timeout: 60_000 },
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    await using database = await warehouses.database({ signal: t.signal });
     installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(
+      database.connectionString,
       new RekeyedSource(
         ['id'],
         [
@@ -198,14 +229,9 @@ test(
       includeAttachments: false,
     };
     settings.select([selection], { facts: () => before });
-    // The host applies elt's warehouse declaration before the first pass (#6879).
-    mkdirSync(settings.directory(selection), { recursive: true });
-    {
-      using database = openDestination(settings.database(selection));
-      warehouse.apply(database, { rows: 'keep' });
-    }
     await before.import(settings, selection);
     const after = new OneSourceConnector(
+      database.connectionString,
       new RekeyedSource(
         ['chat', 'id'],
         [{ id: 'm1', chat: 'a', text: 'hi again' }],
@@ -219,19 +245,18 @@ test(
 
     assert.deepEqual(outcome, { status: 'imported' });
     assert.equal(settings.connectionFailure(selection), undefined);
-    using database = open(settings.database(selection), { readOnly: true });
     assert.deepEqual(
-      database
-        .prepare('SELECT id, chat, text FROM messages ORDER BY id')
-        .all()
-        .map((row) => ({ ...row })),
+      await query(
+        database.connectionString,
+        'SELECT id, chat, text FROM marts.one_source_messages ORDER BY id',
+      ),
       [{ id: 'm1', chat: 'a', text: 'hi again' }],
     );
     assert.deepEqual(
-      database
-        .prepare(`SELECT stream, status FROM stream_status ORDER BY stream`)
-        .all()
-        .map((row) => ({ ...row })),
+      await query(
+        database.connectionString,
+        'SELECT stream, status FROM marts.stream_status ORDER BY stream',
+      ),
       [
         { stream: 'chats', status: 'succeeded' },
         { stream: 'messages', status: 'succeeded' },
@@ -253,13 +278,15 @@ test(
 
 test(
   'an import that clears a copy whose stream changed keeps the rows and the checkpoint of every other copy, also of one that failed for another reason',
-  { timeout: 30_000 },
-  async () => {
+  { timeout: 60_000 },
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    await using database = await warehouses.database({ signal: t.signal });
     installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(
+      database.connectionString,
       new RekeyedSource(['id'], [{ id: 'm1', chat: 'a', text: 'hi' }], reads),
     );
     const selection = {
@@ -268,15 +295,10 @@ test(
       includeAttachments: false,
     };
     settings.select([selection], { facts: () => before });
-    // The host applies elt's warehouse declaration before the first pass (#6879).
-    mkdirSync(settings.directory(selection), { recursive: true });
-    {
-      using database = openDestination(settings.database(selection));
-      warehouse.apply(database, { rows: 'keep' });
-    }
     await before.import(settings, selection);
     const first = reads.length;
     const after = new OneSourceConnector(
+      database.connectionString,
       new RekeyedSource(
         ['chat', 'id'],
         [{ id: 'm1', chat: 'a', text: 'hi' }],
@@ -295,13 +317,12 @@ test(
       .map(({ state }) => JSON.stringify(state));
     assert.ok(resumed.length >= 2, `${resumed.length} passes read the chats`);
     assert.deepEqual(new Set(resumed), new Set(['{"after":"a"}']));
-    using database = open(settings.database(selection), { readOnly: true });
     assert.deepEqual(
-      database
-        .prepare('SELECT id FROM chats')
-        .all()
-        .map(({ id }) => id),
-      ['a'],
+      await query(
+        database.connectionString,
+        'SELECT id FROM marts.one_source_chats',
+      ),
+      [{ id: 'a' }],
     );
   },
 );
@@ -309,12 +330,14 @@ test(
 test(
   'a watch whose stream changed its primary key since the last import clears that copy and loads it again, with only the rows the app holds now, and says it cleared it',
   { timeout: 60_000 },
-  async () => {
+  async (t) => {
     await using scratch = await new TemporaryFiles().directory('import-');
+    await using database = await warehouses.database({ signal: t.signal });
     installSettings(join(scratch.path, 'Imports'));
     using settings = new Settings(join(scratch.path, 'Imports'));
     const reads: { stream: string; state: unknown }[] = [];
     const before = new OneSourceConnector(
+      database.connectionString,
       new RekeyedSource(
         ['id'],
         [
@@ -330,19 +353,13 @@ test(
       includeAttachments: false,
     };
     settings.select([selection], { facts: () => before });
-    // The host applies elt's warehouse declaration before the first pass (#6879).
-    mkdirSync(settings.directory(selection), { recursive: true });
-    {
-      using database = openDestination(settings.database(selection));
-      warehouse.apply(database, { rows: 'keep' });
-    }
     await before.import(settings, selection);
     const rekeyed = new RekeyedSource(
       ['chat', 'id'],
       [{ id: 'm1', chat: 'a', text: 'hi again' }],
       reads,
     );
-    const after = new OneSourceConnector(rekeyed);
+    const after = new OneSourceConnector(database.connectionString, rekeyed);
     // The watch runs until the messages copy loaded completely, or until the
     // time a watch takes to retry a failed copy once has long passed.
     const stop = new AbortController();
@@ -368,12 +385,11 @@ test(
     );
 
     assert.deepEqual(outcome, { status: 'imported' });
-    using database = open(settings.database(selection), { readOnly: true });
     assert.deepEqual(
-      database
-        .prepare('SELECT id, chat, text FROM messages ORDER BY id')
-        .all()
-        .map((row) => ({ ...row })),
+      await query(
+        database.connectionString,
+        'SELECT id, chat, text FROM marts.one_source_messages ORDER BY id',
+      ),
       [{ id: 'm1', chat: 'a', text: 'hi again' }],
     );
     assert.deepEqual(

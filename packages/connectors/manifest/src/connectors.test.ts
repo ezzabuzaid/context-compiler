@@ -16,6 +16,8 @@ test('every connector folder loads as its connector for the host, and one that c
     fixtures,
     fileURLToPath(new URL('./missing/', import.meta.url)),
   ]).load({
+    // Loading a connector connects to no warehouse.
+    warehouse: 'postgres://localhost/unused',
     clock: globalThis,
     home: homedir(),
     env: process.env,
