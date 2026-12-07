@@ -1,11 +1,11 @@
 ---
 name: run-context-compiler
-description: Runs the Context Compiler CLI on this Mac, which imports what the Mac's apps keep on disk into SQLite and keeps it current. Covers installing the checkout when it is missing, choosing connectors, loading them with sync, keeping them current with sync watch, and reading status as JSON. Use when someone asks to set up, import, sync, refresh, schedule or troubleshoot the Context Compiler imports, when a sync failed or seems stuck, when a question about mail, messages, WhatsApp, Slack, Teams, calendar, contacts, notes, reminders, browsers, Books, calls, notifications, Wallet or Mac activity needs a newer import first, or when an agent must know how fresh the imports are. Reading an import to answer a question is the query-imports skill.
+description: Runs the Context Compiler CLI on this Mac, which imports what the Mac's apps keep on disk into the one Postgres warehouse on devbox and keeps it current. Covers installing the checkout when it is missing, choosing connectors, loading them with sync, keeping them current with sync watch, and reading status as JSON. Use when someone asks to set up, import, sync, refresh, schedule or troubleshoot the Context Compiler imports, when a sync failed or seems stuck, when a question about mail, messages, WhatsApp, Slack, Teams, calendar, contacts, notes, reminders, browsers, Books, calls, notifications, Wallet or Mac activity needs a newer import first, or when an agent must know how fresh the imports are. Reading an import to answer a question is the query-imports skill.
 ---
 
 # Run the Context Compiler CLI
 
-The CLI imports what the Mac's apps keep on disk into SQLite, one database for each connector, and keeps them current. Its commands are the only way to change what is imported.
+The CLI imports what the Mac's apps keep on disk into one Postgres database on devbox, the warehouse, and keeps it current. Agents read it with psql as `agent_reader`, in the views `marts.<connector>_<stream>`. Its commands are the only way to change what is imported.
 
 Reading those imports to answer something is a different job: the `query-imports` skill in this repository (`../query-imports/SKILL.md`) is the reader's guide, and this skill stops where that one starts.
 
@@ -41,15 +41,14 @@ npx nx run cli:start -- <command>
 
 ## Commands
 
-| Command                         | What it does                                                                                                     |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `status`                        | Every connector, enabled or not, with its scope, pass state and freshness.                                       |
-| `options <connector>`           | The account and collection IDs that `setup` can narrow to.                                                       |
-| `setup`                         | Choose the connectors and narrow them; prompts unless `--connector` is given.                                    |
-| `sync`                          | Run one pass of each selected connector, or of the `--connector` ones.                                           |
-| `sync watch`                    | The same, again on each change the apps report, until stopped.                                                   |
-| `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.                                              |
-| `query <connector> "<sql>"`     | One read-only statement, once the connector is set up and synced; `--tables` lists the views. See query-imports. |
+| Command                         | What it does                                                                  |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `status`                        | Every connector, enabled or not, with its scope, pass state and freshness.    |
+| `options <connector>`           | The account and collection IDs that `setup` can narrow to.                    |
+| `setup`                         | Choose the connectors and narrow them; prompts unless `--connector` is given. |
+| `sync`                          | Run one pass of each selected connector, or of the `--connector` ones.        |
+| `sync watch`                    | The same, again on each change the apps report, until stopped.                |
+| `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.           |
 
 Every command takes `--json`, which prints JSON and never prompts. Two options belong to the program, not to a command, and must come before the command name: `--directory <path>` picks another store, and `--transcription-model <file|off>` sets the speech model used for audio. After the command name they fail as unknown options.
 
@@ -119,7 +118,6 @@ A watch follows the selection: a connector a later `setup` adds starts being wat
 | --------------- | ------------------------------------------------------------------------- |
 | `enabled`       | Whether `setup` selected it.                                              |
 | `selection`     | The saved narrowing, in words.                                            |
-| `database`      | Absolute path of its import, or null before the first pass wrote one.     |
 | `state`         | `never`, `running`, `succeeded`, `partial`, `failed` or `cancelled`.      |
 | `lastSuccessAt` | When its last pass loaded.                                                |
 | `currentAsOf`   | When what it loaded last matched the app's store: the freshness to quote. |
@@ -130,19 +128,18 @@ A watch follows the selection: a connector a later `setup` adds starts being wat
 
 ## Where everything lives
 
-The store defaults to `~/Library/Application Support/Context Compiler/Imports`; `--directory` moves it, and every path below with it.
+The imported rows, the copied attachments, the checkpoints and the sync history live in the warehouse, the Postgres database `context_compiler` on devbox: reader views in `marts` (`<connector>_<stream>`, `sync_status`, `stream_status`), elt's own tables in `_warehouse`. Each connection is named `<connector>:<source identity>`. Readers connect as `agent_reader`, which is read-only; only the CLI on this Mac loads it.
+
+The local store defaults to `~/Library/Application Support/Context Compiler/Imports`; `--directory` moves it, and every path below with it, but not the warehouse: a run with another `--directory` still loads the same warehouse under the same connection names.
 
 ```text
 Imports/
-  settings.sqlite                 the selection; selected_connectors is the reader's view
+  settings.sqlite                 the CLI's own selection
   sync-watch.log                  the background job's errors
-  <connector>/<16 hex>/           one import, folded from its scope
-    data.sqlite                   the reader's file: views, catalog, sync_status
-    checkpoints.sqlite            what the next pass resumes from
-    files/                        copied attachments, when the selection kept them
+  <connector>/<16 hex>/           the locks of one import, folded from its scope
 ```
 
-The 16 hex digits are the first characters of the SHA-256 of the scope, so the folder changes when the scope does. Nothing outside the CLI should write here: readers open `data.sqlite` and `settings.sqlite` read-only, and a write from elsewhere can leave a pass and its checkpoints disagreeing.
+The 16 hex digits are the first characters of the SHA-256 of the scope, so the folder changes when the scope does. Nothing outside the CLI writes here or to the warehouse: a write from elsewhere can leave a pass and its checkpoints disagreeing.
 
 ## Rules
 
@@ -155,5 +152,5 @@ The 16 hex digits are the first characters of the SHA-256 of the scope, so the f
 ## Done when
 
 - The selection in `status` is the one the user asked for, and nothing they wanted is missing from it.
-- Every connector the question depends on has a `database` and a `currentAsOf` that can be stated, or a failure whose remedy was passed on.
+- Every connector the question depends on has a `currentAsOf` that can be stated, or a failure whose remedy was passed on.
 - Anything left unsynced, unwatched or narrowed is named as such, in terms the user can act on.

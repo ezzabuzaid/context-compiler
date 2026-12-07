@@ -19,10 +19,10 @@ When a Claude Code session ends its turn waiting for something, such as "send me
 
 - **Wait:** `wait` sends the session id and its last message (`last_assistant_message` of the hook input) to the router over a Unix socket (`@zukhruf/pipes`, `/tmp/context-compiler-<uid>/notification-router`) and blocks. The open connection is the wait: when the session ends, or starts a new turn, the wait goes away. A `claude -p` session (`CLAUDE_CODE_ENTRYPOINT=sdk-cli`) opens no wait: it has no later turn to wake, and its process does not exit while the hook runs, so a headless run would hang until the hook's timeout.
 - **Router:** the first `wait` starts the daemon (`serve`) when no router listens. Two that start it at once elect one (`@zukhruf/election`). It exits five minutes after the last wait closes.
-- **Notifications:** every two seconds, while waits are open, the router reads the last 15 minutes of the Notification Center import (the `notifications` view of the `notification-center` connector that `cli sync watch` keeps current). It skips cmux's own notifications, macOS chores and its own pings.
+- **Notifications:** every two seconds, while waits are open, the router reads the last 15 minutes of `marts.notification_center_notifications` in the Postgres warehouse on devbox, as `agent_reader` (URL in `src/places.ts`), which the `notification-center` connector's import keeps current. It skips cmux's own notifications, macOS chores and its own pings.
 - **Matching:** each new notification goes to Claude Code's harness (`@anthropic-ai/claude-agent-sdk`, `claude-sonnet-5-5`, Ezz's main Claude login) with the open waits. The call has no tools and loads none of Ezz's settings, so it cannot run the `Stop` hook itself. It returns the waits that the notification answers.
 - **Delivery:** one match wakes that session with the notification, its sender app and the value it asked for. Two or more matches deliver nothing. Either way Ezz gets a macOS notification ("Sent the Stripe verification code to meddit-d7", or which sessions it could be for). A notification goes to one session once: `delivered.json` keeps that across restarts, because the woken session ends its turn again.
-- **Trigger health:** while waits are open, the router reads the import's `stream_status` row of the `notifications` stream. When that stream starts failing, Ezz gets one macOS notification with the import's error, and one more when it loads again. A failure of another stream of the import (such as `categories`, elt #5528) does not blind the router and raises nothing.
+- **Trigger health:** while waits are open, the router reads the newest `marts.stream_status` row of the `notifications` stream of a `notification-center:<source>` connection, with its error from `marts.sync_attempts`. When that stream starts failing, Ezz gets one macOS notification with the import's error, and one more when it loads again. A failure of another stream of the import (such as `categories`, elt #5528) does not blind the router and raises nothing.
 
 ## Files
 
@@ -30,7 +30,7 @@ When a Claude Code session ends its turn waiting for something, such as "send me
 - `src/wait.ts`: the hook side: reads the hook input, connects (starting the router when none listens), prints the delivery.
 - `src/serve.ts`: the daemon: election, socket, shutdown.
 - `src/router.ts`: open waits, routing, delivery, ties.
-- `src/notifications.ts`: reads the recent notifications and the notifications stream's status from the import.
+- `src/notifications.ts`: reads the recent notifications and the notifications stream's status from the warehouse.
 - `src/trigger.ts`: the two states of the trigger (seeing, blind), each of which tells Ezz when it ends.
 - `src/judge.ts`: the matching call.
 - `src/claude-sessions.ts`: reads `~/.claude/sessions/<pid>.json` for a session's name and status.

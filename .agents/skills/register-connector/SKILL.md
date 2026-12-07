@@ -30,7 +30,7 @@ Paths are relative to the repository root. The _source_ is the elt package that 
 6. Run `npm install`. Nx keeps the TypeScript project references current itself (`sync.applyChanges` in `nx.json`).
 7. Add the connector's row to the permissions table in `README.md`: the grant it needs, and whether its app must be open or run for the import to be current. Stream details go in the README of the source's package in elt; elt's `docs/reference.md` is being retired, so add nothing to it.
 8. Run `npx nx run connector-<source>:typecheck` and `npx nx run cli:typecheck`.
-9. Run `npx nx run connector-manifest:test` and `npx nx run cli:test`.
+9. Run `npx nx run connector-manifest:test`. The `cli` project has no tests.
 
 ## Gotchas
 
@@ -43,8 +43,8 @@ Paths are relative to the repository root. The _source_ is the elt package that 
 
 ## Done when
 
-- A `setup` that names every connector already selected plus `--connector <name>` (read `status --json` first: `setup` replaces the whole selection, see the `run-context-compiler` skill), then `npx nx run cli:start -- sync --connector <name>`, import the real app's data on this Mac. Inspect the import with `npx nx run cli:start -- query <name> --tables` and one `query <name> "<sql>"`.
+- A `setup` that names every connector already selected plus `--connector <name>` (read `status --json` first: `setup` replaces the whole selection, see the `run-context-compiler` skill), then `npx nx run cli:start -- sync --connector <name>`, import the real app's data on this Mac. Inspect the import with psql as `agent_reader` (the `query-imports` skill): list its `marts.<name>_*` views and run one query over one of them.
 - A second `sync` with no changes in the app behaves as the source's sync strategy promises: a snapshot stream writes nothing.
-- Typecheck and tests pass for the connector, `connector-manifest` and `cli`.
+- Typecheck passes for the connector and `cli`, and tests pass for the connector and `connector-manifest`.
 - Each gotcha above is checked against the diff.
 - The elt change, if any, is committed in elt before the commit here.

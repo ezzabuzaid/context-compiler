@@ -25,6 +25,6 @@ Every import loads into the one Postgres warehouse on devbox: one view for each 
 
 - The background job runs `node`, so macOS gives access to `node` and not to the terminal. `sync watch start` prints the `node` path. Add it to Full Disk Access, then run `sync watch restart`.
 - Calendar downloads attachments from Google Drive and Gmail. For that, save a Google OAuth client of the type Desktop app as `~/.config/context-compiler/client_secret.json`. The first Calendar sync opens a browser for consent.
-- `--transcription-model <file>` turns on audio transcription with a speech model that is on this Mac. `off` turns it off. The text of audio goes into the `attachment_text` view.
+- `--transcription-model <file>` turns on audio transcription with a speech model that is on this Mac. `off` turns it off. The text of audio goes into the `marts.<connector>_attachment_text` view, such as `whatsapp_attachment_text`.
 
 The [root README](../../README.md#permissions) lists the access that each connector needs.
