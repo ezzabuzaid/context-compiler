@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -8,7 +8,6 @@ import {
   FlightInterruptedError,
   SingleFlight,
 } from '@zukhruf/single-flight';
-import type { Locate } from '@zukhruf/sqlite-federation';
 import postgres from 'postgres';
 
 import {
@@ -194,22 +193,6 @@ export class Imports {
       clock: globalThis,
     });
   }
-
-  // Locates known imports; unknown names have no path.
-  readonly locate: Locate = (name) => {
-    const connector = this.#loaded(name);
-    if (connector === undefined) return undefined;
-    using settings = new Settings(this.root);
-    const selection = settings
-      .selections()
-      .find(({ connector }) => connector === name);
-    if (selection === undefined)
-      throw new Error(`${connector.title} is not set up; run: setup`);
-    const path = settings.database(selection);
-    if (!existsSync(path))
-      throw new Error(`${connector.title} has not synced yet; run: sync`);
-    return path;
-  };
 
   // One pass of each selected connector, or only of those named, shown through
   // the observer, once the imports no longer selected are removed. A sync that

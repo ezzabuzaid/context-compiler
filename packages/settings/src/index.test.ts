@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, renameSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { mkdirSync, renameSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
-import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
+import { open } from '@zukhruf/sqlite-open';
 
 import { catalog } from '@eltjs/elt-sqlite';
 
@@ -33,16 +32,6 @@ function install(root: string): void {
   Settings.declaration.apply(database, { rows: 'keep' });
   catalog.apply(database, { rows: 'keep' });
   Settings.publish(database, root);
-}
-
-// The sqlite3 shell agents read with, refused writes and untrusted schemas.
-function shell(database: string, sql: string) {
-  const { stdout, stderr } = spawnSync(
-    '/usr/bin/sqlite3',
-    ['-readonly', '-json', database, sql],
-    { encoding: 'utf8' },
-  );
-  return { rows: JSON.parse(stdout || '[]'), stderr };
 }
 
 test('a selection is checked against what each connector can be narrowed by', () => {
@@ -102,64 +91,6 @@ test('a selection is checked against what each connector can be narrowed by', ()
   );
 });
 
-test('readers find each selected import, where it lives and what access it needs in selected_connectors with the sqlite3 shell', async () => {
-  await using scratch = await new TemporaryFiles().directory('store-');
-  install(scratch.path);
-  const notes = {
-    connector: 'notes',
-    scope: { collectionIds: ['folder-1'] },
-    includeAttachments: false,
-  };
-  {
-    using store = new Settings(scratch.path);
-    store.select(
-      [notes, { connector: 'books', scope: {}, includeAttachments: true }],
-      options,
-    );
-    store.saveConnectionFailure(notes, 'Notes could not be opened.', 'config');
-  }
-
-  const { rows, stderr } = shell(
-    join(scratch.path, 'settings.sqlite'),
-    'SELECT connector, scope, include_attachments, database, connection_error, connection_failure_type FROM selected_connectors',
-  );
-
-  assert.equal(stderr, '');
-  using store = new Settings(scratch.path);
-  assert.deepEqual(rows, [
-    {
-      connector: 'notes',
-      scope: '{"collectionIds":["folder-1"]}',
-      include_attachments: 0,
-      database: relative(scratch.path, store.database(notes)),
-      connection_error: 'Notes could not be opened.',
-      connection_failure_type: 'config',
-    },
-    {
-      connector: 'books',
-      scope: '{}',
-      include_attachments: 1,
-      database: relative(
-        scratch.path,
-        store.database({
-          connector: 'books',
-          scope: {},
-          includeAttachments: true,
-        }),
-      ),
-      connection_error: null,
-      connection_failure_type: null,
-    },
-  ]);
-  assert.deepEqual(
-    shell(
-      join(scratch.path, 'settings.sqlite'),
-      "SELECT name FROM catalog WHERE name = 'selected_connectors.database'",
-    ).rows,
-    [{ name: 'selected_connectors.database' }],
-  );
-});
-
 test(
   'settings.sqlite and its -wal and -shm files are readable by their owner only',
   { skip: process.platform === 'win32' },
@@ -182,41 +113,7 @@ test(
   },
 );
 
-test(
-  'after the settings close, a reader that cannot write their folder reads the selection',
-  {
-    skip: process.platform === 'win32' || process.getuid?.() === 0,
-  },
-  async () => {
-    await using scratch = await new TemporaryFiles().directory('store-');
-    install(scratch.path);
-    install(scratch.path);
-    {
-      using store = new Settings(scratch.path);
-      store.select(
-        [{ connector: 'notes', scope: {}, includeAttachments: true }],
-        options,
-      );
-    }
-    chmodSync(scratch.path, 0o555);
-    try {
-      using reader = open(join(scratch.path, 'settings.sqlite'), {
-        readOnly: true,
-      });
-
-      const connectors = reader
-        .prepare('SELECT connector FROM selected_connectors')
-        .all()
-        .map(({ connector }) => connector);
-
-      assert.deepEqual(connectors, ['notes']);
-    } finally {
-      chmodSync(scratch.path, 0o700);
-    }
-  },
-);
-
-test('a store moved to another folder still names its imports, their failures and their databases', async () => {
+test('a store moved to another folder still names its imports and their failures', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
@@ -232,32 +129,11 @@ test('a store moved to another folder still names its imports, their failures an
 
   using moved = new Settings(after);
   using removal = moved.removal(notes, globalThis);
-  const { rows } = shell(
-    join(after, 'settings.sqlite'),
-    'SELECT database FROM selected_connectors',
-  );
 
   assert.equal(removal.signal.aborted, false);
   assert.equal(
     moved.connectionFailure(notes)?.error,
     'Notes could not be opened.',
-  );
-  assert.deepEqual(rows, [
-    { database: relative(after, moved.database(notes)) },
-  ]);
-});
-
-test('readers find selected_connectors empty in a new store before anything is selected', async () => {
-  await using scratch = await new TemporaryFiles().directory('store-');
-
-  install(scratch.path);
-
-  assert.deepEqual(
-    shell(
-      join(scratch.path, 'settings.sqlite'),
-      'SELECT connector FROM selected_connectors',
-    ),
-    { rows: [], stderr: '' },
   );
 });
 
@@ -281,9 +157,7 @@ test('a store whose table another version declared otherwise is refused until an
     store.select([notes], options);
   }
   {
-    using database = open(join(scratch.path, 'settings.sqlite'), {
-      journal: new PersistentWriteAheadLog(),
-    });
+    using database = open(join(scratch.path, 'settings.sqlite'));
     database.exec(`DROP TABLE connection_failures;
       CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL)`);
   }

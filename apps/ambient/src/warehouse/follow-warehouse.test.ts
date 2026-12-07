@@ -4,7 +4,6 @@ import { type TestContext, test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
 import postgres from 'postgres';
@@ -25,6 +24,7 @@ import {
   postgresSession,
   warehouse as warehouseDeclaration,
 } from '@eltjs/elt-postgresql';
+import { Settings } from '@workspace/settings';
 
 import { type StreamNotice, followWarehouse } from './follow-warehouse.ts';
 import { Warehouse } from './warehouse.ts';
@@ -128,20 +128,29 @@ async function load(url: string, connector: string): Promise<string> {
   return completed_at.toISOString();
 }
 
-// The settings folder of Context Compiler, whose settings.sqlite publishes
-// selected_connectors.
-function settings(folder: string, selected: string[]) {
-  const database = open(join(folder, 'settings.sqlite'), {
-    journal: new PersistentWriteAheadLog(),
-  });
-  database.exec(
-    'CREATE TABLE selected_connectors(connector TEXT PRIMARY KEY,connection_error TEXT)',
+// What these tests' connectors can be narrowed by: nothing, as they select
+// all of each.
+const options = {
+  facts: () => ({ narrowsBy: () => false, datedBy: null }),
+};
+
+// The settings folder of Context Compiler, made as the CLI makes it at start,
+// selecting each connector that selected names.
+function settings(folder: string, selected: string[]): Settings {
+  {
+    using database = Settings.open(folder);
+    Settings.declaration.apply(database, { rows: 'keep' });
+  }
+  const store = new Settings(folder);
+  store.select(
+    selected.map((connector) => ({
+      connector,
+      scope: {},
+      includeAttachments: false,
+    })),
+    options,
   );
-  for (const connector of selected)
-    database
-      .prepare('INSERT INTO selected_connectors VALUES(?,NULL)')
-      .run(connector);
-  return database;
+  return store;
 }
 
 // Follows warehouse with its checkpoints in folder, gathering each batch of
@@ -225,7 +234,10 @@ test(
     const batches: StreamNotice[][] = [];
     let announced = '';
     await follow(t, warehouse, directory.path, batches, async () => {
-      selection.exec("INSERT INTO selected_connectors VALUES('notes',NULL)");
+      selection.select(
+        [{ connector: 'notes', scope: {}, includeAttachments: false }],
+        options,
+      );
       await setTimeout(baseline);
       announced = await load(url, 'notes');
       await waitFor(() => assert.equal(batches.length, 1), {

@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { DataVersion } from '@zukhruf/sqlite-data-version';
-import { PersistentWriteAheadLog, open } from '@zukhruf/sqlite-open';
+import { open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
 import type { FailureType } from '@eltjs/elt';
@@ -38,13 +38,8 @@ const settingsTables = new SqliteDeclaration(
   { name: '@workspace/settings/settings' },
 );
 
-// Agents read settings.sqlite with sqlite3 -readonly in a sandbox that
-// cannot write its folder, so its -wal and -shm files stay at the close.
 function openSettings(path: string): DatabaseSync {
-  return open(path, {
-    timeout: writerWaitMs,
-    journal: new PersistentWriteAheadLog(),
-  });
+  return open(path, { timeout: writerWaitMs });
 }
 
 // Publishes selected_connectors and the catalog listing it; safe to repeat.
@@ -66,7 +61,7 @@ function importFolder(selection: Selection): string {
   return join(selection.connector, key);
 }
 
-// Why a connector's import failed in a way its sync history in data.sqlite
+// Why a connector's import failed in a way its sync history in the warehouse
 // cannot record, and whose that is to fix: the import never connected, or the
 // history itself could not install or record.
 type ConnectionFailure = {
@@ -197,9 +192,8 @@ export class Settings implements Disposable {
         .run(model);
   }
 
-  // Saves a selection that has no problems, forgets the failures of every
-  // other import and publishes what readers see. The imports it no longer
-  // names are left stale.
+  // Saves a selection that has no problems and forgets the failures of every
+  // other import. The imports it no longer names are left stale.
   select(
     selections: readonly Selection[],
     { facts }: { facts: (connector: string) => ConnectorFacts },
@@ -227,7 +221,6 @@ export class Settings implements Disposable {
       },
       { mode: 'immediate' },
     );
-    publish(this.settings, this.#path);
   }
 
   // Every import directory but the selected one of each connector, including
@@ -304,10 +297,6 @@ export class Settings implements Disposable {
   // still writing an earlier selection never touches the current one.
   directory(selection: Selection): string {
     return join(this.root, importFolder(selection));
-  }
-
-  database(selection: Selection): string {
-    return join(this.directory(selection), 'data.sqlite');
   }
 
   connectionFailure(selection: Selection): ConnectionFailure | undefined {

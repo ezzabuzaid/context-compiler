@@ -9,6 +9,7 @@
     "@deepagents/experimental": "7.7.0",
     "@electric-sql/pglite": "0.5.4",
     "@hono/node-server": "2.1.5",
+    "@workspace/settings": "0.0.1",
     "@zukhruf/async": "^0.8.391",
     "@zukhruf/checkpoint": "^0.8.391",
     "@zukhruf/schema-drift": "^0.8.391",

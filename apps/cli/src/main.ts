@@ -10,7 +10,6 @@ import {
   postgresSession,
   warehouse as warehouseDeclaration,
 } from '@eltjs/elt-postgresql';
-import { catalog } from '@eltjs/elt-sqlite';
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
 import { provideHostModules } from '@workspace/connector-manifest/host-modules';
@@ -19,7 +18,6 @@ import { Settings } from '@workspace/settings';
 
 import { BackgroundWatch } from './background-watch.ts';
 import { OptionsCommand } from './commands/options.ts';
-import { QueryCommand } from './commands/query.ts';
 import { SetupCommand } from './commands/setup.ts';
 import { StatusCommand } from './commands/status.ts';
 import { SyncCommand } from './commands/sync.ts';
@@ -40,9 +38,7 @@ setDefaultAutoSelectFamilyAttemptTimeout(2_000);
 provideHostModules(({ specifier }) => import.meta.resolve(specifier));
 
 const program = new Program('context-compiler')
-  .description(
-    'Import the apps on this Mac, keep them current, and query them.',
-  )
+  .description('Import the apps on this Mac and keep them current.')
   .option(
     '--directory <path>',
     'directory for settings and imports',
@@ -67,14 +63,10 @@ const { directory, transcriptionModel } = program.opts<{
 }>();
 // The settings only check their tables; the CLI makes them at start
 // (#6879). The selection is the user's, so a changed declaration keeps the
-// rows. selected_connectors is described in, and listed by, elt's catalog,
-// which installing it only checks; its descriptions are what readers see, so
-// a changed declaration keeps them too.
+// rows.
 {
   using database = Settings.open(directory);
   Settings.declaration.apply(database, { rows: 'keep' });
-  catalog.apply(database, { rows: 'keep' });
-  Settings.publish(database, directory);
 }
 // The one database every import loads into, on devbox, which trusts this
 // Mac's tailnet address for the role.
@@ -121,7 +113,6 @@ for (const command of [
   new OptionsCommand(imports),
   new SyncCommand(imports),
   new StatusCommand(imports),
-  new QueryCommand(imports),
 ])
   command.attach(program);
 await program.parseAsync([...operands, ...unknown], { from: 'user' });

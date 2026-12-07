@@ -22,8 +22,8 @@ import {
 import { Transcription } from '@workspace/connector/transcription';
 
 // The OCR workers and the speech engine that read the files an import
-// stores. The CLI starts them only for a command that reads files, so query,
-// status and help start no native process.
+// stores. The CLI starts them only for a command that reads files, so status
+// and help start no native process.
 export class Parsing implements AsyncDisposable {
   readonly #directory: string;
   #state: Idle | Started = new Idle();

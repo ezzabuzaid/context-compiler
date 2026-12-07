@@ -1,6 +1,6 @@
 # Context Compiler CLI
 
-The CLI imports the apps on this Mac into SQLite and keeps the imports current. You select the connectors one time with `setup`. Then `sync` loads them, and an agent reads the result with `sqlite3 -readonly`.
+The CLI imports the apps on this Mac into the Postgres warehouse on devbox and keeps the imports current. You select the connectors one time with `setup`. Then `sync` loads them, and an agent reads the result with `psql` as `agent_reader`.
 
 ```sh
 npx nx run cli:start -- [--directory <path>] <command>
@@ -14,13 +14,12 @@ npx nx run cli:start -- [--directory <path>] <command>
 | `sync watch`                          | Loads again each time the store of an app changes, until you stop it.               |
 | `sync watch start`, `restart`, `stop` | Runs `sync watch` in the background as a launchd job of your user.                  |
 | `status`                              | Shows each connector, whether it is enabled, and its last sync.                     |
-| `query <connector> "<sql>"`           | Runs one read-only SQL statement. `--tables` lists the views.                       |
 
 `--json` prints JSON and never prompts. `--help` gives the flags of each command.
 
 ## Where the data goes
 
-The store is `~/Library/Application Support/Context Compiler/Imports`. `--directory <path>` selects a different store. Each import is one `data.sqlite`, with one view for each stream and a `catalog` view that describes each column.
+Every import loads into the one Postgres warehouse on devbox: one view for each stream in `marts`, and `marts.catalog` describes each column. The selection is in `settings.sqlite` in `~/Library/Application Support/Context Compiler/Imports`. `--directory <path>` selects a different folder.
 
 ## Things to know
 

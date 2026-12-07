@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
-import { open } from '@zukhruf/sqlite-open';
 import postgres from 'postgres';
+
+import { Settings } from '@workspace/settings';
 
 import type { Evidence } from '../contracts/evidence.ts';
 
-// The connectors selected in the settings folder, read from its published
-// settings view, not Settings (whose constructor writes), and the warehouse
-// at url that every connector loads into.
+// The connectors selected in the settings folder, and the warehouse at url
+// that every connector loads into.
 export class Warehouse {
   readonly #settings: string;
   readonly url: string;
@@ -23,15 +23,11 @@ export class Warehouse {
   }
 
   sources(): { name: string; error: string | null }[] {
-    using db = open(this.settingsPath, { readOnly: true });
-    return db
-      .prepare('SELECT connector,connection_error FROM selected_connectors')
-      .all()
-      .map((row) => ({
-        name: String(row.connector),
-        error:
-          row.connection_error === null ? null : String(row.connection_error),
-      }));
+    using settings = new Settings(this.#settings);
+    return settings.selections().map((selection) => ({
+      name: selection.connector,
+      error: settings.connectionFailure(selection)?.error ?? null,
+    }));
   }
 
   // The role of url reads marts only, as of now: no writes, no refresh.

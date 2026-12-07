@@ -6,7 +6,6 @@
     "@clack/prompts": "1.8.1",
     "@eltjs/elt": "*",
     "@eltjs/elt-postgresql": "*",
-    "@eltjs/elt-sqlite": "*",
     "@eltjs/google-auth": "0.0.1",
     "@eltjs/sdk-apple-eventkit": "0.0.1",
     "@eltjs/sdk-macos-app-database": "0.0.1",
@@ -43,17 +42,8 @@
     "@zukhruf/launchd": "^0.8.391",
     "@zukhruf/pool": "^0.8.391",
     "@zukhruf/single-flight": "^0.8.391",
-    "@zukhruf/sqlite-federation": "^0.8.391",
     "@zukhruf/tcc": "^0.8.391",
     "commander": "15.0.0",
     "postgres": "^4.2.0"
-  },
-  "devDependencies": {
-    "@eltjs/codec-chromium-indexeddb": "0.0.1",
-    "@zukhruf/fs": "^0.8.391",
-    "@zukhruf/parameterized-test": "^0.8.391",
-    "@zukhruf/process": "^0.8.391",
-    "@zukhruf/sqlite-open": "^0.8.391",
-    "@zukhruf/testing": "^0.8.391"
   }
 }
