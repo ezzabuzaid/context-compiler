@@ -16,7 +16,7 @@ Paths are relative to the repository root. The _source_ is the elt package that 
 - What the connectors share is in `packages/connectors`: `Connector` in `connector`, and discovery and the host modules in `connector-manifest`. `apps/` holds no libraries.
 - A connector package exports only its entry: the `exports` string names that one file. Other packages export each public module as an explicit subpath (`@workspace/connector/connector`), never a barrel.
 - `Connectors` in `packages/connectors/manifest` discovers every connector folder. The CLI reads `packages/connectors`. Nothing lists connectors by name.
-- A connector's presets are SQL files in `packages/connectors/<name>/presets`. Each `presets/<view>.sql` holds one `CREATE TEMP VIEW <view>`, after `-- <view>: …` and `-- <column>: …` comment lines.
+- A connector's presets are SQL files in `packages/connectors/<name>/presets`. Each `presets/<name>.sql` holds one plain `SELECT` over the connector's `marts` views that a reader inlines as a CTE (`WITH <name> AS (…)`), after `-- <name>: …` and `-- <column>: …` comment lines; agent_reader sessions are read-only, so a preset creates nothing.
 - A connector outside the repository goes in `~/Library/Application Support/Context Compiler/Connectors/<name>/`. Its `package.json` names a `.ts` entry. The entry is strip-only TypeScript. It imports only Node built-ins and the host modules in `packages/connectors/manifest/src/host-modules.ts`. The model is `packages/connectors/manifest/src/fixtures/photos`.
 - Each import loads each stream into the Postgres warehouse on devbox, read through the view `marts.<connector>_<snake_stream>` over the table `_warehouse.raw_<connector>_<snake_stream>`.
 

@@ -81,8 +81,8 @@ export type ConnectorIdentity = {
   readonly folder: string;
 };
 
-// A view a reader can load before querying an import: a SQL file that creates
-// one temporary view named after the file, so nothing is stored in the import.
+// A query a reader inlines as a CTE named after the file: a plain SELECT over
+// the connector's views, since a reader's session is read-only.
 export type Preset = {
   readonly name: string;
   readonly file: string;
