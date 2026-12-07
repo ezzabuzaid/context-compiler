@@ -17,7 +17,6 @@
     "@eltjs/source-apple-mail": "0.0.1"
   },
   "devDependencies": {
-    "@eltjs/elt-sqlite": "*",
     "@workspace/settings": "0.0.1",
     "@zukhruf/fs": "^0.8.391",
     "@zukhruf/sqlite-open": "^0.8.391",

@@ -7,8 +7,6 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { open } from '@zukhruf/sqlite-open';
 
-import { catalog } from '@eltjs/elt-sqlite';
-
 import {
   type ConnectorFacts,
   ConnectorRemovedError,
@@ -30,8 +28,6 @@ const options = { facts };
 function install(root: string): void {
   using database = Settings.open(root);
   Settings.declaration.apply(database, { rows: 'keep' });
-  catalog.apply(database, { rows: 'keep' });
-  Settings.publish(database, root);
 }
 
 test('a selection is checked against what each connector can be narrowed by', () => {

@@ -81,25 +81,30 @@ async function importActivity(
   }).run();
 }
 
-// Runs a query as a reader of marts does, on a session of its own with the
-// presets loaded first. A failing statement fails the test rather than
-// reading as no rows.
+// Runs a query as agent_reader does: on a read-only session of its own that
+// reads in marts, with the preset named in a WITH clause. A failing
+// statement fails the test rather than reading as no rows.
 async function read(
   url: string,
-  presets: readonly Preset[],
   sql: string,
-): Promise<Record<string, unknown>[]> {
+  preset: Preset,
+): Promise<{ rows: Record<string, unknown>[]; columns: string[] }> {
   await using session = postgres(url, {
     max: 1,
     onnotice: () => {},
-    connection: { search_path: 'marts' },
+    connection: { search_path: 'marts', default_transaction_read_only: true },
   });
-  for (const { file } of presets)
-    await session.unsafe(readFileSync(file, 'utf8'));
-  return (await session.unsafe(sql)).map((row) => ({ ...row }));
+  const result = await session.unsafe(
+    `WITH ${preset.name} AS (${readFileSync(preset.file, 'utf8')}) ${sql}`,
+  );
+  return {
+    rows: result.map((row) => ({ ...row })),
+    columns: result.columns.map(({ name }) => name),
+  };
 }
 
-// The names a preset's header describes, in order: the view, then each column.
+// The names a preset's header describes, in order: the preset, then each
+// column.
 const described = (preset: Preset) =>
   [...readFileSync(preset.file, 'utf8').matchAll(/^-- (\w+): /gm)].map(
     ([, name]) => name,
@@ -147,7 +152,6 @@ const at = (minutes: number) => new Date(base + minutes * 60_000);
 const appleSeconds = (minutes: number) =>
   (at(minutes).getTime() - appleEpoch) / 1000;
 const unixSeconds = (minutes: number) => at(minutes).getTime() / 1000;
-const iso = (minutes: number) => at(minutes).toISOString();
 
 // A SEGB v2 segment as Biome preallocates it: header, records from byte 32
 // each led by its CRC-32 and an int32, and one 16-byte trailer slot per
@@ -355,12 +359,17 @@ test('Activity presets pair each start with its end into sessions, visits and sp
     database.connectionString,
   );
   const presets = connector.presets();
-  const rows = (view: string) =>
-    read(
-      database.connectionString,
-      presets,
-      `SELECT * FROM ${view} ORDER BY 1, 2, 3, 4`,
-    );
+  const rows = async (name: string) => {
+    const preset = presets.find((preset) => preset.name === name);
+    assert.ok(preset, `Activity has the ${name} preset`);
+    return (
+      await read(
+        database.connectionString,
+        `SELECT * FROM ${name} ORDER BY 1, 2, 3, 4`,
+        preset,
+      )
+    ).rows;
+  };
 
   assert.deepEqual(
     presets.map(({ name }) => name),
@@ -381,17 +390,16 @@ test('Activity presets pair each start with its end into sessions, visits and sp
         ...(
           await read(
             database.connectionString,
-            presets,
-            `SELECT column_name AS name FROM information_schema.columns
-             WHERE table_name = '${preset.name}' ORDER BY ordinal_position`,
+            `SELECT * FROM ${preset.name} LIMIT 0`,
+            preset,
           )
-        ).map(({ name }) => name),
+        ).columns,
       ],
-      `${preset.file} describes its view and every column, in order`,
+      `${preset.file} describes its query and every column, in order`,
     );
   const span = (from: number, to: number | null) => ({
-    started_at: iso(from),
-    ended_at: to === null ? null : iso(to),
+    started_at: at(from),
+    ended_at: to === null ? null : at(to),
     seconds: to === null ? null : (to - from) * 60,
   });
   assert.deepEqual(await rows('app_focus_sessions'), [

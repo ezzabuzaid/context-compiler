@@ -11,7 +11,6 @@ import { HttpResponse, http } from 'msw';
 import postgres from 'postgres';
 
 import { postgresSession, warehouse } from '@eltjs/elt-postgresql';
-import { catalog } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
@@ -135,8 +134,6 @@ test('an import with no category chosen loads the categories alone, and requests
   {
     using database = Settings.open(join(scratch.path, 'Imports'));
     Settings.declaration.apply(database, { rows: 'keep' });
-    catalog.apply(database, { rows: 'keep' });
-    Settings.publish(database, join(scratch.path, 'Imports'));
   }
   using settings = new Settings(join(scratch.path, 'Imports'));
   const selection = {
@@ -206,8 +203,6 @@ test('an import of the categories chosen in setup loads their listings and the c
   {
     using database = Settings.open(join(scratch.path, 'Imports'));
     Settings.declaration.apply(database, { rows: 'keep' });
-    catalog.apply(database, { rows: 'keep' });
-    Settings.publish(database, join(scratch.path, 'Imports'));
   }
   using settings = new Settings(join(scratch.path, 'Imports'));
   const selection = {

@@ -31,7 +31,6 @@
     "p-retry": "^8.0.1"
   },
   "devDependencies": {
-    "@eltjs/elt-sqlite": "*",
     "@zukhruf/fs": "^0.8.391",
     "@zukhruf/testing": "^0.8.391",
     "ai": "^7.0.177",

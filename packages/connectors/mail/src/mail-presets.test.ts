@@ -16,7 +16,6 @@ import {
   postgresSession,
   warehouse,
 } from '@eltjs/elt-postgresql';
-import { catalog } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector, Preset } from '@workspace/connector/connector';
 import { Settings } from '@workspace/settings';
@@ -85,12 +84,13 @@ async function importMail(
 }
 
 // Runs a query as agent_reader does: on a read-only session of its own that
-// reads in marts, with the preset, when given, named in a WITH clause. A
-// failing statement fails the test rather than reading as no rows.
+// reads in marts, with the presets, when given, named in one WITH clause in
+// their order. A failing statement fails the test rather than reading as no
+// rows.
 async function read(
   url: string,
   sql: string,
-  preset?: Preset,
+  presets: readonly Preset[] = [],
 ): Promise<{ rows: Record<string, unknown>[]; columns: string[] }> {
   await using session = postgres(url, {
     max: 1,
@@ -98,9 +98,11 @@ async function read(
     connection: { search_path: 'marts', default_transaction_read_only: true },
   });
   const result = await session.unsafe(
-    preset === undefined
+    presets.length === 0
       ? sql
-      : `WITH ${preset.name} AS (${readFileSync(preset.file, 'utf8')}) ${sql}`,
+      : `WITH ${presets
+          .map(({ name, file }) => `${name} AS (${readFileSync(file, 'utf8')})`)
+          .join(', ')} ${sql}`,
   );
   return {
     rows: result.map((row) => ({ ...row })),
@@ -448,20 +450,41 @@ test('mail_full_messages reads each message with both body formats, recipients, 
     ({ name }) => name === 'mail_full_messages',
   );
   assert.ok(fullMessages, 'Mail has the mail_full_messages preset');
+  const evidence = presets.find(
+    ({ name }) => name === 'mail_subscription_evidence',
+  );
   assert.ok(
-    presets.some(({ name }) => name === 'mail_subscription_evidence'),
+    evidence,
     'Mail discovers the subscription evidence preset without registration',
   );
   const { rows, columns } = await read(
     database.connectionString,
     'SELECT * FROM mail_full_messages ORDER BY id',
-    fullMessages,
+    [fullMessages],
   );
 
   assert.deepEqual(
     described(fullMessages),
     [fullMessages.name, ...columns],
     `${fullMessages.file} describes its query and every column, in order`,
+  );
+  const found = await read(
+    database.connectionString,
+    'SELECT * FROM mail_subscription_evidence ORDER BY record_id',
+    [fullMessages, evidence],
+  );
+  assert.deepEqual(
+    described(evidence),
+    [evidence.name, ...found.columns],
+    `${evidence.file} describes its query and every column, in order`,
+  );
+  assert.deepEqual(
+    found.rows.map(({ record_id, matched_terms }) => ({
+      record_id,
+      matched_terms,
+    })),
+    [{ record_id: '3', matched_terms: ['invoice'] }],
+    'the evidence preset reads the actual imported Mail projection',
   );
   const timestamp = (seconds: number) => new Date(seconds * 1000);
   const recipient = (address: string, name: string | null, kind: string) => ({
@@ -608,8 +631,6 @@ test('a Mail import tries again within its retry bound while a message file chan
         {
           using database = Settings.open(join(scratch.path, name));
           Settings.declaration.apply(database, { rows: 'keep' });
-          catalog.apply(database, { rows: 'keep' });
-          Settings.publish(database, join(scratch.path, name));
         }
         using settings = new Settings(join(scratch.path, name));
         const selection = {
