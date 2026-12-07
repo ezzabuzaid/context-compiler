@@ -55,7 +55,7 @@ macOS gives access to the program that reads, which is the terminal app that run
 
 ```text
 apps/cli/              The CLI
-apps/                  Other pipelines and agents on elt (ambient, ipay, startup-credits, …)
+apps/                  Other pipelines and agents on elt (ipay, startup-credits, …)
 packages/connectors/   One package for each connector, with Connector and its discovery
 packages/settings/     The selection that the CLI keeps in settings.sqlite
 docs/                  Ledgers of copied code

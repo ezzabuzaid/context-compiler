@@ -35,9 +35,7 @@ export default defineConfig(
     settings: { island: { libraries: ['packages/**/*.{ts,tsx}'] } },
   },
   // Modern Node is for code that runs on Node. apps/startup-credits stays out
-  // because the user said: "don't change anything on startupcredit". The glob
-  // resolves from the folder of the config that ESLint loads, so it matches
-  // nothing under apps/ambient, which spreads this config.
+  // because the user said: "don't change anything on startupcredit".
   {
     ignores: ['apps/startup-credits/**'],
     plugins: { 'modern-node': modernNode },
