@@ -7,8 +7,8 @@
     "@zukhruf/election": "^0.8.391",
     "@zukhruf/pipes": "^0.8.391",
     "@zukhruf/shutdown": "^0.8.391",
-    "@zukhruf/sqlite-open": "^0.8.391",
     "commander": "15.0.0",
+    "postgres": "^4.2.0",
     "zod": "4.6.7"
   }
 }

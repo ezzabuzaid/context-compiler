@@ -59,7 +59,7 @@ export class Router {
         if (this.#waits.size === 0) continue;
         this.#idleSince = Date.now();
         this.#trigger = await this.#trigger.observe(
-          notificationsStreamHealth(),
+          await notificationsStreamHealth(),
         );
         await this.#route();
       }
@@ -102,7 +102,7 @@ export class Router {
     const now = Date.now();
     if (now < this.#judgeAfter) return;
     const waits = [...this.#waits.values()];
-    const fresh = recentNotifications(new Date(now)).filter(
+    const fresh = (await recentNotifications(new Date(now))).filter(
       (notification) =>
         !this.#delivered.has(notification.uuid) &&
         waits.some((wait) => !this.#judged.has(pair(notification, wait))),
