@@ -369,13 +369,14 @@ test('an everything import keeps each followed profile once across overlapping p
     unused,
   );
 
-  const {
-    connections: [connection],
-  } = await instagramConnector.connections(imports.path, {
+  await using wiring = await instagramConnector.connections(imports.path, {
     connector: instagramConnector.name,
     scope: {},
     includeAttachments: false,
   });
+  const {
+    connections: [connection],
+  } = wiring;
   connection.validate();
   const catalog = await connection.source.discover();
   const [profiles] = await instagramConnector.listChoices();
@@ -436,14 +437,15 @@ test('an import that keeps attachments, as setup does by default, makes the text
     mac.path,
     database.connectionString,
   );
-  const {
-    connections: [connection],
-    derived,
-  } = await instagramConnector.connections(imports.path, {
+  await using wiring = await instagramConnector.connections(imports.path, {
     connector: instagramConnector.name,
     scope: { collectionIds: [hive.pk] },
     includeAttachments: true,
   });
+  const {
+    connections: [connection],
+    derived,
+  } = wiring;
   const history = new PostgresSyncHistory({ url: database.connectionString });
 
   await new Pipeline({

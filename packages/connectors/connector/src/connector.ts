@@ -482,7 +482,8 @@ export abstract class Connector {
       return { status: 'unconnected', error };
     }
     settings.clearConnectionFailure(selection);
-    const { connections, derived } = built;
+    await using wiring = built;
+    const { connections, derived } = wiring;
     const history = new PostgresSyncHistory({ url: this.host.warehouse });
     try {
       await load(
@@ -529,17 +530,20 @@ export abstract class Connector {
   // stream are two writers of its table, which the destination refuses rather
   // than mixing their rows. Its derived datasets are its own and, when it
   // stores files, attachment_text, the text of each file any of its sources
-  // stored.
+  // stored. The caller disposes the result once its pipeline ends, which
+  // closes the connection of the file storage (elt ADR 0040).
   async connections(
     directory: string,
     selection: Selection,
-  ): Promise<{
-    connections: readonly [
-      Connection<PostgresTable>,
-      ...Connection<PostgresTable>[],
-    ];
-    derived: readonly DerivedDataset<PostgresTable>[];
-  }> {
+  ): Promise<
+    {
+      connections: readonly [
+        Connection<PostgresTable>,
+        ...Connection<PostgresTable>[],
+      ];
+      derived: readonly DerivedDataset<PostgresTable>[];
+    } & AsyncDisposable
+  > {
     const { scope, includeAttachments } = selection;
     const sources = await this.importSources(selection, directory);
     const narrowed = Object.keys(scope).length > 0;
@@ -619,6 +623,7 @@ export abstract class Connector {
               }),
             ]),
       ],
+      [Symbol.asyncDispose]: () => files[Symbol.asyncDispose](),
     };
   }
 }

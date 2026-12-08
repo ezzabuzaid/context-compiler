@@ -41,13 +41,17 @@ test('an import that stores no attachments needs no Google session, and one that
     { name: contextCompiler.name, title: contextCompiler.title, folder },
   );
 
+  await using wiring = await calendar.connections(
+    join(directory.path, 'links'),
+    {
+      connector: 'calendar',
+      scope: {},
+      includeAttachments: false,
+    },
+  );
   const {
     connections: [connection],
-  } = await calendar.connections(join(directory.path, 'links'), {
-    connector: 'calendar',
-    scope: {},
-    includeAttachments: false,
-  });
+  } = wiring;
 
   const { streams } = await connection.source.discover();
   assert.ok(streams.some(({ name }) => name === 'events'));

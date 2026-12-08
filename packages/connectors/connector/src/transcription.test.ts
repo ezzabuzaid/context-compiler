@@ -212,14 +212,15 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
     audio,
   );
   const imported = join(directory.path, 'import');
-  const {
-    connections: [connection],
-    derived,
-  } = await connector.connections(imported, {
+  await using wiring = await connector.connections(imported, {
     connector: connector.name,
     scope: {},
     includeAttachments: true,
   });
+  const {
+    connections: [connection],
+    derived,
+  } = wiring;
   const pipeline = new Pipeline({
     clock: globalThis,
     connections: [connection],

@@ -172,9 +172,9 @@ export class Imports {
       const directory = settings.directory(selection);
       const connector = this.#loaded(selection.connector);
       if (kept.has(directory) || connector === undefined) continue;
-      const { connections } = await connector.connections(directory, selection);
+      await using wiring = await connector.connections(directory, selection);
       await new Pipeline({
-        connections,
+        connections: wiring.connections,
         history: new PostgresSyncHistory({ url: this.#warehouse }),
         clock: globalThis,
       }).clear();

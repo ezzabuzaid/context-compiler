@@ -121,14 +121,15 @@ async function importWhatsApp(
 ) {
   await using database = await warehouses.database({ signal });
   const connector = connectorUnder(home, database.connectionString);
-  const {
-    connections: [connection],
-    derived,
-  } = await connector.connections(directory, {
+  await using wiring = await connector.connections(directory, {
     connector: connector.name,
     scope,
     includeAttachments: false,
   });
+  const {
+    connections: [connection],
+    derived,
+  } = wiring;
   const history = new PostgresSyncHistory({ url: database.connectionString });
   try {
     await new Pipeline({

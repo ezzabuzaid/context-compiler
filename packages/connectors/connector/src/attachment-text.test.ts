@@ -199,21 +199,23 @@ async function importStore(directory: string, warehouse: string) {
   const source = new FolderSource(upstream);
   const connector = new FolderConnector(host, source, warehouse);
   const imported = join(directory, 'import');
+  // The pipeline and the wiring it runs on, which the caller disposes once
+  // the pipeline ends.
   const pipeline = async () => {
-    const {
-      connections: [connection],
-      derived,
-    } = await connector.connections(imported, {
+    const wiring = await connector.connections(imported, {
       connector: connector.name,
       scope: {},
       includeAttachments: true,
     });
-    return new Pipeline({
-      clock: globalThis,
-      connections: [connection],
-      history: new PostgresSyncHistory({ url: warehouse }),
-      derived,
-    });
+    return {
+      pipeline: new Pipeline({
+        clock: globalThis,
+        connections: wiring.connections,
+        history: new PostgresSyncHistory({ url: warehouse }),
+        derived: wiring.derived,
+      }),
+      [Symbol.asyncDispose]: () => wiring[Symbol.asyncDispose](),
+    };
   };
   const read = (sql: string) => query(warehouse, sql);
   return {
@@ -229,7 +231,8 @@ async function importStore(directory: string, warehouse: string) {
     // One sync as a host runs it: a pass, then the text of what it stored.
     sync: async (parser: DocumentParser, signal?: AbortSignal) => {
       host.documentParser = parser;
-      await (await pipeline()).run({ signal });
+      await using wired = await pipeline();
+      await wired.pipeline.run({ signal });
     },
     read,
     // What a reader searching attachment text sees, by document; none before
@@ -523,7 +526,8 @@ test('under a watch, a stored copy that a commit removes with its document while
   await store.put('note.txt', 'Dinner at eight');
   const parser = new HoldingParser();
   const stop = new AbortController();
-  const passes = (await store.watching(parser)).watch({ signal: stop.signal });
+  await using watched = await store.watching(parser);
+  const passes = watched.pipeline.watch({ signal: stop.signal });
   const status = `SELECT state, inputs::int AS inputs, computed::int AS computed, failed::int AS failed, pending::int AS pending
     FROM marts.derived_status WHERE dataset = 'marts.folder_attachment_text'`;
   try {
@@ -610,7 +614,8 @@ test('a watched import loads and commits its rows while a file is still being re
   await store.put('slow.txt', 'hold until released');
   const parser = new HoldingParser();
   const stop = new AbortController();
-  const passes = (await store.watching(parser)).watch({ signal: stop.signal });
+  await using watched = await store.watching(parser);
+  const passes = watched.pipeline.watch({ signal: stop.signal });
   try {
     await passes.next();
     await waitFor(

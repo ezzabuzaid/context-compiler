@@ -489,7 +489,7 @@ async function contextCompilerSync(
             home,
             url,
           );
-    const { connections, derived } = await imported.connections(
+    await using wiring = await imported.connections(
       join(home, 'Imports', name),
       {
         connector: name,
@@ -497,6 +497,7 @@ async function contextCompilerSync(
         includeAttachments: name === 'mail' && includeAttachments,
       },
     );
+    const { connections, derived } = wiring;
     // A copy that does not load fails the run with a PipelineError.
     await new Pipeline({
       clock: globalThis,

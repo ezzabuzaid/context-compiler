@@ -67,14 +67,15 @@ async function importMail(
   directory: string,
   url: string,
 ): Promise<void> {
-  const {
-    connections: [connection],
-    derived,
-  } = await connector.connections(directory, {
+  await using wiring = await connector.connections(directory, {
     connector: connector.name,
     scope: {},
     includeAttachments: false,
   });
+  const {
+    connections: [connection],
+    derived,
+  } = wiring;
   await new Pipeline({
     clock: globalThis,
     connections: [connection],
