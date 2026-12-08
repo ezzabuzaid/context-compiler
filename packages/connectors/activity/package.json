@@ -17,9 +17,9 @@
   "devDependencies": {
     "@eltjs/elt-postgresql": "*",
     "@eltjs/source-apple-macos": "0.0.1",
-    "@zukhruf/fs": "^0.8.393",
-    "@zukhruf/sqlite-open": "^0.8.393",
-    "@zukhruf/testing": "^0.8.393",
+    "@zukhruf/fs": "^0.8.398",
+    "@zukhruf/sqlite-open": "^0.8.398",
+    "@zukhruf/testing": "^0.8.398",
     "postgres": "^4.2.0"
   }
 }
