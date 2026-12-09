@@ -5,7 +5,7 @@ import { availableParallelism } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { test } from 'node:test';
 
-import { Latch } from '@zukhruf/async';
+import { Latch, SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
@@ -176,6 +176,7 @@ class FolderConnector extends Connector {
         home: '',
         env: {},
         eventKitHelper: '',
+        admission: new SemaphoreSlim(1),
       },
       { name: 'folder', title: 'Folder', folder: '/nonexistent' },
     );
@@ -210,6 +211,7 @@ async function importStore(directory: string, warehouse: string) {
     return {
       pipeline: new Pipeline({
         clock: globalThis,
+        admission: new SemaphoreSlim(1),
         connections: wiring.connections,
         history: new PostgresSyncHistory({ url: warehouse }),
         derived: wiring.derived,

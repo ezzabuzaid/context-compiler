@@ -11,6 +11,7 @@
     "@workspace/connector-apple-mail": "0.0.1",
     "@workspace/model-calls": "0.0.1",
     "@workspace/quote-grounding": "0.0.1",
+    "@zukhruf/async": "^0.8.401",
     "@zukhruf/shutdown": "^0.8.401",
     "@zukhruf/snapshot-differential": "^0.8.401",
     "ai": "^7.0.177",

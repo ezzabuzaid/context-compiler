@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Postgres } from '@zukhruf/testing/postgres';
 import postgres from 'postgres';
@@ -86,6 +87,7 @@ class OneSourceConnector extends Connector {
         home: '',
         env: {},
         eventKitHelper: '',
+        admission: new SemaphoreSlim(1),
       },
       { name: 'one-source', title: 'One Source', folder: '/nonexistent' },
     );

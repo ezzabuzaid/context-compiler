@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
@@ -31,6 +32,7 @@ test('an import that stores no attachments needs no Google session, and one that
       home: '',
       env: {},
       eventKitHelper: '',
+      admission: new SemaphoreSlim(1),
       google: () =>
         Promise.reject(
           new Error(

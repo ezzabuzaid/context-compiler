@@ -1,5 +1,7 @@
 import { join } from 'node:path';
 
+import { SemaphoreSlim } from '@zukhruf/async';
+
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
   SQLiteDestination,
@@ -48,6 +50,8 @@ const destination = new SQLiteDestination({
 
 export default new Pipeline({
   clock: globalThis,
+  // One permit: this pipeline has one connection.
+  admission: new SemaphoreSlim(1),
   history: new SQLiteSyncHistory({ soleWriter: true }),
   connections: [
     new Connection({

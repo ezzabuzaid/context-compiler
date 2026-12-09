@@ -2,6 +2,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { SemaphoreSlim } from '@zukhruf/async';
+
 import type { DocumentParser } from '@eltjs/elt';
 import { type GoogleRequester, googleSession } from '@eltjs/google-auth';
 import type { ConnectorHost } from '@workspace/connector/connector';
@@ -13,6 +15,10 @@ import { GoogleClientFile } from './google-client-file.ts';
 export class TerminalHost implements ConnectorHost {
   readonly #parser: () => DocumentParser;
   readonly clock = globalThis;
+  // One pass of a Calendar-sized stream needs 375 to 450 MB of heap, and a
+  // watch of every connector at once exhausted it (#2714), so the process
+  // runs two passes at a time.
+  readonly admission = new SemaphoreSlim(2);
   readonly warehouse: string;
 
   constructor(parser: () => DocumentParser, warehouse: string) {

@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { SemaphoreSlim } from '@zukhruf/async';
+
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
   ComputedDataset,
@@ -135,6 +137,8 @@ const monthlyCharges = new View({
 
 export default new Pipeline({
   clock: globalThis,
+  // One permit: this pipeline has one connection.
+  admission: new SemaphoreSlim(1),
   // One process runs the passes, so a pass left running belongs to one that
   // stopped.
   history: new SQLiteSyncHistory({ soleWriter: true }),

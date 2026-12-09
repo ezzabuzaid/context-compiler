@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import {
   Fixed,
@@ -208,6 +209,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
       home: '',
       env: {},
       eventKitHelper: '',
+      admission: new SemaphoreSlim(1),
     },
     audio,
   );
@@ -223,6 +225,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   } = wiring;
   const pipeline = new Pipeline({
     clock: globalThis,
+    admission: new SemaphoreSlim(1),
     connections: [connection],
     history: new PostgresSyncHistory({ url: database.connectionString }),
     derived,

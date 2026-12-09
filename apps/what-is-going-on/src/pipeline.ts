@@ -1,5 +1,7 @@
 import { join } from 'node:path';
 
+import { SemaphoreSlim } from '@zukhruf/async';
+
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
   SQLiteDestination,
@@ -114,6 +116,8 @@ export default async function pipeline(options: {
   const [posts, ...morePosts] = blogs.map(({ posts }) => new URLPattern(posts));
   return new Pipeline({
     clock: globalThis,
+    // One permit for each connection, so their passes run side by side.
+    admission: new SemaphoreSlim(2),
     history,
     connections: [
       ...(feeds.length === 0

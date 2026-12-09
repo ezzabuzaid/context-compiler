@@ -10,6 +10,7 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { RollbackJournal, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
@@ -465,6 +466,7 @@ function connector(
       env: {},
       documentParser: new MacOSDocumentParser(),
       eventKitHelper: '',
+      admission: new SemaphoreSlim(1),
     },
     { name, title, folder: dirname(manifest) },
   );
@@ -501,6 +503,7 @@ async function contextCompilerSync(
     // A copy that does not load fails the run with a PipelineError.
     await new Pipeline({
       clock: globalThis,
+      admission: new SemaphoreSlim(1),
       connections,
       history: new PostgresSyncHistory({ url }),
       derived,
@@ -523,6 +526,7 @@ function ipayCopies(folder: string, url: string) {
   const source = new ImportsSource(url);
   const pipeline = new Pipeline({
     clock: globalThis,
+    admission: new SemaphoreSlim(1),
     history: new SQLiteSyncHistory({ soleWriter: true }),
     connections: [
       new Connection({

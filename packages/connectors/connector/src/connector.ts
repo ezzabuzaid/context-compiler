@@ -2,6 +2,7 @@ import { channel } from 'node:diagnostics_channel';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { SemaphoreSlim } from '@zukhruf/async';
 import {
   ConsumerGroup,
   type Format,
@@ -67,6 +68,10 @@ export type ConnectorHost = {
   // its sync history and checkpoints. The host applies elt-postgresql's
   // warehouse declaration to it before the first pass (its ADR 0014).
   readonly warehouse: string;
+  // The semaphore every pipeline a connector builds admits its passes
+  // through. A host gives one to all its connectors, so its process runs at
+  // most that many passes at once (elt ADR 0044).
+  readonly admission: SemaphoreSlim;
   // A Google session for content an app keeps in Google, such as
   // Calendar attachments in Drive and Gmail. Without one, it stays a link.
   google?(scopes: readonly string[]): Promise<GoogleRequester>;
@@ -480,6 +485,7 @@ export abstract class Connector {
           history,
           derived,
           clock: this.host.clock,
+          admission: this.host.admission,
         }),
         removal.signal,
       );

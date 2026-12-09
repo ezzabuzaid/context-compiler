@@ -17,6 +17,7 @@
   "devDependencies": {
     "@eltjs/elt-postgresql": "*",
     "@workspace/settings": "0.0.1",
+    "@zukhruf/async": "^0.8.401",
     "@zukhruf/fs": "^0.8.401",
     "@zukhruf/testing": "^0.8.401",
     "msw": "^3.0.3",

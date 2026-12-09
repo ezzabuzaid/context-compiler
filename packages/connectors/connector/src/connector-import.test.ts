@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Postgres } from '@zukhruf/testing/postgres';
 import postgres from 'postgres';
@@ -198,6 +199,7 @@ class OneSourceConnector extends Connector {
         home: '',
         env: {},
         eventKitHelper: '',
+        admission: new SemaphoreSlim(1),
       },
       { name: 'one-source', title: 'One Source', folder: '/nonexistent' },
     );
@@ -298,6 +300,7 @@ test(
       const { Settings } = await import('@workspace/settings');
       const { MacOSDocumentParser } = await import('@eltjs/source-apple-macos/macos-document-parser');
       const { Connector } = await import(process.env.CONNECTOR);
+      const { SemaphoreSlim } = await import('@zukhruf/async');
       class TwoNotesSource extends Source {
         identity = 'two-notes';
         catalog = new Catalog([new Stream({
@@ -329,7 +332,7 @@ test(
         unscoped = [];
         storeCopies = [];
         constructor() {
-          super({ documentParser: new MacOSDocumentParser(), eventKitHelper: '', home: '', env: {}, clock: globalThis, warehouse: process.env.WAREHOUSE }, { name: 'one-source', title: 'One Source', folder: '/nonexistent' });
+          super({ documentParser: new MacOSDocumentParser(), eventKitHelper: '', home: '', env: {}, clock: globalThis, admission: new SemaphoreSlim(1), warehouse: process.env.WAREHOUSE }, { name: 'one-source', title: 'One Source', folder: '/nonexistent' });
         }
         sources() { return [new TwoNotesSource()]; }
       }

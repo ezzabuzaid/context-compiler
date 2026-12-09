@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import {
   Fixed,
@@ -73,6 +74,7 @@ function connector(
       env: {},
       documentParser,
       eventKitHelper: '',
+      admission: new SemaphoreSlim(1),
     },
     { name: contextCompiler.name, title: contextCompiler.title, folder },
   );
@@ -450,6 +452,7 @@ test('an import that keeps attachments, as setup does by default, makes the text
 
   await new Pipeline({
     clock: globalThis,
+    admission: new SemaphoreSlim(1),
     history,
     connections: [connection],
     derived,

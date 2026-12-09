@@ -1,3 +1,5 @@
+import { SemaphoreSlim } from '@zukhruf/async';
+
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
   ComputedDataset,
@@ -234,6 +236,8 @@ export default async function pipeline() {
   const definitions = new DefinitionsSource(storePath);
   return new Pipeline({
     clock: globalThis,
+    // One permit for each connection, so their passes run side by side.
+    admission: new SemaphoreSlim(2),
     history,
     connections: [
       new Connection({

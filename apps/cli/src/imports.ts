@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
 import {
   FlightFailedError,
@@ -177,6 +178,8 @@ export class Imports {
         connections: wiring.connections,
         history: new PostgresSyncHistory({ url: this.#warehouse }),
         clock: globalThis,
+        // A clear runs no pass, so it takes no permit.
+        admission: new SemaphoreSlim(1),
       }).clear();
     }
     settings.select(selections, { facts });

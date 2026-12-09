@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
 import { Postgres } from '@zukhruf/testing/postgres';
@@ -53,6 +54,7 @@ function connectorUnder(home: string, url: string): Connector {
       env: {},
       documentParser: new MacOSDocumentParser(),
       eventKitHelper: '',
+      admission: new SemaphoreSlim(1),
     },
     { name: contextCompiler.name, title: contextCompiler.title, folder },
   );
@@ -134,6 +136,7 @@ async function importWhatsApp(
   try {
     await new Pipeline({
       clock: globalThis,
+      admission: new SemaphoreSlim(1),
       history,
       connections: [connection],
       derived,

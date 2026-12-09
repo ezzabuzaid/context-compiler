@@ -3,6 +3,8 @@ import { homedir } from 'node:os';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { SemaphoreSlim } from '@zukhruf/async';
+
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 
 import { builtInConnectors } from './built-in-connectors.ts';
@@ -19,6 +21,7 @@ test('every connector folder loads as its connector for the host, and one that c
     // Loading a connector connects to no warehouse.
     warehouse: 'postgres://localhost/unused',
     clock: globalThis,
+    admission: new SemaphoreSlim(1),
     home: homedir(),
     env: process.env,
     documentParser: new MacOSDocumentParser(),
