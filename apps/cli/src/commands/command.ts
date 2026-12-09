@@ -1,3 +1,5 @@
+import { inspect } from 'node:util';
+
 import type { Command as Declaration } from 'commander';
 
 import type { Imports } from '../imports.ts';
@@ -54,6 +56,9 @@ export abstract class Command {
             `${interactive ? output.text() : json(output.data, 2)}\n`,
           );
       } catch (error) {
+        // The stack and every cause and suppressed error, so a crash of the
+        // background watch names the layer that threw in its log (#7613).
+        process.stderr.write(`${inspect(error, { depth: Infinity })}\n`);
         declaration.error(
           `error: ${Error.isError(error) ? error.message : String(error)}`,
         );
