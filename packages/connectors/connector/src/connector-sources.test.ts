@@ -327,15 +327,6 @@ test(
     );
     assert.deepEqual([pass?.state, pass?.failureType], ['partial', 'config']);
     assert.match(pass?.error ?? '', /Dia’s archive is behind access\./);
-    assert.equal(connector.failureType(denied), 'config');
-    assert.equal(
-      connector.failureType(new NotesDeniedError('Notes are denied.')),
-      'config',
-    );
-    assert.equal(
-      connector.failureType(new Error('The archive is corrupt.')),
-      'system',
-    );
   },
 );
 

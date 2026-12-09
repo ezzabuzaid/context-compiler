@@ -8,8 +8,6 @@ import { DataVersion } from '@zukhruf/sqlite-data-version';
 import { open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
-import type { FailureType } from '@eltjs/elt';
-
 import {
   type ConnectorFacts,
   type Selection,
@@ -31,7 +29,7 @@ const heartbeatMs = 1_000;
 const settingsTables = new SqliteDeclaration(
   [
     'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL)',
-    "CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failure_type TEXT NOT NULL CHECK (failure_type IN ('config', 'system')), failed_at TEXT NOT NULL)",
+    'CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failed_at TEXT NOT NULL)',
     'CREATE TABLE transcription (id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL)',
   ],
   { name: '@workspace/settings/settings' },
@@ -55,12 +53,11 @@ function importFolder(selection: Selection): string {
 }
 
 // Why a connector's import failed in a way its sync history in the warehouse
-// cannot record, and whose that is to fix: the import never connected, or the
-// history itself could not install or record.
+// cannot record: the import never connected, or the history itself could not
+// install or record.
 type ConnectionFailure = {
   error: string;
   failedAt: string;
-  failureType: FailureType;
 };
 
 // The reason a running import stops when the user removes its connector.
@@ -262,7 +259,7 @@ export class Settings implements Disposable {
   connectionFailure(selection: Selection): ConnectionFailure | undefined {
     const row = this.settings
       .prepare(
-        'SELECT error, failure_type, failed_at FROM connection_failures WHERE directory=?',
+        'SELECT error, failed_at FROM connection_failures WHERE directory=?',
       )
       .get(importFolder(selection));
     return row === undefined
@@ -270,20 +267,15 @@ export class Settings implements Disposable {
       : {
           error: String(row.error),
           failedAt: String(row.failed_at),
-          failureType: row.failure_type === 'config' ? 'config' : 'system',
         };
   }
 
-  saveConnectionFailure(
-    selection: Selection,
-    error: string,
-    failureType: FailureType,
-  ) {
+  saveConnectionFailure(selection: Selection, error: string) {
     this.settings
       .prepare(
-        "INSERT INTO connection_failures (directory, error, failure_type, failed_at) VALUES(?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(directory) DO UPDATE SET error=excluded.error, failure_type=excluded.failure_type, failed_at=excluded.failed_at",
+        "INSERT INTO connection_failures (directory, error, failed_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(directory) DO UPDATE SET error=excluded.error, failed_at=excluded.failed_at",
       )
-      .run(importFolder(selection), error, failureType);
+      .run(importFolder(selection), error);
   }
 
   clearConnectionFailure(selection: Selection) {

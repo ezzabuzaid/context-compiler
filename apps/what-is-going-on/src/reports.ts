@@ -8,7 +8,11 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 import { z } from 'zod';
 
 import { type Connection, DerivedDataset } from '@eltjs/elt';
-import { SQLiteDestination, type SQLiteTable } from '@eltjs/elt-sqlite';
+import {
+  SQLiteDestination,
+  type SQLiteTable,
+  sqliteFailureType,
+} from '@eltjs/elt-sqlite';
 
 import { articleText, score } from './decisions.ts';
 import model from './embedding-model.ts';
@@ -81,6 +85,12 @@ export class Reports extends DerivedDataset<SQLiteTable> {
     super();
     this.#path = options.path;
     this.#sources = options.sources;
+  }
+
+  // Reports writes its own SQLite file, so its errors are SQLite's: a busy
+  // file past the 30 s timeout heals, a model or embedding bug does not.
+  override failureType(error: unknown) {
+    return sqliteFailureType(error);
   }
 
   async refresh({

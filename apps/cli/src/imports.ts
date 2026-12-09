@@ -314,7 +314,6 @@ export class Imports {
           settings.saveConnectionFailure(
             selection,
             unloaded(selection.connector),
-            'system',
           );
         else
           keepCurrent(
@@ -382,7 +381,7 @@ export class Imports {
         throw new Error(`${name} is not set up; run: setup`);
       const connector = this.#loaded(name);
       if (connector === undefined) {
-        settings.saveConnectionFailure(selection, unloaded(name), 'system');
+        settings.saveConnectionFailure(selection, unloaded(name));
         unsynced = true;
       } else imports.push({ connector, selection });
     }

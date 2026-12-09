@@ -19,7 +19,6 @@ import {
   type DocumentParser,
   DocumentText,
   EscalatedFailure,
-  type FailureType,
   Pipeline,
   type PipelineClock,
   PipelineError,
@@ -206,16 +205,6 @@ export abstract class Connector {
 
   narrowsBy(kind: Choice['scope']): boolean {
     return this.choices.some(({ scope }) => scope === kind);
-  }
-
-  // Whose an error is to fix: the user's when any of this connector's sources
-  // says so, since only the source that threw it knows it.
-  failureType(error: unknown): FailureType {
-    return this.sources(this.defaultScope()).some(
-      (source) => source.failureType(error) === 'config',
-    )
-      ? 'config'
-      : 'system';
   }
 
   // What a selection of this connector covers, in a person's words.
@@ -477,7 +466,6 @@ export abstract class Connector {
       settings.saveConnectionFailure(
         selection,
         Error.isError(error) ? error.message : String(error),
-        this.failureType(error),
       );
       return { status: 'unconnected', error };
     }
@@ -514,7 +502,6 @@ export abstract class Connector {
       settings.saveConnectionFailure(
         selection,
         Error.isError(error) ? error.message : String(error),
-        this.failureType(error),
       );
       throw error;
     }

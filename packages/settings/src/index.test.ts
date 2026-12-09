@@ -119,7 +119,7 @@ test('a store moved to another folder still names its imports and their failures
   {
     using store = new Settings(before);
     store.select([notes], options);
-    store.saveConnectionFailure(notes, 'Notes could not be opened.', 'config');
+    store.saveConnectionFailure(notes, 'Notes could not be opened.');
   }
   renameSync(before, after);
 
