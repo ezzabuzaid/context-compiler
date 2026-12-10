@@ -4,7 +4,7 @@
   "type": "module",
   "devDependencies": {
     "@eltjs/sdk-web-product": "0.0.1",
-    "@zukhruf/async": "^0.8.428",
+    "@zukhruf/async": "^0.8.429",
     "robots-parser": "3.0.1",
     "zod": "4.6.5"
   }
