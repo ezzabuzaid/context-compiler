@@ -11,9 +11,9 @@
     "@workspace/connector-apple-mail": "0.0.1",
     "@workspace/model-calls": "0.0.1",
     "@workspace/quote-grounding": "0.0.1",
-    "@zukhruf/async": "^0.8.429",
-    "@zukhruf/shutdown": "^0.8.429",
-    "@zukhruf/snapshot-differential": "^0.8.429",
+    "@zukhruf/async": "^0.8.430",
+    "@zukhruf/shutdown": "^0.8.430",
+    "@zukhruf/snapshot-differential": "^0.8.430",
     "ai": "^7.0.177",
     "html-to-text": "10.0.1",
     "postgres": "^4.2.0",
@@ -23,8 +23,8 @@
     "@eltjs/source-apple-macos": "0.0.1",
     "@types/html-to-text": "9.0.4",
     "@workspace/connector-apple-messages": "0.0.1",
-    "@zukhruf/fs": "^0.8.429",
-    "@zukhruf/sqlite-open": "^0.8.429",
-    "@zukhruf/testing": "^0.8.429"
+    "@zukhruf/fs": "^0.8.430",
+    "@zukhruf/sqlite-open": "^0.8.430",
+    "@zukhruf/testing": "^0.8.430"
   }
 }
