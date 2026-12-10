@@ -110,6 +110,7 @@ export class ProgramOffers extends Rule<Page, typeof columns> {
   // Codex limit at four calls has been measured.
   override readonly batch = 1;
   override readonly concurrency = 4;
+  override readonly reads = ['articleUrl', 'title', 'textContent'];
 
   override read(
     row: LoadedRow,
@@ -127,6 +128,10 @@ export class ProgramOffers extends Rule<Page, typeof columns> {
 
   override async identity(): Promise<string> {
     return identity;
+  }
+
+  override fingerprint(): Promise<string> {
+    return this.identity();
   }
 
   override async compute(

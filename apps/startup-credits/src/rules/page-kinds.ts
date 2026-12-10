@@ -79,6 +79,7 @@ export class PageKinds extends Rule<string, typeof columns> {
   // requests at once with no refusal (2026-10-31).
   override readonly batch = 1;
   override readonly concurrency = 16;
+  override readonly reads = ['articleUrl', 'title', 'textContent'];
 
   override read(
     row: LoadedRow,
@@ -107,6 +108,10 @@ export class PageKinds extends Rule<string, typeof columns> {
   // reworded question labels every page again.
   override async identity(): Promise<string> {
     return ruleIdentity(modelId, pageKindQuestions, { digits: 16 });
+  }
+
+  override fingerprint(): Promise<string> {
+    return this.identity();
   }
 
   override async compute(

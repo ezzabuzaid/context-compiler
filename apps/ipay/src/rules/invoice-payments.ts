@@ -16,7 +16,7 @@ import { CallFailures } from '@workspace/model-calls/call-failures';
 import { ruleIdentity } from '@workspace/model-calls/rule-identity';
 import { ground } from '@workspace/quote-grounding';
 
-import { emailText } from './email-text.ts';
+import { emailColumns, emailText } from './email-text.ts';
 import model from './payment-model.ts';
 
 type Email = { readonly id: string; readonly text: string };
@@ -78,6 +78,7 @@ export class InvoicePayments extends Rule<Email, typeof columns> {
   // limits of a ChatGPT subscription, as startup-credits' offers do.
   override readonly batch = 1;
   override readonly concurrency = 4;
+  override readonly reads = ['id', ...emailColumns];
 
   override read(
     row: LoadedRow,
@@ -89,6 +90,10 @@ export class InvoicePayments extends Rule<Email, typeof columns> {
 
   override async identity(): Promise<string> {
     return identity;
+  }
+
+  override fingerprint(): Promise<string> {
+    return this.identity();
   }
 
   override async compute(

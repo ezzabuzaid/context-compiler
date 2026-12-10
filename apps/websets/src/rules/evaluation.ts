@@ -36,6 +36,14 @@ export const prompt = (instruction: string, { url, title, text }: Page) =>
 // Thinking counts toward maxOutputTokens, so the limit leaves room for it.
 export const settings = { maxOutputTokens: 16_000 } as const;
 
+// The columns of a row that readPage reads.
+export const pageColumns = [
+  'pair',
+  'articleUrl',
+  'title',
+  'textContent',
+] as const;
+
 // The pair of a row of judgment_inputs or field_inputs, and its page.
 export function readPage(
   row: LoadedRow,
@@ -92,6 +100,7 @@ export class Evaluation extends Rule<Judged, typeof columns> {
   // One page for each model call, four at once.
   override readonly batch = 1;
   override readonly concurrency = 4;
+  override readonly reads = [...pageColumns, 'criterion'];
 
   override read(row: LoadedRow) {
     const read = readPage(row);
@@ -111,6 +120,10 @@ export class Evaluation extends Rule<Judged, typeof columns> {
       schema: z.toJSONSchema(answerSchema),
       settings,
     });
+  }
+
+  override fingerprint(): Promise<string> {
+    return this.identity();
   }
 
   override async compute(

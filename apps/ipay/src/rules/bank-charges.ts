@@ -52,6 +52,7 @@ export class BankCharges extends Rule<Text, typeof columns> {
   // Reading a text takes microseconds: one call takes many.
   override readonly batch = 500;
   override readonly concurrency = 1;
+  override readonly reads = ['guid', 'text', 'date'];
 
   override read(
     row: LoadedRow,
@@ -66,6 +67,10 @@ export class BankCharges extends Rule<Text, typeof columns> {
 
   override async identity(): Promise<string> {
     return parser;
+  }
+
+  override fingerprint(): Promise<string> {
+    return this.identity();
   }
 
   override async compute(

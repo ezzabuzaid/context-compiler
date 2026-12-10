@@ -15,7 +15,7 @@ import { CallFailures } from '@workspace/model-calls/call-failures';
 import { ruleIdentity } from '@workspace/model-calls/rule-identity';
 
 import { openRouterDecisionModel } from './decision-model.ts';
-import { emailText } from './email-text.ts';
+import { emailColumns, emailText } from './email-text.ts';
 
 // The questions that screen each candidate email, each with one criterion
 // for each of its choices. Only an email whose kind is payment goes on to
@@ -110,6 +110,7 @@ export class PaymentKinds extends Rule<string, typeof columns> {
   // (2026-10-31).
   override readonly batch = 1;
   override readonly concurrency = 16;
+  override readonly reads = ['id', ...emailColumns];
 
   override read(
     row: LoadedRow,
@@ -123,6 +124,10 @@ export class PaymentKinds extends Rule<string, typeof columns> {
   // reworded question decides every email again.
   override async identity(): Promise<string> {
     return ruleIdentity(modelId, paymentQuestions, { digits: 16 });
+  }
+
+  override fingerprint(): Promise<string> {
+    return this.identity();
   }
 
   override async compute(

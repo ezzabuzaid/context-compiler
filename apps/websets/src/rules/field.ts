@@ -13,6 +13,7 @@ import { ground } from '@workspace/quote-grounding';
 import { callFailures } from '../call-failure.ts';
 import {
   type Page,
+  pageColumns,
   placeholder,
   prompt,
   readPage,
@@ -108,6 +109,12 @@ export class FieldValue extends Rule<Asked, typeof columns> {
   override readonly output = columns;
   override readonly batch = 1;
   override readonly concurrency = 4;
+  override readonly reads = [
+    ...pageColumns,
+    'description',
+    'format',
+    'options',
+  ];
 
   override read(row: LoadedRow) {
     const read = readPage(row);
@@ -131,6 +138,10 @@ export class FieldValue extends Rule<Asked, typeof columns> {
       }),
     );
     return ruleIdentity(model.modelId, { system, shapes, settings });
+  }
+
+  override fingerprint(): Promise<string> {
+    return this.identity();
   }
 
   override async compute(

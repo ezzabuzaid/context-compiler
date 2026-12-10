@@ -24,6 +24,15 @@ function bodyText(row: LoadedRow): string {
   });
 }
 
+// The columns of a row that emailText reads.
+export const emailColumns = [
+  'sender',
+  'subject',
+  'body_text',
+  'body_html',
+  'attachment_text',
+] as const;
+
 // The email as one text, as each model reads it: its sender and subject, its
 // body, and the text of each attachment, such as a PDF invoice.
 export function emailText(row: LoadedRow): string {
