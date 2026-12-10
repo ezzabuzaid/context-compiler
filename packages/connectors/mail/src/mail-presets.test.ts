@@ -607,13 +607,12 @@ test('mail_full_messages reads each message with both body formats, recipients, 
   ]);
 });
 
-test('a Mail import tries again within its retry bound while a message file changes, and its content status counts what it loaded', async (t) => {
+test('a Mail import whose run meets a message file Mail changes reads that file again, and its content status counts what it loaded', async (t) => {
   await using scratch = await new TemporaryFiles().directory('mail-retries-');
   const mailbox = mailHome(scratch.path);
   const timestamp = (seconds: number) => new Date(seconds * 1000);
   for (const [name, changes, malformed, expected] of [
     ['a file changes once', 1, false, ['partial', 'succeeded']],
-    ['a file keeps changing', 3, false, ['partial', 'partial', 'partial']],
     ['a malformed file', 0, true, ['partial']],
     [
       'a changing file alongside a malformed message',
@@ -622,107 +621,101 @@ test('a Mail import tries again within its retry bound while a message file chan
       ['partial', 'partial'],
     ],
   ] as const) {
-    await t.test(
-      `Mail import handles ${name} within its retry bound`,
-      async (subtest) => {
-        await using database = await warehouses.database({
-          signal: subtest.signal,
-        });
-        const connector = connectorUnder(
-          scratch.path,
-          database.connectionString,
+    await t.test(`Mail import handles ${name}`, async (subtest) => {
+      await using database = await warehouses.database({
+        signal: subtest.signal,
+      });
+      const connector = connectorUnder(scratch.path, database.connectionString);
+      {
+        using database = Settings.open(join(scratch.path, name));
+        Settings.declaration.apply(database, { rows: 'keep' });
+      }
+      using settings = new Settings(join(scratch.path, name));
+      const selection = {
+        connector: 'mail',
+        scope: {},
+        includeAttachments: false,
+      };
+      settings.select([selection], {
+        facts: () => connector,
+      });
+      const file = join(mailbox, 'UUID/Data/Messages/1.emlx');
+      const original = readFileSync(file);
+      const malformedFile = join(mailbox, 'UUID/Data/Messages/2.emlx');
+      const originalOther = readFileSync(malformedFile);
+      let attempts = 0;
+      if (malformed) writeFileSync(malformedFile, 'not an emlx');
+      // Each pass that starts is an attempt; the first ones change a
+      // message once its copy completed, so the run tries again. The
+      // channels also carry the passes of the tests that run beside it, so
+      // only those of this import, in its async context, count.
+      const own = new AsyncLocalStorage<true>();
+      const hear = (message: unknown) => {
+        if (own.getStore() !== true) return;
+        if (message instanceof PassStarted) attempts++;
+        if (
+          message instanceof CopyProgress &&
+          message.copy.from.name === 'messages' &&
+          message.status === 'complete' &&
+          attempts <= changes
+        )
+          writeFileSync(file, original);
+      };
+      using subscriptions = new DisposableStack();
+      for (const channel of [passChannels.start, passChannels.progress]) {
+        channel.subscribe(hear);
+        subscriptions.defer(() => channel.unsubscribe(hear));
+      }
+      try {
+        await own.run(true, () => connector.import(settings, selection));
+        assert.equal(attempts, expected.length);
+        assert.deepEqual(
+          (
+            await read(
+              database.connectionString,
+              'SELECT status FROM sync_attempts ORDER BY attempt_id',
+            )
+          ).rows.map(({ status }) => status),
+          expected,
         );
-        {
-          using database = Settings.open(join(scratch.path, name));
-          Settings.declaration.apply(database, { rows: 'keep' });
-        }
-        using settings = new Settings(join(scratch.path, name));
-        const selection = {
-          connector: 'mail',
-          scope: {},
-          includeAttachments: false,
-        };
-        settings.select([selection], {
-          facts: () => connector,
-        });
-        const file = join(mailbox, 'UUID/Data/Messages/1.emlx');
-        const original = readFileSync(file);
-        const malformedFile = join(mailbox, 'UUID/Data/Messages/2.emlx');
-        const originalOther = readFileSync(malformedFile);
-        let attempts = 0;
-        if (malformed) writeFileSync(malformedFile, 'not an emlx');
-        // Each pass that starts is an attempt; the first ones change a
-        // message once its copy completed, so the import tries again. The
-        // channels also carry the passes of the tests that run beside it, so
-        // only those of this import, in its async context, count.
-        const own = new AsyncLocalStorage<true>();
-        const hear = (message: unknown) => {
-          if (own.getStore() !== true) return;
-          if (message instanceof PassStarted) attempts++;
-          if (
-            message instanceof CopyProgress &&
-            message.copy.from.name === 'messages' &&
-            message.status === 'complete' &&
-            attempts <= changes
-          )
-            writeFileSync(file, original);
-        };
-        using subscriptions = new DisposableStack();
-        for (const channel of [passChannels.start, passChannels.progress]) {
-          channel.subscribe(hear);
-          subscriptions.defer(() => channel.unsubscribe(hear));
-        }
-        try {
-          await own.run(true, () => connector.import(settings, selection));
-          assert.equal(attempts, expected.length);
+        if (changes === 1 && !malformed) {
+          assert.equal(
+            (
+              await read(
+                database.connectionString,
+                'SELECT count(*)::int AS total FROM mail_messages',
+              )
+            ).rows[0]?.total,
+            4,
+          );
           assert.deepEqual(
             (
               await read(
                 database.connectionString,
-                'SELECT status FROM sync_attempts ORDER BY attempt_id',
-              )
-            ).rows.map(({ status }) => status),
-            expected,
-          );
-          if (changes === 1 && !malformed) {
-            assert.equal(
-              (
-                await read(
-                  database.connectionString,
-                  'SELECT count(*)::int AS total FROM mail_messages',
-                )
-              ).rows[0]?.total,
-              4,
-            );
-            assert.deepEqual(
-              (
-                await read(
-                  database.connectionString,
-                  `SELECT message_count::int AS message_count, latest_received_at,
+                `SELECT message_count::int AS message_count, latest_received_at,
                   missing_message_files::int AS missing_message_files,
                   missing_text_bodies::int AS missing_text_bodies,
                   attachment_count::int AS attachment_count,
                   unavailable_attachments::int AS unavailable_attachments
                 FROM mail_content_status`,
-                )
-              ).rows,
-              [
-                {
-                  message_count: 4,
-                  latest_received_at: timestamp(january + 240),
-                  missing_message_files: 1,
-                  missing_text_bodies: 1,
-                  attachment_count: 3,
-                  unavailable_attachments: 1,
-                },
-              ],
-            );
-          }
-        } finally {
-          writeFileSync(file, original);
-          writeFileSync(malformedFile, originalOther);
+              )
+            ).rows,
+            [
+              {
+                message_count: 4,
+                latest_received_at: timestamp(january + 240),
+                missing_message_files: 1,
+                missing_text_bodies: 1,
+                attachment_count: 3,
+                unavailable_attachments: 1,
+              },
+            ],
+          );
         }
-      },
-    );
+      } finally {
+        writeFileSync(file, original);
+        writeFileSync(malformedFile, originalOther);
+      }
+    });
   }
 });

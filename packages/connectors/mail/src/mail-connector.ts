@@ -1,6 +1,6 @@
 import type { PostgresDestination } from '@eltjs/elt-postgresql';
 import { AccountsStore, accountsStorePath } from '@eltjs/sdk-apple-accounts';
-import { MailChangingError, mailDirectory } from '@eltjs/sdk-apple-mail';
+import { mailDirectory } from '@eltjs/sdk-apple-mail';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import {
   AppleMailSource,
@@ -47,10 +47,6 @@ export default class MailConnector extends Connector {
 
   protected override derived(destination: PostgresDestination) {
     return [mailContentStatus(destination, (stream) => this.view(stream))];
-  }
-
-  protected override retryImport(error: unknown): boolean {
-    return error instanceof MailChangingError;
   }
 
   protected sources(scope: ImportScope) {

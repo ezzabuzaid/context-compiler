@@ -8,7 +8,6 @@ import {
   type Format,
   MemoryCheckpointStore,
 } from '@zukhruf/checkpoint';
-import pRetry from 'p-retry';
 
 import {
   type Catalog,
@@ -157,11 +156,6 @@ export abstract class Connector {
     _destination: PostgresDestination,
   ): readonly DerivedDataset<PostgresTable>[] {
     return [];
-  }
-
-  // Only the connector knows which upstream errors a fresh pass can recover.
-  protected retryImport(_error: unknown): boolean {
-    return false;
   }
 
   protected readonly host: ConnectorHost;
@@ -383,42 +377,28 @@ export abstract class Connector {
       async (pipeline, removal) => {
         const stopped =
           signal === undefined ? removal : AbortSignal.any([removal, signal]);
-        let completed = false;
-        await pRetry(
-          async () => {
-            try {
-              await pipeline.run({ signal: stopped });
-            } catch (error) {
-              if (error instanceof PipelineError)
-                await clearChanged(pipeline, error.results);
-              throw error;
-            }
-            completed = true;
-          },
-          {
-            retries: 2,
-            minTimeout: 250,
-            factor: 2,
-            signal: stopped,
-            // A copy cleared because its stream changed loads again in the
-            // next attempt.
-            shouldRetry: ({ error }) =>
+        try {
+          try {
+            await pipeline.run({ signal: stopped });
+          } catch (error) {
+            const streamChanged =
               error instanceof PipelineError &&
               error.errors.some(
-                (failure: unknown) =>
-                  failure instanceof StreamChangeError ||
-                  this.retryImport(failure),
-              ),
-          },
-        ).catch((error: unknown) => {
-          // A stop after the pass committed still leaves a successful import;
-          // it only stops the derived data catching up.
-          if (completed && stopped.aborted) return;
-          // p-retry normalizes non-Error throws; cancellation must preserve
-          // the caller's exact reason, including a string or other value.
+                (failure: unknown) => failure instanceof StreamChangeError,
+              );
+            if (!streamChanged) throw error;
+            // A cleared copy loads from the start, where its stream cannot
+            // differ from its checkpoint again.
+            await clearChanged(pipeline, error.results);
+            await pipeline.run({ signal: stopped });
+          }
+        } catch (error) {
+          // A stopped run can reject with what the stop cut short, such as a
+          // copy's failure; the caller gets its own reason, a string or any
+          // other value included.
           stopped.throwIfAborted();
           throw error;
-        });
+        }
       },
     );
   }
