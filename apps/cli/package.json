@@ -38,12 +38,12 @@
     "@workspace/connector-slack-desktop": "0.0.1",
     "@workspace/connector-whatsapp-desktop": "0.0.1",
     "@workspace/settings": "0.0.1",
-    "@zukhruf/async": "^0.8.424",
-    "@zukhruf/election": "^0.8.424",
-    "@zukhruf/launchd": "^0.8.424",
-    "@zukhruf/pool": "^0.8.424",
-    "@zukhruf/single-flight": "^0.8.424",
-    "@zukhruf/tcc": "^0.8.424",
+    "@zukhruf/async": "^0.8.428",
+    "@zukhruf/election": "^0.8.428",
+    "@zukhruf/launchd": "^0.8.428",
+    "@zukhruf/pool": "^0.8.428",
+    "@zukhruf/single-flight": "^0.8.428",
+    "@zukhruf/tcc": "^0.8.428",
     "commander": "15.0.0",
     "postgres": "^4.2.0"
   }
