@@ -1,10 +1,11 @@
 import type { SQLTagStore } from 'node:sqlite';
 
 import {
+  MemorySnapshotIndex,
   type SnapshotChange,
+  type SnapshotChanges,
   SnapshotDifferential,
   type SnapshotDifferentialOptions,
-  type SnapshotState,
 } from '@zukhruf/snapshot-differential';
 
 // Rows of a table that the first pass makes, and none before it.
@@ -21,7 +22,7 @@ export function rows(read: () => Record<string, unknown>[]) {
 // A record that is new, or a record whose key the alert read before with
 // other values.
 export type Change<Data> = Extract<
-  SnapshotChange<Data, SnapshotState>,
+  SnapshotChange<Data, SnapshotChanges>,
   { readonly type: 'insert' | 'update' }
 >;
 
@@ -32,9 +33,9 @@ export type Change<Data> = Extract<
 // again and it loses nothing.
 export abstract class Alert<Data extends Record<string, unknown>> {
   readonly #differential: SnapshotDifferential<Data>;
-  // Compares records with what the alert read at the commit before; the
-  // first scan compares with nothing, which the differential reads as null.
-  #diff = (records: readonly Data[]) => this.#differential.diff(records, null);
+  // What the alert read at the commit before; empty before the first scan. A
+  // diff that does not finish leaves it as it was.
+  readonly #index = new MemorySnapshotIndex();
 
   constructor(options: SnapshotDifferentialOptions<Data>) {
     this.#differential = new SnapshotDifferential(options);
@@ -50,11 +51,9 @@ export abstract class Alert<Data extends Record<string, unknown>> {
   }
 
   async *lines(sql: SQLTagStore): AsyncGenerator<string> {
-    for await (const change of this.#diff(this.records(sql))) {
-      if (change.type === 'state') {
-        const { state } = change;
-        this.#diff = (records) => this.#differential.diff(records, state);
-      } else if (change.type !== 'delete') {
+    const changes = this.#differential.diff(this.records(sql), this.#index);
+    for await (const change of changes) {
+      if (change.type === 'insert' || change.type === 'update') {
         const line = this.line(change);
         if (line !== null) yield line;
       }
