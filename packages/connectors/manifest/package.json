@@ -39,6 +39,6 @@
     "@workspace/connector-whatsapp-desktop": "0.0.1",
     "@eltjs/sdk-apple-eventkit": "0.0.1",
     "@eltjs/source-apple-macos": "0.0.1",
-    "@zukhruf/async": "^0.8.430"
+    "@zukhruf/async": "^0.8.431"
   }
 }
