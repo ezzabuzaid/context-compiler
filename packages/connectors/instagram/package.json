@@ -17,10 +17,10 @@
     "@eltjs/elt": "*",
     "@eltjs/elt-postgresql": "*",
     "@eltjs/sdk-chromium-cookies": "0.0.1",
-    "@zukhruf/async": "^0.8.437",
-    "@zukhruf/fs": "^0.8.437",
-    "@zukhruf/pool": "^0.8.437",
-    "@zukhruf/testing": "^0.8.437",
+    "@zukhruf/async": "^0.8.452",
+    "@zukhruf/fs": "^0.8.452",
+    "@zukhruf/pool": "^0.8.452",
+    "@zukhruf/testing": "^0.8.452",
     "msw": "^3.0.3",
     "postgres": "^4.2.0"
   }
