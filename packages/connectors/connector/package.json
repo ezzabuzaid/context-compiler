@@ -25,13 +25,13 @@
     "@eltjs/source-apple-macos": "0.0.1",
     "@eltjs/transcription-local": "0.0.1",
     "@workspace/settings": "0.0.1",
-    "@zukhruf/async": "^0.8.452",
-    "@zukhruf/checkpoint": "^0.8.452",
-    "@zukhruf/pool": "^0.8.452"
+    "@zukhruf/async": "^0.8.473",
+    "@zukhruf/checkpoint": "^0.8.473",
+    "@zukhruf/pool": "^0.8.473"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.452",
-    "@zukhruf/testing": "^0.8.452",
+    "@zukhruf/fs": "^0.8.473",
+    "@zukhruf/testing": "^0.8.473",
     "ai": "^7.0.177",
     "postgres": "^4.2.0"
   }
