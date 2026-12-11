@@ -6,9 +6,9 @@ import {
 
 import {
   type LoadedRow,
-  Rule,
   type RuleResult,
   type RuleValues,
+  UniformRule,
 } from '@eltjs/elt';
 import { CallFailures } from '@workspace/model-calls/call-failures';
 import { ruleIdentity } from '@workspace/model-calls/rule-identity';
@@ -67,7 +67,11 @@ const columns = {
 
 // The kind of each stored page, labelled by Jev: the app reads offers only
 // from the pages labelled program.
-export class PageKinds extends Rule<string, typeof columns> {
+export class PageKinds extends UniformRule<
+  string,
+  typeof columns,
+  readonly ['articleUrl', 'title', 'textContent']
+> {
   readonly #model = openRouterDecisionModel(modelId);
 
   override readonly key = {
@@ -79,10 +83,10 @@ export class PageKinds extends Rule<string, typeof columns> {
   // requests at once with no refusal (2026-10-31).
   override readonly batch = 1;
   override readonly concurrency = 16;
-  override readonly reads = ['articleUrl', 'title', 'textContent'];
+  override readonly reads = ['articleUrl', 'title', 'textContent'] as const;
 
   override read(
-    row: LoadedRow,
+    row: LoadedRow<'articleUrl' | 'title' | 'textContent'>,
   ): { readonly key: string; readonly input: string } | null {
     const { articleUrl, title, textContent } = row;
     return typeof articleUrl === 'string' && typeof textContent === 'string'
@@ -106,12 +110,8 @@ export class PageKinds extends Rule<string, typeof columns> {
 
   // The model and the question make every label, so a new model or a
   // reworded question labels every page again.
-  override async identity(): Promise<string> {
+  override async madeBy(): Promise<string> {
     return ruleIdentity(modelId, pageKindQuestions, { digits: 16 });
-  }
-
-  override fingerprint(): Promise<string> {
-    return this.identity();
   }
 
   override async compute(

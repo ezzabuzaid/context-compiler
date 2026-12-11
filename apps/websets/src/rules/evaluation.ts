@@ -3,9 +3,9 @@ import { z } from 'zod';
 
 import {
   type LoadedRow,
-  Rule,
   type RuleResult,
   type RuleValues,
+  UniformRule,
 } from '@eltjs/elt';
 import { ruleIdentity } from '@workspace/model-calls/rule-identity';
 import { ground } from '@workspace/quote-grounding';
@@ -44,9 +44,11 @@ export const pageColumns = [
   'textContent',
 ] as const;
 
+type PageColumn = (typeof pageColumns)[number];
+
 // The pair of a row of judgment_inputs or field_inputs, and its page.
 export function readPage(
-  row: LoadedRow,
+  row: LoadedRow<PageColumn>,
 ): { readonly pair: string; readonly page: Page } | null {
   const { pair, articleUrl, title, textContent } = row;
   return typeof pair === 'string' &&
@@ -90,7 +92,11 @@ const columns = {
 // that two datasets share is judged once. The quote stays only when it is in
 // the page text, so an invented sentence is never the evidence of an
 // evaluation.
-export class Evaluation extends Rule<Judged, typeof columns> {
+export class Evaluation extends UniformRule<
+  Judged,
+  typeof columns,
+  readonly [...typeof pageColumns, 'criterion']
+> {
   override readonly key = {
     name: 'pair',
     description:
@@ -100,9 +106,9 @@ export class Evaluation extends Rule<Judged, typeof columns> {
   // One page for each model call, four at once.
   override readonly batch = 1;
   override readonly concurrency = 4;
-  override readonly reads = [...pageColumns, 'criterion'];
+  override readonly reads = [...pageColumns, 'criterion'] as const;
 
-  override read(row: LoadedRow) {
+  override read(row: LoadedRow<PageColumn | 'criterion'>) {
     const read = readPage(row);
     const { criterion } = row;
     return read === null || typeof criterion !== 'string'
@@ -113,17 +119,13 @@ export class Evaluation extends Rule<Judged, typeof columns> {
   // The model and everything that it reads besides the page and the
   // criterion, so a changed prompt, schema or setting judges every page
   // again; a changed page or criterion is a changed input.
-  override async identity(): Promise<string> {
+  override async madeBy(): Promise<string> {
     return ruleIdentity(model.modelId, {
       system,
       prompt: prompt('Criterion: {criterion}', placeholder),
       schema: z.toJSONSchema(answerSchema),
       settings,
     });
-  }
-
-  override fingerprint(): Promise<string> {
-    return this.identity();
   }
 
   override async compute(

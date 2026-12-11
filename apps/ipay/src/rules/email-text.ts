@@ -8,7 +8,7 @@ const strings = (value: unknown): string[] =>
     : [];
 
 // The email's plain text, or its HTML as text when it has none.
-function bodyText(row: LoadedRow): string {
+function bodyText(row: LoadedRow<EmailColumn>): string {
   const { body_text, body_html } = row;
   if (typeof body_text === 'string') return body_text;
   if (typeof body_html !== 'string') return '';
@@ -33,9 +33,11 @@ export const emailColumns = [
   'attachment_text',
 ] as const;
 
+export type EmailColumn = (typeof emailColumns)[number];
+
 // The email as one text, as each model reads it: its sender and subject, its
 // body, and the text of each attachment, such as a PDF invoice.
-export function emailText(row: LoadedRow): string {
+export function emailText(row: LoadedRow<EmailColumn>): string {
   const { sender, subject, attachment_text } = row;
   return [
     `From: ${typeof sender === 'string' ? sender : ''}`,

@@ -7,15 +7,15 @@ import {
 
 import {
   type LoadedRow,
-  Rule,
   type RuleResult,
   type RuleValues,
+  UniformRule,
 } from '@eltjs/elt';
 import { CallFailures } from '@workspace/model-calls/call-failures';
 import { ruleIdentity } from '@workspace/model-calls/rule-identity';
 
 import { openRouterDecisionModel } from './decision-model.ts';
-import { emailColumns, emailText } from './email-text.ts';
+import { type EmailColumn, emailColumns, emailText } from './email-text.ts';
 
 // The questions that screen each candidate email, each with one criterion
 // for each of its choices. Only an email whose kind is payment goes on to
@@ -97,7 +97,11 @@ const columns = {
 
 // What each candidate email says about the user's money, as Jev decides it:
 // ipay reads payments only from the emails decided payment.
-export class PaymentKinds extends Rule<string, typeof columns> {
+export class PaymentKinds extends UniformRule<
+  string,
+  typeof columns,
+  readonly ['id', ...typeof emailColumns]
+> {
   readonly #model = openRouterDecisionModel(modelId);
 
   override readonly key = {
@@ -110,10 +114,10 @@ export class PaymentKinds extends Rule<string, typeof columns> {
   // (2026-10-31).
   override readonly batch = 1;
   override readonly concurrency = 16;
-  override readonly reads = ['id', ...emailColumns];
+  override readonly reads = ['id', ...emailColumns] as const;
 
   override read(
-    row: LoadedRow,
+    row: LoadedRow<'id' | EmailColumn>,
   ): { readonly key: string; readonly input: string } | null {
     return typeof row.id === 'string'
       ? { key: row.id, input: emailText(row) }
@@ -122,12 +126,8 @@ export class PaymentKinds extends Rule<string, typeof columns> {
 
   // The model and the questions make every decision, so a new model or a
   // reworded question decides every email again.
-  override async identity(): Promise<string> {
+  override async madeBy(): Promise<string> {
     return ruleIdentity(modelId, paymentQuestions, { digits: 16 });
-  }
-
-  override fingerprint(): Promise<string> {
-    return this.identity();
   }
 
   override async compute(

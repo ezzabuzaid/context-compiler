@@ -3,9 +3,9 @@ import { z } from 'zod';
 
 import {
   type LoadedRow,
-  Rule,
   type RuleResult,
   type RuleValues,
+  UniformRule,
 } from '@eltjs/elt';
 import { ruleIdentity } from '@workspace/model-calls/rule-identity';
 import { ground } from '@workspace/quote-grounding';
@@ -97,10 +97,18 @@ const columns = {
   },
 } as const;
 
+// The columns of a row that FieldValue reads: the page and the field.
+type FieldReads = readonly [
+  ...typeof pageColumns,
+  'description',
+  'format',
+  'options',
+];
+
 // A field of a page that meets every criterion, as GPT-6-Luna reads the
 // page. Each page and field is one input, whatever the datasets that read
 // it. The quote stays only when it is in the page text.
-export class FieldValue extends Rule<Asked, typeof columns> {
+export class FieldValue extends UniformRule<Asked, typeof columns, FieldReads> {
   override readonly key = {
     name: 'pair',
     description:
@@ -114,9 +122,9 @@ export class FieldValue extends Rule<Asked, typeof columns> {
     'description',
     'format',
     'options',
-  ];
+  ] as const;
 
-  override read(row: LoadedRow) {
+  override read(row: LoadedRow<FieldReads[number]>) {
     const read = readPage(row);
     const field = fieldSchema.safeParse(row);
     return read === null || !field.success
@@ -126,7 +134,7 @@ export class FieldValue extends Rule<Asked, typeof columns> {
 
   // The model and everything that it reads besides the page and the field:
   // the prompt and the schema of each format.
-  override async identity(): Promise<string> {
+  override async madeBy(): Promise<string> {
     const asked = (format: Field['format']): Field =>
       format === 'options'
         ? { description: '{description}', format, options: ['{option}'] }
@@ -138,10 +146,6 @@ export class FieldValue extends Rule<Asked, typeof columns> {
       }),
     );
     return ruleIdentity(model.modelId, { system, shapes, settings });
-  }
-
-  override fingerprint(): Promise<string> {
-    return this.identity();
   }
 
   override async compute(

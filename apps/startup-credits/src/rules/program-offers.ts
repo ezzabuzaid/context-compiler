@@ -9,9 +9,9 @@ import { z } from 'zod';
 
 import {
   type LoadedRow,
-  Rule,
   type RuleResult,
   type RuleValues,
+  UniformRule,
 } from '@eltjs/elt';
 import { CallFailures } from '@workspace/model-calls/call-failures';
 import { ruleIdentity } from '@workspace/model-calls/rule-identity';
@@ -98,7 +98,11 @@ const columns = {
 // The offers that each stored program page states, as GPT-6-Luna reads
 // them. An offer stays only when its quote is in the page text, so an
 // invented quote or an echo of the prompt is never an offer.
-export class ProgramOffers extends Rule<Page, typeof columns> {
+export class ProgramOffers extends UniformRule<
+  Page,
+  typeof columns,
+  readonly ['articleUrl', 'title', 'textContent']
+> {
   override readonly key = {
     name: 'articleUrl',
     description: 'The article URL of the page that states the offers.',
@@ -110,10 +114,10 @@ export class ProgramOffers extends Rule<Page, typeof columns> {
   // Codex limit at four calls has been measured.
   override readonly batch = 1;
   override readonly concurrency = 4;
-  override readonly reads = ['articleUrl', 'title', 'textContent'];
+  override readonly reads = ['articleUrl', 'title', 'textContent'] as const;
 
   override read(
-    row: LoadedRow,
+    row: LoadedRow<'articleUrl' | 'title' | 'textContent'>,
   ): { readonly key: string; readonly input: Page } | null {
     const { articleUrl, title, textContent } = row;
     return typeof articleUrl === 'string' &&
@@ -126,12 +130,8 @@ export class ProgramOffers extends Rule<Page, typeof columns> {
       : null;
   }
 
-  override async identity(): Promise<string> {
+  override async madeBy(): Promise<string> {
     return identity;
-  }
-
-  override fingerprint(): Promise<string> {
-    return this.identity();
   }
 
   override async compute(

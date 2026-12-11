@@ -1,8 +1,8 @@
 import {
   type LoadedRow,
-  Rule,
   type RuleResult,
   type RuleValues,
+  UniformRule,
 } from '@eltjs/elt';
 
 import { movement, parser } from './arab-bank-sms.ts';
@@ -43,7 +43,11 @@ const columns = {
 } as const;
 
 // The movement of the user's money that each of the bank's texts tells of.
-export class BankCharges extends Rule<Text, typeof columns> {
+export class BankCharges extends UniformRule<
+  Text,
+  typeof columns,
+  readonly ['guid', 'text', 'date']
+> {
   override readonly key = {
     name: 'guid',
     description: 'The GUID of the bank text the movement is read from.',
@@ -52,10 +56,10 @@ export class BankCharges extends Rule<Text, typeof columns> {
   // Reading a text takes microseconds: one call takes many.
   override readonly batch = 500;
   override readonly concurrency = 1;
-  override readonly reads = ['guid', 'text', 'date'];
+  override readonly reads = ['guid', 'text', 'date'] as const;
 
   override read(
-    row: LoadedRow,
+    row: LoadedRow<'guid' | 'text' | 'date'>,
   ): { readonly key: string; readonly input: Text } | null {
     const { guid, text, date } = row;
     return typeof guid === 'string' &&
@@ -65,12 +69,8 @@ export class BankCharges extends Rule<Text, typeof columns> {
       : null;
   }
 
-  override async identity(): Promise<string> {
+  override async madeBy(): Promise<string> {
     return parser;
-  }
-
-  override fingerprint(): Promise<string> {
-    return this.identity();
   }
 
   override async compute(

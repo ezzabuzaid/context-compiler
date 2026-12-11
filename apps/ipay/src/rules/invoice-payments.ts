@@ -8,15 +8,15 @@ import { z } from 'zod';
 
 import {
   type LoadedRow,
-  Rule,
   type RuleResult,
   type RuleValues,
+  UniformRule,
 } from '@eltjs/elt';
 import { CallFailures } from '@workspace/model-calls/call-failures';
 import { ruleIdentity } from '@workspace/model-calls/rule-identity';
 import { ground } from '@workspace/quote-grounding';
 
-import { emailColumns, emailText } from './email-text.ts';
+import { type EmailColumn, emailColumns, emailText } from './email-text.ts';
 import model from './payment-model.ts';
 
 type Email = { readonly id: string; readonly text: string };
@@ -67,7 +67,11 @@ const columns = {
 // The payments that each email Jev decided payment confirms, as GPT-6-Luna
 // reads them. A payment stays only when its quote is in the email, so an
 // invented amount is never a payment.
-export class InvoicePayments extends Rule<Email, typeof columns> {
+export class InvoicePayments extends UniformRule<
+  Email,
+  typeof columns,
+  readonly ['id', ...typeof emailColumns]
+> {
   override readonly key = {
     name: 'id',
     description:
@@ -78,22 +82,18 @@ export class InvoicePayments extends Rule<Email, typeof columns> {
   // limits of a ChatGPT subscription, as startup-credits' offers do.
   override readonly batch = 1;
   override readonly concurrency = 4;
-  override readonly reads = ['id', ...emailColumns];
+  override readonly reads = ['id', ...emailColumns] as const;
 
   override read(
-    row: LoadedRow,
+    row: LoadedRow<'id' | EmailColumn>,
   ): { readonly key: string; readonly input: Email } | null {
     return typeof row.id === 'string'
       ? { key: row.id, input: { id: row.id, text: emailText(row) } }
       : null;
   }
 
-  override async identity(): Promise<string> {
+  override async madeBy(): Promise<string> {
     return identity;
-  }
-
-  override fingerprint(): Promise<string> {
-    return this.identity();
   }
 
   override async compute(
