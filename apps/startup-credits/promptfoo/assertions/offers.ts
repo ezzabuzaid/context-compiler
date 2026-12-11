@@ -158,6 +158,7 @@ class FalseAlarmsByReason extends Grouped<Comparison, Share> {
 }
 
 const share: Scorer<Share> = {
+  higherIsBetter: true,
   score: ({ part, whole }) => new Ratio(part, whole),
 };
 
