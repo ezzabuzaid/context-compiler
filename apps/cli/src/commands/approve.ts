@@ -16,7 +16,7 @@ import { Command, type Output } from './command.ts';
 
 // Approves one of the user's connector folders as its files are now, so the
 // app loads it with its privacy access. macOS asks the user to authenticate
-// first. A later change to any of its files needs a new approval.
+// first. A later change to a module it loads, or a new one, needs a new approval.
 export class ApproveCommand extends Command {
   readonly name = 'approve';
   readonly summary =

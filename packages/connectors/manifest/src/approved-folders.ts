@@ -10,7 +10,9 @@ import { UserFolders } from './user-folders.ts';
 // The user's connectors as an app that holds privacy access loads them: a
 // connector's code runs with that access, so another program of the user
 // must not be able to add or change one (#8029). A folder loads only when the
-// user approved it, by its name, and only its files as they were approved.
+// user approved it, by its name, and each module it loads, and its package.json,
+// only as approved. A file that no module loads, such as a preset, does not
+// run, so it is not checked.
 export class ApprovedFolders extends UserFolders {
   readonly #approvals: ReadonlyMap<string, string>;
   readonly #locks: string;
