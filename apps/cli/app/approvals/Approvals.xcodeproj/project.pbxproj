@@ -1,0 +1,24 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+		A1000000000000000000000A /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000B /* main.swift */; };
+		A1000000000000000000000B /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		A1000000000000000000000C /* Context Compiler Approvals.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Context Compiler Approvals.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000000000000000000000D /* Approvals.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Approvals.entitlements; sourceTree = "<group>"; };
+		A10000000000000000000010 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( A1000000000000000000000A /* main.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A10000000000000000000011 = {isa = PBXGroup; children = ( A10000000000000000000012 /* Approvals */, A10000000000000000000013 /* Products */, ); sourceTree = "<group>"; };
+		A10000000000000000000012 /* Approvals */ = {isa = PBXGroup; children = ( A1000000000000000000000B /* main.swift */, A1000000000000000000000D /* Approvals.entitlements */, ); path = Approvals; sourceTree = "<group>"; };
+		A10000000000000000000013 /* Products */ = {isa = PBXGroup; children = ( A1000000000000000000000C /* Context Compiler Approvals.app */, ); name = Products; sourceTree = "<group>"; };
+		A10000000000000000000014 /* Approvals */ = {isa = PBXNativeTarget; buildConfigurationList = A10000000000000000000018; buildPhases = ( A10000000000000000000010 /* Sources */, ); buildRules = ( ); dependencies = ( ); name = Approvals; productName = "Context Compiler Approvals"; productReference = A1000000000000000000000C /* Context Compiler Approvals.app */; productType = "com.apple.product-type.application"; };
+		A10000000000000000000015 /* Project object */ = {isa = PBXProject; attributes = { LastUpgradeCheck = 2600; TargetAttributes = { A10000000000000000000014 = { CreatedOnToolsVersion = 26.0; }; }; }; buildConfigurationList = A10000000000000000000017; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = ( en, Base, ); mainGroup = A10000000000000000000011; productRefGroup = A10000000000000000000013 /* Products */; projectDirPath = ""; projectRoot = ""; targets = ( A10000000000000000000014 /* Approvals */, ); };
+		A10000000000000000000019 /* Release */ = {isa = XCBuildConfiguration; buildSettings = { SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 26.0; SWIFT_VERSION = 6.0; SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor; ALWAYS_SEARCH_USER_PATHS = NO; }; name = Release; };
+		A1000000000000000000001A /* Release */ = {isa = XCBuildConfiguration; buildSettings = { CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = WM5KTF36L4; CODE_SIGN_ENTITLEMENTS = Approvals/Approvals.entitlements; ENABLE_HARDENED_RUNTIME = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_LSUIElement = YES; INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools"; PRODUCT_BUNDLE_IDENTIFIER = com.ezzabuzaid.context-compiler.approvals; PRODUCT_NAME = "Context Compiler Approvals"; MARKETING_VERSION = 0.0.1; CURRENT_PROJECT_VERSION = 1; }; name = Release; };
+		A10000000000000000000017 = {isa = XCConfigurationList; buildConfigurations = ( A10000000000000000000019 /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A10000000000000000000018 = {isa = XCConfigurationList; buildConfigurations = ( A1000000000000000000001A /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = A10000000000000000000015 /* Project object */;
+}

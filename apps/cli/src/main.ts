@@ -14,12 +14,12 @@ import {
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
 import { provideHostModules } from '@workspace/connector-manifest/host-modules';
-import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import { Settings } from '@workspace/settings';
 
 import { AppInstallation } from './app-installation.ts';
 import { BackgroundWatch } from './background-watch.ts';
 import { CheckoutInstallation } from './checkout-installation.ts';
+import { ApproveCommand } from './commands/approve.ts';
 import { OptionsCommand } from './commands/options.ts';
 import { SetupCommand } from './commands/setup.ts';
 import { StatusCommand } from './commands/status.ts';
@@ -99,9 +99,10 @@ if (transcriptionModel !== undefined)
     );
 
 const background = new BackgroundWatch(directory, installation);
-const { connectors, broken } = await new Connectors(builtInConnectors, [
-  userConnectors,
-]).load(
+const { connectors, broken } = await new Connectors(
+  builtInConnectors,
+  await installation.userFolders(),
+).load(
   new TerminalHost(
     () => parsing.parser,
     warehouse,
@@ -125,6 +126,10 @@ for (const command of [
   new OptionsCommand(imports),
   new SyncCommand(imports),
   new StatusCommand(imports),
+  // Only the app gates the user's connectors on an approval.
+  ...(installation instanceof AppInstallation
+    ? [new ApproveCommand(imports, installation.approvals)]
+    : []),
 ])
   command.attach(program);
 await program.parseAsync([...operands, ...unknown], { from: 'user' });

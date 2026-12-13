@@ -7,3 +7,9 @@ export const userConnectors = join(
   homedir(),
   'Library/Application Support/Context Compiler/Connectors',
 );
+
+// Where the lock of each approved user connector is, as <folder name>.json.
+export const userConnectorLocks = join(
+  homedir(),
+  'Library/Application Support/Context Compiler/Connector Locks',
+);

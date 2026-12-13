@@ -9,14 +9,18 @@ import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-pa
 
 import { builtInConnectors } from './built-in-connectors.ts';
 import { Connectors } from './connectors.ts';
+import { OpenFolders } from './open-folders.ts';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 
 test('every connector folder loads as its connector for the host, and one that cannot load is reported by its title while the rest still load', async () => {
-  const { connectors, broken } = await new Connectors(builtInConnectors, [
-    fixtures,
-    fileURLToPath(new URL('./missing/', import.meta.url)),
-  ]).load({
+  const { connectors, broken } = await new Connectors(
+    builtInConnectors,
+    new OpenFolders([
+      fixtures,
+      fileURLToPath(new URL('./missing/', import.meta.url)),
+    ]),
+  ).load({
     // Loading a connector connects to no warehouse.
     warehouse: 'postgres://localhost/unused',
     clock: globalThis,

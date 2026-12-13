@@ -3,6 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@zukhruf/tcc';
 
 import type { HostModule } from '@workspace/connector-manifest/host-modules';
+import { OpenFolders } from '@workspace/connector-manifest/open-folders';
+import { userConnectors } from '@workspace/connector-manifest/user-connectors';
+import type { UserFolders } from '@workspace/connector-manifest/user-folders';
 
 import { type Helper, Installation, type Job } from './installation.ts';
 
@@ -35,5 +38,9 @@ export class CheckoutInstallation extends Installation {
 
   hostModule({ specifier }: HostModule): string {
     return import.meta.resolve(specifier);
+  }
+
+  async userFolders(): Promise<UserFolders> {
+    return new OpenFolders([userConnectors]);
   }
 }

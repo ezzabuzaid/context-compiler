@@ -1,6 +1,7 @@
 import type { Client } from '@zukhruf/tcc';
 
 import type { HostModule } from '@workspace/connector-manifest/host-modules';
+import type { UserFolders } from '@workspace/connector-manifest/user-folders';
 
 // The programs this CLI starts beside itself.
 export type Helper = 'vision-worker' | 'transcribe-local' | 'eventkit-helper';
@@ -26,4 +27,7 @@ export abstract class Installation {
 
   // The URL a connector's import of a host module resolves to.
   abstract hostModule(module: HostModule): string;
+
+  // How this installation admits the user's own connectors.
+  abstract userFolders(): Promise<UserFolders>;
 }

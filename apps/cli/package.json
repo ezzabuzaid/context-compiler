@@ -45,7 +45,8 @@
     "@zukhruf/single-flight": "^0.8.477",
     "@zukhruf/tcc": "^0.8.477",
     "commander": "15.0.0",
-    "postgres": "^4.2.0"
+    "postgres": "^4.2.0",
+    "zod": "4.6.5"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

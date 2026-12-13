@@ -80,13 +80,23 @@ export class ConnectorManifest {
       if (isMissing(error)) return undefined;
       throw error;
     }
-    const json = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
-    if (!('contextCompiler' in json)) return undefined;
-    return new ConnectorManifest(folder, manifestSchema.parse(json), (path) => {
+    return ConnectorManifest.parse(folder, text, (path) => {
       const url = pathToFileURL(path);
       url.searchParams.set('modified', String(statSync(path).mtimeMs));
       return import(url.href);
     });
+  }
+
+  // The manifest in the text of a folder's package.json, whose entry load
+  // imports; undefined when it declares no connector.
+  static parse(
+    folder: string,
+    text: string,
+    load: (entry: string) => Promise<{ default?: unknown }>,
+  ): ConnectorManifest | undefined {
+    const json = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
+    if (!('contextCompiler' in json)) return undefined;
+    return new ConnectorManifest(folder, manifestSchema.parse(json), load);
   }
 
   // A built-in connector's manifest. Its entry is imported by package name,

@@ -279,6 +279,50 @@ for (const [source, file] of named)
 const lib = join(contents, 'Resources/lib', `darwin-${process.arch}`);
 await cp(libraries[0] ?? '', lib, { recursive: true });
 
+// The approvals helper keeps the user's approvals of connectors in a keychain
+// access group. macOS lets a program use that entitlement only with a
+// provisioning profile, so xcodebuild gets the profile and signs the helper
+// with it. The build does not sign the helper again: codesign without --deep
+// keeps the signature of a nested app.
+const approvals = join(project, 'app/approvals');
+const archive = join(out, 'approvals/Approvals.xcarchive');
+const exported = join(out, 'approvals/export');
+await run('xcodebuild', [
+  'archive',
+  '-project',
+  join(approvals, 'Approvals.xcodeproj'),
+  '-scheme',
+  'Approvals',
+  '-configuration',
+  'Release',
+  '-destination',
+  'generic/platform=macOS',
+  '-archivePath',
+  archive,
+  '-derivedDataPath',
+  join(out, 'approvals/derived-data'),
+  '-allowProvisioningUpdates',
+  '-quiet',
+]);
+await run('xcodebuild', [
+  '-exportArchive',
+  '-archivePath',
+  archive,
+  '-exportPath',
+  exported,
+  '-exportOptionsPlist',
+  join(approvals, 'ExportOptions.plist'),
+  '-allowProvisioningUpdates',
+]);
+const approvalsApp = 'Context Compiler Approvals.app';
+await cp(
+  join(exported, approvalsApp),
+  join(contents, 'Helpers', approvalsApp),
+  {
+    recursive: true,
+  },
+);
+
 await writeFile(
   join(contents, 'Info.plist'),
   plist({
