@@ -1,6 +1,7 @@
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { isSea } from 'node:sea';
 
 import { Command as Program } from 'commander';
 import postgres from 'postgres';
@@ -16,7 +17,9 @@ import { provideHostModules } from '@workspace/connector-manifest/host-modules';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import { Settings } from '@workspace/settings';
 
+import { AppInstallation } from './app-installation.ts';
 import { BackgroundWatch } from './background-watch.ts';
+import { CheckoutInstallation } from './checkout-installation.ts';
 import { OptionsCommand } from './commands/options.ts';
 import { SetupCommand } from './commands/setup.ts';
 import { StatusCommand } from './commands/status.ts';
@@ -34,8 +37,14 @@ if (process.platform !== 'darwin')
 // RFC 8305 allows such an attempt 2 seconds at most.
 setDefaultAutoSelectFamilyAttemptTimeout(2_000);
 
+// Context Compiler.app embeds this CLI in a Node single executable; a
+// checkout runs it with node.
+const installation = isSea()
+  ? new AppInstallation()
+  : new CheckoutInstallation(import.meta.filename);
+
 // The user's own connectors import elt and Connector from this CLI's copies.
-provideHostModules(({ specifier }) => import.meta.resolve(specifier));
+provideHostModules((module) => installation.hostModule(module));
 
 const program = new Program('context-compiler')
   .description('Import the apps on this Mac and keep them current.')
@@ -81,7 +90,7 @@ const warehouse =
   await warehouseDeclaration.apply(postgresSession(sql), { rows: 'keep' });
   await grantReading(postgresSession(sql), 'agent_reader');
 }
-await using parsing = new Parsing(directory);
+await using parsing = new Parsing(directory, installation);
 if (transcriptionModel !== undefined)
   await parsing
     .configure(transcriptionModel === 'off' ? null : transcriptionModel)
@@ -89,12 +98,16 @@ if (transcriptionModel !== undefined)
       program.error(Error.isError(error) ? error.message : String(error)),
     );
 
-const background = new BackgroundWatch(directory, import.meta.filename);
-// Setup text names the node, the program that runs this process, when no
-// app or job is known.
+const background = new BackgroundWatch(directory, installation);
 const { connectors, broken } = await new Connectors(builtInConnectors, [
   userConnectors,
-]).load(new TerminalHost(() => parsing.parser, warehouse));
+]).load(
+  new TerminalHost(
+    () => parsing.parser,
+    warehouse,
+    installation.helper('eventkit-helper'),
+  ),
+);
 
 for (const { title, error } of broken)
   process.stderr.write(`${title} could not be loaded: ${error}\n`);

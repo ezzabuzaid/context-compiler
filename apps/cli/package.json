@@ -46,5 +46,8 @@
     "@zukhruf/tcc": "^0.8.477",
     "commander": "15.0.0",
     "postgres": "^4.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

@@ -1,6 +1,5 @@
 import { availableParallelism, homedir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import {
   HillClimbing,
@@ -21,15 +20,19 @@ import {
 } from '@eltjs/source-apple-macos/vision-kind';
 import { Transcription } from '@workspace/connector/transcription';
 
+import type { Installation } from './installation.ts';
+
 // The OCR workers and the speech engine that read the files an import
 // stores. The CLI starts them only for a command that reads files, so status
 // and help start no native process.
 export class Parsing implements AsyncDisposable {
   readonly #directory: string;
+  readonly #installation: Installation;
   #state: Idle | Started = new Idle();
 
-  constructor(directory: string) {
+  constructor(directory: string, installation: Installation) {
     this.#directory = directory;
+    this.#installation = installation;
   }
 
   get parser(): DocumentParser {
@@ -47,7 +50,7 @@ export class Parsing implements AsyncDisposable {
 
   #started(): Transcription {
     if (this.#state instanceof Started) return this.#state.transcription;
-    const started = new Started(this.#directory);
+    const started = new Started(this.#directory, this.#installation);
     this.#state = started;
     return started.transcription;
   }
@@ -71,7 +74,7 @@ class Started implements AsyncDisposable {
   readonly #ocr: Pool<VisionRead, VisionText>;
   readonly transcription: Transcription;
 
-  constructor(directory: string) {
+  constructor(directory: string, installation: Installation) {
     const store = computerStore(process.env);
     this.#visionWorkers = new PoolWorkers({
       kind: visionKind,
@@ -89,12 +92,10 @@ class Started implements AsyncDisposable {
       // changes holds no helpers between passes (#3516).
       eviction: new IdleTimeout({ after: 300_000 }),
       create: () =>
-        new VisionWorker(
-          fileURLToPath(
-            import.meta.resolve('@eltjs/source-apple-macos/vision-worker'),
-          ),
-          { env: process.env, clock: globalThis },
-        ),
+        new VisionWorker(installation.helper('vision-worker'), {
+          env: process.env,
+          clock: globalThis,
+        }),
     });
     this.#ocr = new Pool({ kind: visionKind, store, clock: globalThis });
     this.transcription = new Transcription(
@@ -104,9 +105,7 @@ class Started implements AsyncDisposable {
         home: homedir(),
       }),
       this.#ocr,
-      fileURLToPath(
-        import.meta.resolve('@eltjs/transcription-local/transcribe-local'),
-      ),
+      installation.helper('transcribe-local'),
       store,
       globalThis,
       process.env,

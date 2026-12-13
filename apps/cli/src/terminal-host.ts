@@ -1,6 +1,5 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import { SemaphoreSlim } from '@zukhruf/async';
 
@@ -21,9 +20,16 @@ export class TerminalHost implements ConnectorHost {
   readonly admission = new SemaphoreSlim(2);
   readonly warehouse: string;
 
-  constructor(parser: () => DocumentParser, warehouse: string) {
+  readonly eventKitHelper: string;
+
+  constructor(
+    parser: () => DocumentParser,
+    warehouse: string,
+    eventKitHelper: string,
+  ) {
     this.#parser = parser;
     this.warehouse = warehouse;
+    this.eventKitHelper = eventKitHelper;
   }
 
   get documentParser(): DocumentParser {
@@ -33,10 +39,6 @@ export class TerminalHost implements ConnectorHost {
   readonly home = homedir();
 
   readonly env = process.env;
-
-  readonly eventKitHelper = fileURLToPath(
-    import.meta.resolve('@eltjs/sdk-apple-eventkit/eventkit-helper'),
-  );
 
   // The CLI's configuration folder, which holds the Google client and the
   // session it signs in.

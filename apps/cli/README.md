@@ -3,8 +3,11 @@
 The CLI imports the apps on this Mac into the Postgres warehouse on devbox and keeps the imports current. You select the connectors one time with `setup`. Then `sync` loads them, and an agent reads the result with `psql` as `agent_reader`.
 
 ```sh
-npx nx run cli:start -- [--directory <path>] <command>
+npx nx run cli:install-app        # builds Context Compiler.app into ~/Applications
+context-compiler [--directory <path>] <command>
 ```
+
+`install-app` signs the app with the team's Developer ID and links `context-compiler` in `~/.local/bin`. From a checkout, `npx nx run cli:start -- <command>` runs the same commands with `node`.
 
 | Command                               | What it does                                                                        |
 | ------------------------------------- | ----------------------------------------------------------------------------------- |
@@ -24,7 +27,7 @@ Every import loads into the one Postgres warehouse on devbox: one view for each 
 ## Things to know
 
 - `sync` and `sync watch` run at most two passes at a time, and the other passes wait. A pass loads one source of a connector, and one pass of a large source, such as Calendar, can use about 450 MB of memory.
-- The background job runs `node`, so macOS gives access to `node` and not to the terminal. `sync watch start` prints the `node` path. Add it to Full Disk Access, then run `sync watch restart`.
+- macOS gives a launchd job's access to the program the job runs, not to the terminal. Started from the app, the job runs Context Compiler.app, so add the app to Full Disk Access; started from a checkout, it runs `node`. `sync watch start` names the program. Then run `sync watch restart`. The app's JavaScript is embedded in its signed executable, so the grant reaches no other program and stays after a rebuild.
 - Calendar downloads attachments from Google Drive and Gmail. For that, save a Google OAuth client of the type Desktop app as `~/.config/context-compiler/client_secret.json`. The first Calendar sync opens a browser for consent.
 - `--transcription-model <file>` turns on audio transcription with a speech model that is on this Mac. `off` turns it off. The text of audio goes into the `marts.<connector>_attachment_text` view, such as `whatsapp_attachment_text`.
 

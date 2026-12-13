@@ -6,6 +6,26 @@
     "start": {
       "dependsOn": ["build"],
       "command": "node apps/cli/dist/main.js"
+    },
+    "app": {
+      "dependsOn": ["build"],
+      "command": "node apps/cli/app/build.ts",
+      "outputs": ["{projectRoot}/dist/macos"],
+      "cache": false
+    },
+    "install-app": {
+      "dependsOn": ["app"],
+      "executor": "nx:run-commands",
+      "options": {
+        "parallel": false,
+        "commands": [
+          "rm -rf \"$HOME/Applications/Context Compiler.app\"",
+          "ditto \"apps/cli/dist/macos/Context Compiler.app\" \"$HOME/Applications/Context Compiler.app\"",
+          "mkdir -p \"$HOME/.local/bin\"",
+          "ln -sf \"$HOME/Applications/Context Compiler.app/Contents/MacOS/context-compiler\" \"$HOME/.local/bin/context-compiler\""
+        ]
+      },
+      "cache": false
     }
   }
 }

@@ -7,6 +7,9 @@ import {
   ServiceNotFoundError,
   isAbsolutePath,
 } from '@zukhruf/launchd';
+import type { Client } from '@zukhruf/tcc';
+
+import type { Installation, Job } from './installation.ts';
 
 // What sync watch reads from its environment. launchd passes on none of the
 // starting shell's, so the job gets these as the start saw them: the home
@@ -17,24 +20,24 @@ const inherited = ['HOME', 'XDG_CONFIG_HOME'];
 // The launchd job that keeps sync watch running for one store with no
 // terminal: launchd starts it at login and again whenever it dies. Each store
 // has its own job, so a store chosen with --directory never replaces
-// another's. macOS charges what the job reads to the node it runs, not to a
-// terminal, so that node needs the access the terminal app had.
+// another's. macOS charges what the job reads to the program it runs, not to
+// a terminal, so that program needs the access the terminal app had.
 export class BackgroundWatch {
   readonly #label: string;
   // Where the job's own errors go; its passes show in status.
   readonly log: AbsolutePath;
-  // The node the job runs, which needs the access the terminal app had.
-  readonly node = process.execPath;
-  readonly #program: [string, ...string[]];
+  // The program the job runs, which needs the access the terminal app had.
+  readonly grantee: Client;
+  readonly #job: Job;
 
-  // entry: the CLI's entry script, which the job runs as this process does.
-  constructor(directory: string, entry: string) {
+  constructor(directory: string, installation: Installation) {
     const root = resolve(directory);
     if (!isAbsolutePath(root))
       throw new Error(`${root} is not an absolute path.`);
     this.#label = `com.ezzabuzaid.context-compiler.sync-watch.${hash('sha256', root).slice(0, 16)}`;
     this.log = `${root}/sync-watch.log`;
-    this.#program = [this.node, entry, '--directory', root, 'sync', 'watch'];
+    this.grantee = installation.grantee;
+    this.#job = installation.job(['--directory', root, 'sync', 'watch']);
   }
 
   // Runs the job now and at each login, in place of a changed one started
@@ -42,7 +45,7 @@ export class BackgroundWatch {
   async start(): Promise<void> {
     await this.#agents().install({
       Label: this.#label,
-      ProgramArguments: this.#program,
+      ...this.#job,
       EnvironmentVariables: Object.fromEntries(
         inherited.flatMap((name) => {
           const value = process.env[name];
