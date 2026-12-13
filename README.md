@@ -22,15 +22,18 @@ git clone https://github.com/ezzabuzaid/elt.git
 git clone https://github.com/ezzabuzaid/context-compiler.git
 cd elt && npm install && npx nx run-many -t build && cd ..
 cd context-compiler && npm install
-npx nx run cli:start -- setup
-npx nx run cli:start -- sync
+npx nx run cli:install-app   # Context Compiler.app, and context-compiler on PATH
+context-compiler setup
+context-compiler sync
 ```
+
+From a checkout, `npx nx run cli:start -- <command>` runs the same commands with `node`.
 
 The [CLI README](apps/cli/README.md) lists the commands.
 
 ## Permissions
 
-macOS gives access to the program that reads, which is the terminal app that runs the CLI. Give it access in **System Settings › Privacy & Security**. A connector without access fails alone and names the grant.
+macOS gives access to the program that reads: the terminal app when you run the CLI in a terminal, and Context Compiler.app for the background job of `sync watch start`. Give it access in **System Settings › Privacy & Security**. A connector without access fails alone and names the grant.
 
 | Connector                               | Access                          | Is the app necessary?                                                                       |
 | --------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------- |

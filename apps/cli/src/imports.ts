@@ -685,7 +685,7 @@ function selected(settings: Settings): Selection[] {
 
 // Why a selected connector cannot be used, and what to do about it.
 function unloaded(name: string): string {
-  return `No connector named ${name} is loaded: fix or restore its folder in ${userConnectors}, or set up without it.`;
+  return `No connector named ${name} is loaded: fix or restore its folder in ${userConnectors}, approve it with approve <folder> when the app runs it, or set up without it.`;
 }
 
 // Who owns an import: the process holding its claim, a sync for one pass or a

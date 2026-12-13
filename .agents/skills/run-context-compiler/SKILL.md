@@ -25,7 +25,7 @@ The README's Start section (`../../../README.md#start`) is the canonical copy of
 
 ## Running it
 
-Run every command from the checkout, where the workspace and its linked packages are:
+Run every command as `context-compiler <command>` once `npx nx run cli:install-app` has installed Context Compiler.app, or from the checkout, where the workspace and its linked packages are:
 
 ```sh
 npx nx run cli:start -- <command>
@@ -49,6 +49,7 @@ npx nx run cli:start -- <command>
 | `sync`                          | Run one pass of each selected connector, or of the `--connector` ones.        |
 | `sync watch`                    | The same, again on each change the apps report, until stopped.                |
 | `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.           |
+| `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.     |
 
 Every command takes `--json`, which prints JSON and never prompts. Two options belong to the program, not to a command, and must come before the command name: `--directory <path>` picks another store, and `--transcription-model <file|off>` sets the speech model used for audio. After the command name they fail as unknown options.
 
@@ -106,7 +107,7 @@ Two ways, and only one process may own an import at a time:
 - **In a terminal:** `sync watch`, or `sync watch --connector mail`. It runs a pass now, then one per change, until Ctrl-C. Use it while the user is watching, or under a supervisor the user already has.
 - **In the background:** `sync watch start` installs a launchd job for this store that runs the same command at each login and restarts it if it dies. This is the one to leave behind.
 
-The background job runs `node`, so macOS charges the job's node, not the terminal, for every grant: connectors that worked in the terminal fail here until that node is added to Full Disk Access. `start` prints the exact node path, `sync watch restart` restarts the job once the grant is given, and `sync watch stop` removes it. The job's own errors go to `sync-watch.log` in the store root; the passes show in `status`.
+macOS charges the background job's reads to the program the job runs, not to the terminal: connectors that worked in the terminal fail there until that program has Full Disk Access. Started from Context Compiler.app (`npx nx run cli:install-app`, then `context-compiler sync watch start`), the job runs the app, and the user grants the app once; the grant stays after a rebuild or a Node upgrade. Started from a checkout, it runs `node`. `start` prints the program to grant, `sync watch restart` restarts the job once the grant is given, and `sync watch stop` removes it. The job's own errors go to `sync-watch.log` in the store root; the passes show in `status`.
 
 A watch follows the selection: a connector a later `setup` adds starts being watched within a second, and one removed or narrowed ends its watch.
 
