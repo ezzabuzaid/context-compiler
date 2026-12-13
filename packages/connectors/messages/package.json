@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/messages-connector.js",
+  "exports": {
+    ".": "./dist/messages-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "messages",
     "title": "Messages"

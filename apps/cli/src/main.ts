@@ -92,8 +92,7 @@ if (transcriptionModel !== undefined)
 const background = new BackgroundWatch(directory, import.meta.filename);
 // Setup text names the node, the program that runs this process, when no
 // app or job is known.
-const { connectors, broken } = await new Connectors([
-  builtInConnectors,
+const { connectors, broken } = await new Connectors(builtInConnectors, [
   userConnectors,
 ]).load(new TerminalHost(() => parsing.parser, warehouse));
 

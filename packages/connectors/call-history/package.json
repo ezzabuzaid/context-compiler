@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/call-history-connector.js",
+  "exports": {
+    ".": "./dist/call-history-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "call-history",
     "title": "Call History"

@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/slack-connector.js",
+  "exports": {
+    ".": "./dist/slack-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "slack",
     "title": "Slack"

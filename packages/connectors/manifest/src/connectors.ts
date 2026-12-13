@@ -1,9 +1,12 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Connector, ConnectorHost } from '@workspace/connector/connector';
 
-import { ConnectorManifest } from './connector-manifest.ts';
+import {
+  type BuiltInConnector,
+  ConnectorManifest,
+} from './connector-manifest.ts';
 
 // A connector that did not load, titled by its manifest, or by its folder
 // when the manifest cannot be read.
@@ -12,14 +15,20 @@ export type BrokenConnector = {
   readonly error: string;
 };
 
-// The connectors found in the folders a host reads: each subfolder whose
-// package.json declares a connector. A connector that cannot be read or
-// loaded is reported with its error, and the others still load.
+// The connectors a host ships with, then those found in the user's folders:
+// each subfolder whose package.json declares a connector. A connector that
+// cannot be read or loaded is reported with its error, and the others still
+// load.
 export class Connectors {
-  readonly #roots: readonly string[];
+  readonly #builtIns: readonly BuiltInConnector[];
+  readonly #userRoots: readonly string[];
 
-  constructor(roots: readonly string[]) {
-    this.#roots = roots;
+  constructor(
+    builtIns: readonly BuiltInConnector[],
+    userRoots: readonly string[],
+  ) {
+    this.#builtIns = builtIns;
+    this.#userRoots = userRoots;
   }
 
   async load(
@@ -27,15 +36,15 @@ export class Connectors {
   ): Promise<{ connectors: Connector[]; broken: BrokenConnector[] }> {
     const connectors: Connector[] = [];
     const broken: BrokenConnector[] = [];
-    for (const folder of this.#folders()) {
-      const failed = (title: string, error: unknown) =>
-        broken.push({
-          title,
-          error: Error.isError(error) ? error.message : String(error),
-        });
+    const failed = (title: string, error: unknown) =>
+      broken.push({
+        title,
+        error: Error.isError(error) ? error.message : String(error),
+      });
+    for (const { folder, read } of this.#candidates()) {
       let manifest: ConnectorManifest | undefined;
       try {
-        manifest = ConnectorManifest.read(folder);
+        manifest = await read();
       } catch (error) {
         failed(folder, error);
         continue;
@@ -54,13 +63,34 @@ export class Connectors {
     return { connectors, broken };
   }
 
-  // What each root holds, root by root and by name within a root, for
-  // ConnectorManifest.read to tell connector folders from the rest; a root
-  // that does not exist yet holds none.
-  *#folders(): Generator<string> {
-    for (const root of this.#roots) {
-      if (!existsSync(root)) continue;
-      for (const name of readdirSync(root).sort()) yield join(root, name);
-    }
+  // The built-in connectors in their order, then what each user root holds,
+  // root by root and by name within a root, for ConnectorManifest.read to
+  // tell connector folders from the rest; a root that does not exist yet
+  // holds none.
+  *#candidates(): Generator<{
+    folder: string;
+    read: () => ConnectorManifest | undefined | Promise<ConnectorManifest>;
+  }> {
+    for (const builtIn of this.#builtIns)
+      yield {
+        folder: builtIn.folder,
+        read: async () =>
+          ConnectorManifest.from(builtIn, (await builtIn.manifest()).default),
+      };
+    for (const root of this.#userRoots)
+      for (const name of entries(root)) {
+        const folder = join(root, name);
+        yield { folder, read: () => ConnectorManifest.read(folder) };
+      }
+  }
+}
+
+function entries(root: string): string[] {
+  try {
+    return readdirSync(root).sort();
+  } catch (error) {
+    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
+      return [];
+    throw error;
   }
 }

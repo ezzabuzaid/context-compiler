@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/activity-connector.js",
+  "exports": {
+    ".": "./dist/activity-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "activity",
     "title": "Activity"

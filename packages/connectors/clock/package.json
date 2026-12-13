@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/clock-connector.js",
+  "exports": {
+    ".": "./dist/clock-connector.js",
+    "./package.json": "./package.json"
+  },
   "dependencies": {
     "@workspace/connector": "0.0.1",
     "@eltjs/sdk-apple-clock": "0.0.1",

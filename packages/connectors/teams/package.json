@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/teams-connector.js",
+  "exports": {
+    ".": "./dist/teams-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "teams",
     "title": "Microsoft Teams"

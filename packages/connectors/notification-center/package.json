@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/notification-center-connector.js",
+  "exports": {
+    ".": "./dist/notification-center-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "notification-center",
     "title": "Notification Center"

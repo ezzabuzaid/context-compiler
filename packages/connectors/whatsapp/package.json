@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/whatsapp-connector.js",
+  "exports": {
+    ".": "./dist/whatsapp-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "whatsapp",
     "title": "WhatsApp"

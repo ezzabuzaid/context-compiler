@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/arc-connector.js",
+  "exports": {
+    ".": "./dist/arc-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "arc",
     "title": "Arc"

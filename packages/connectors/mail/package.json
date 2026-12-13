@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/mail-connector.js",
+  "exports": {
+    ".": "./dist/mail-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "mail",
     "title": "Mail"

@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/edge-connector.js",
+  "exports": {
+    ".": "./dist/edge-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "edge",
     "title": "Microsoft Edge"

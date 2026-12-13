@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/accounts-connector.js",
+  "exports": {
+    ".": "./dist/accounts-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "accounts",
     "title": "Accounts"

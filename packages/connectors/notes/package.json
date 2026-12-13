@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/notes-connector.js",
+  "exports": {
+    ".": "./dist/notes-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "notes",
     "title": "Notes"

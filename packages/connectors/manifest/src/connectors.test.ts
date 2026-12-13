@@ -13,8 +13,7 @@ import { Connectors } from './connectors.ts';
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 
 test('every connector folder loads as its connector for the host, and one that cannot load is reported by its title while the rest still load', async () => {
-  const { connectors, broken } = await new Connectors([
-    builtInConnectors,
+  const { connectors, broken } = await new Connectors(builtInConnectors, [
     fixtures,
     fileURLToPath(new URL('./missing/', import.meta.url)),
   ]).load({
@@ -56,28 +55,16 @@ test('every connector folder loads as its connector for the host, and one that c
     'wallet',
     'whatsapp',
   ]);
-  assert.equal(
-    connectors.find(({ name }) => name === 'notification-center')?.title,
-    'Notification Center',
+  const titles = Object.fromEntries(
+    connectors.map(({ name, title }) => [name, title]),
   );
-  assert.equal(connectors.find(({ name }) => name === 'slack')?.title, 'Slack');
-  assert.equal(connectors.find(({ name }) => name === 'dia')?.title, 'Dia');
-  assert.equal(
-    connectors.find(({ name }) => name === 'teams')?.title,
-    'Microsoft Teams',
-  );
-  assert.equal(
-    connectors.find(({ name }) => name === 'instagram')?.title,
-    'Instagram',
-  );
-  assert.equal(
-    connectors.find(({ name }) => name === 'wallet')?.title,
-    'Wallet',
-  );
-  assert.equal(
-    connectors.find(({ name }) => name === 'whatsapp')?.title,
-    'WhatsApp',
-  );
+  assert.equal(titles['notification-center'], 'Notification Center');
+  assert.equal(titles.slack, 'Slack');
+  assert.equal(titles.dia, 'Dia');
+  assert.equal(titles.teams, 'Microsoft Teams');
+  assert.equal(titles.instagram, 'Instagram');
+  assert.equal(titles.wallet, 'Wallet');
+  assert.equal(titles.whatsapp, 'WhatsApp');
   assert.deepEqual(
     broken.sort((a, b) => a.title.localeCompare(b.title)),
     [

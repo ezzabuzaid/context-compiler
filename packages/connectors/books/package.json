@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/books-connector.js",
+  "exports": {
+    ".": "./dist/books-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "books",
     "title": "Books"

@@ -9,9 +9,6 @@
   "exclude": ["src/**/*.test.ts", "src/fixtures"],
   "references": [
     {
-      "path": "../connector/tsconfig.lib.json"
-    },
-    {
       "path": "../whatsapp/tsconfig.lib.json"
     },
     {
@@ -63,6 +60,9 @@
       "path": "../contacts/tsconfig.lib.json"
     },
     {
+      "path": "../clock/tsconfig.lib.json"
+    },
+    {
       "path": "../call-history/tsconfig.lib.json"
     },
     {
@@ -76,6 +76,9 @@
     },
     {
       "path": "../accounts/tsconfig.lib.json"
+    },
+    {
+      "path": "../connector/tsconfig.lib.json"
     }
   ]
 }

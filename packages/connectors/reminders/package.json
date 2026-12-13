@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/reminders-connector.js",
+  "exports": {
+    ".": "./dist/reminders-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "reminders",
     "title": "Reminders"

@@ -3,7 +3,10 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "exports": "./dist/calendar-connector.js",
+  "exports": {
+    ".": "./dist/calendar-connector.js",
+    "./package.json": "./package.json"
+  },
   "contextCompiler": {
     "name": "calendar",
     "title": "Calendar"
