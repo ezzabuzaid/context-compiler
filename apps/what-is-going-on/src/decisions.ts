@@ -1,6 +1,9 @@
 import { join } from 'node:path';
 
-import { CoalescingDecisionModel } from '@zukhruf/model-middleware';
+import {
+  decisionCoalescingMiddleware,
+  wrapDecisionModel,
+} from '@zukhruf/model-middleware';
 import {
   DecisionScorer,
   type Scores,
@@ -47,7 +50,10 @@ const rowSchema = z.object({ probability: z.number() });
 
 // The questions that the interests ask about one article in one turn of the
 // event loop go to d1 as one call, which answers them in one pass.
-const coalesced = new CoalescingDecisionModel(d1);
+const coalesced = wrapDecisionModel({
+  model: d1,
+  middleware: decisionCoalescingMiddleware(),
+});
 
 // The decision model behind the table: it reads the stored answer and asks
 // the model only on a miss. DecisionScorer asks one boolean question about one
