@@ -1,4 +1,5 @@
 import { SemaphoreSlim } from '@zukhruf/async';
+import { open } from '@zukhruf/sqlite-open';
 
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
@@ -6,7 +7,6 @@ import {
   SQLiteDestination,
   SQLiteSyncHistory,
   View,
-  openDestination,
   warehouse,
 } from '@eltjs/elt-sqlite';
 import {
@@ -32,7 +32,7 @@ const destination = new SQLiteDestination({ path: warehousePath });
 // load (#6879). The sync history and the checkpoints are progress, so a
 // changed declaration keeps the rows.
 {
-  using database = openDestination(destination.path);
+  using database = open(destination.path, { timeout: 30_000 });
   warehouse.apply(database, { rows: 'keep' });
 }
 // One process runs the passes, so a pass left running belongs to one that

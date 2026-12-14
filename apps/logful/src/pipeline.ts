@@ -1,12 +1,12 @@
 import { join } from 'node:path';
 
 import { SemaphoreSlim } from '@zukhruf/async';
+import { open } from '@zukhruf/sqlite-open';
 
 import { Connection, Copy, Pipeline } from '@eltjs/elt';
 import {
   SQLiteDestination,
   SQLiteSyncHistory,
-  openDestination,
   warehouse,
 } from '@eltjs/elt-sqlite';
 import { ListingReader, PaginationReader } from '@eltjs/sdk-web-crawler';
@@ -44,7 +44,7 @@ const destination = new SQLiteDestination({
 // load (#6879). The sync history and the checkpoints are progress, so a
 // changed declaration keeps the rows.
 {
-  using database = openDestination(destination.path);
+  using database = open(destination.path, { timeout: 30_000 });
   warehouse.apply(database, { rows: 'keep' });
 }
 

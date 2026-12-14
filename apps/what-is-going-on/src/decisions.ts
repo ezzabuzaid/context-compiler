@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 
+import { CoalescingDecisionModel } from '@zukhruf/model-middleware';
 import {
-  CoalescingDecisionModel,
   DecisionScorer,
   type Scores,
   type Stream,

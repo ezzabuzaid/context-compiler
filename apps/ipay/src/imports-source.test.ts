@@ -27,7 +27,6 @@ import {
 import {
   SQLiteDestination,
   SQLiteSyncHistory,
-  openDestination,
   warehouse as sqliteWarehouse,
 } from '@eltjs/elt-sqlite';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
@@ -520,7 +519,7 @@ function ipayCopies(folder: string, url: string) {
     path: join(folder, 'ipay.sqlite'),
   });
   {
-    using database = openDestination(destination.path);
+    using database = open(destination.path, { timeout: 30_000 });
     sqliteWarehouse.apply(database, { rows: 'keep' });
   }
   const source = new ImportsSource(url);
