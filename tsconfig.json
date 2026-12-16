@@ -114,9 +114,6 @@
       "path": "./packages/websets-client"
     },
     {
-      "path": "./apps/notification-router"
-    },
-    {
       "path": "./tsconfig.scripts.json"
     },
     {
