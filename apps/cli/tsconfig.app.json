@@ -7,7 +7,7 @@
     "rewriteRelativeImportExtensions": false,
     "tsBuildInfoFile": "dist/app/tsconfig.app.tsbuildinfo"
   },
-  "include": ["app/**/*.ts", "src/app-bundle.ts"],
+  "include": ["app/**/*.ts", "src/app-bundle.ts", "src/installation.ts"],
   "references": [
     {
       "path": "../../packages/settings/tsconfig.lib.json"

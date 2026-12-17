@@ -16,7 +16,12 @@ import type { UserFolders } from '@workspace/connector-manifest/user-folders';
 
 import { appBundle } from './app-bundle.ts';
 import { ConnectorApprovals } from './connector-approvals.ts';
-import { type Helper, Installation, type Job } from './installation.ts';
+import {
+  type Helper,
+  Installation,
+  type Job,
+  bundledHelpers,
+} from './installation.ts';
 
 // This CLI as Context Compiler.app: its executable embeds every module, so
 // launchd runs the executable itself and macOS charges the job's reads to the
@@ -42,7 +47,7 @@ export class AppInstallation extends Installation {
   }
 
   helper(name: Helper): string {
-    return join(this.#contents, 'Helpers', name);
+    return join(this.#contents, 'Helpers', bundledHelpers[name]);
   }
 
   // The build makes each host module an entry beside this module.

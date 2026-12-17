@@ -16,6 +16,7 @@ import { type BuildOptions, type Plugin, build, transform } from 'esbuild';
 import { hostModules } from '@workspace/connector-manifest/host-modules';
 
 import { appBundle } from '../src/app-bundle.ts';
+import { bundledHelpers } from '../src/installation.ts';
 
 const run = promisify(execFile);
 
@@ -30,13 +31,19 @@ const contents = join(app, 'Contents');
 // The helper programs the CLI starts, by the specifier it resolves each with
 // in a checkout and the name each has in Contents/Helpers.
 const helpers = [
-  { specifier: '@eltjs/source-apple-macos/vision-worker', entitlements: [] },
+  {
+    specifier: '@eltjs/source-apple-macos/vision-worker',
+    name: bundledHelpers['vision-worker'],
+    entitlements: [],
+  },
   {
     specifier: '@eltjs/transcription-local/transcribe-local',
+    name: bundledHelpers['transcribe-local'],
     entitlements: [],
   },
   {
     specifier: '@eltjs/sdk-apple-eventkit/eventkit-helper',
+    name: bundledHelpers['eventkit-helper'],
     entitlements: ['com.apple.security.personal-information.calendars'],
   },
 ] as const;
@@ -263,10 +270,11 @@ await writeFile(
 await run(process.execPath, ['--build-sea', join(sea, 'sea-config.json')]);
 
 await mkdir(join(contents, 'Helpers'), { recursive: true });
-for (const { specifier } of helpers) {
-  const path = fileURLToPath(import.meta.resolve(specifier));
-  await cp(path, join(contents, 'Helpers', basename(path)));
-}
+for (const { specifier, name } of helpers)
+  await cp(
+    fileURLToPath(import.meta.resolve(specifier)),
+    join(contents, 'Helpers', name),
+  );
 for (const [root, name] of relocated)
   await cp(root, join(contents, 'Resources/files', name), {
     recursive: true,
@@ -372,8 +380,7 @@ async function sign(
     path,
   ]);
 }
-for (const { specifier, entitlements } of helpers) {
-  const name = basename(fileURLToPath(import.meta.resolve(specifier)));
+for (const { name, entitlements } of helpers) {
   await sign(
     join(contents, 'Helpers', name),
     entitlements,
