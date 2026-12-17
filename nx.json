@@ -35,6 +35,7 @@
   "targetDefaults": {
     "typecheck": {
       "dependsOn": ["format:check", "lint", "...", "generate", "^sdk"],
+      "options": { "args": "--force" },
       "inputs": [
         "...",
         "eltLockfile",
@@ -48,6 +49,7 @@
     },
     "build": {
       "dependsOn": ["generate", "^sdk", "..."],
+      "options": { "args": "--force" },
       "inputs": [
         "...",
         "eltLockfile",
