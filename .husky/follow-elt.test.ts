@@ -106,9 +106,13 @@ function sendingMain(head: string) {
 // npm cannot install a version that no registry serves, and the public
 // registry cannot serve made-up @zukhruf releases, so the bump test runs npm
 // against this stand-in: an HTTP registry that serves the packuments and the
-// tarballs (made by npm pack) of the versions the test publishes.
+// tarballs (made by npm pack) of the versions the test publishes, each with
+// the time it was published, as npm's `time` field gives it.
 async function registry(folder: string) {
-  const packuments = new Map<string, Map<string, object>>();
+  const packuments = new Map<
+    string,
+    Map<string, { readonly manifest: object; readonly published: string }>
+  >();
   const tarballs = new Map<string, Buffer>();
   const server = createServer((request, response) => {
     const path = decodeURIComponent(
@@ -123,12 +127,27 @@ async function registry(folder: string) {
       response.writeHead(404, { 'content-type': 'application/json' });
       response.end('{"error":"not found"}');
     } else {
+      const published = [...versions.values()].map(
+        ({ published }) => published,
+      );
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(
         JSON.stringify({
           name: path,
           'dist-tags': { latest: [...versions.keys()].at(-1) },
-          versions: Object.fromEntries(versions),
+          versions: Object.fromEntries(
+            [...versions].map(([version, { manifest }]) => [version, manifest]),
+          ),
+          time: {
+            created: published.at(0),
+            modified: published.at(-1),
+            ...Object.fromEntries(
+              [...versions].map(([version, { published }]) => [
+                version,
+                published,
+              ]),
+            ),
+          },
         }),
       );
     }
@@ -166,9 +185,12 @@ async function registry(folder: string) {
       packuments.set(
         name,
         (packuments.get(name) ?? new Map()).set(version, {
-          name,
-          version,
-          dist: { tarball: `${url}${file}`, shasum, integrity },
+          manifest: {
+            name,
+            version,
+            dist: { tarball: `${url}${file}`, shasum, integrity },
+          },
+          published: new Date().toISOString(),
         }),
       );
     },
@@ -395,4 +417,59 @@ test('the step moves every @zukhruf pin to the version of elt, installs, commits
   assert.deepEqual(await push(root, sendingMain(head)), [
     { kind: 'pass', message: '@zukhruf packages are at 0.8.2, as in ../elt' },
   ]);
+});
+
+test('the step installs the version of elt, not a newer release that the registry published after it', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  await using npm = await registry(folder.path);
+  await npm.publish('@zukhruf/x', '0.8.1');
+  await npm.publish('@zukhruf/y', '0.8.1');
+  const root = join(folder.path, 'cc');
+  await write(join(root, 'package.json'), {
+    name: 'cc',
+    private: true,
+    dependencies: { '@zukhruf/x': '^0.8.1', '@zukhruf/y': '^0.8.1' },
+  });
+  await write(
+    join(root, '.npmrc'),
+    `@zukhruf:registry=${npm.url}\ncache=${join(folder.path, 'npm-cache')}\nupdate-notifier=false\n`,
+  );
+  await write(join(root, '.gitignore'), 'node_modules\n');
+  // Not execFileSync: the registry answers from this process.
+  await promisify(execFile)('npm', ['install', '--no-audit', '--no-fund'], {
+    cwd: root,
+  });
+  await commitAll(root);
+  await npm.publish('@zukhruf/x', '0.8.2');
+  await npm.publish('@zukhruf/y', '0.8.2');
+  await npm.publish('@zukhruf/x', '0.8.3');
+  await npm.publish('@zukhruf/y', '0.8.3');
+  await write(
+    join(folder.path, 'elt', 'node_modules', '@zukhruf', 'x', 'package.json'),
+    { name: '@zukhruf/x', version: '0.8.2' },
+  );
+
+  // Act
+  const [outcome] = await push(
+    root,
+    sendingMain(git(root, 'rev-parse', 'HEAD')),
+  );
+
+  // Assert
+  const head = git(root, 'rev-parse', 'HEAD');
+  assert.deepEqual(outcome, {
+    kind: 'fail',
+    message: `moved @zukhruf to 0.8.2 in ${head.slice(0, 7)}; push again`,
+  });
+  const lockfile = JSON.parse(
+    await readFile(join(root, 'package-lock.json'), 'utf8'),
+  );
+  assert.deepEqual(
+    [
+      lockfile.packages['node_modules/@zukhruf/x'].version,
+      lockfile.packages['node_modules/@zukhruf/y'].version,
+    ],
+    ['0.8.2', '0.8.2'],
+  );
 });

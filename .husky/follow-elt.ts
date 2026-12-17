@@ -28,6 +28,10 @@ const PINNED = [
 // part by part, so 0.8.390 comes after 0.8.39.
 const versions = new Intl.Collator('en', { numeric: true });
 
+// A key of npm's `time` field that names a release, not `created` or
+// `modified`.
+const RELEASE = /^\d+\.\d+\.\d+$/;
+
 interface Lockfile {
   readonly packages: Readonly<
     Record<string, { readonly version?: string; readonly link?: boolean }>
@@ -151,7 +155,9 @@ export class FollowElt extends Step<Push> {
 
   // Moves each @zukhruf pin of the pushed commit to `target`, installs, and
   // commits the manifests and the lockfile, when no other session is
-  // changing them.
+  // changing them. A pin moves to `^target`, in which npm resolves its newest
+  // release, so when the registry has a release after `target`, npm installs
+  // with --before the first publish of one, and resolves `target` (#8031).
   async #follow(
     tree: Tree,
     lockfile: string,
@@ -169,12 +175,28 @@ export class FollowElt extends Step<Push> {
           'when their owner commits them, push again',
         ].join('\n'),
       );
+    const checked = new Set([
+      ...shared,
+      ...pinning.flatMap(({ text }) => pinnedNames(text)),
+    ]);
+    const later = await this.#releasedAfter([...checked], target);
+    if (later.kind === 'failed')
+      return this.fail(
+        `${later.reason}, so @zukhruf did not move to ${target}`,
+      );
     const moved = pinning.filter(({ text, movedText }) => text !== movedText);
     for (const { path, movedText } of moved)
       await writeFile(join(this.#root, path), movedText);
     const install = await run(
       'npm',
-      ['install', '--no-audit', '--no-fund'],
+      [
+        'install',
+        '--no-audit',
+        '--no-fund',
+        ...(later.kind === 'newer'
+          ? [`--before=${new Date(later.first - 1).toISOString()}`]
+          : []),
+      ],
       this.#root,
     );
     if (install.status !== 0) {
@@ -189,10 +211,6 @@ export class FollowElt extends Step<Push> {
     }
     const changed = [...moved.map(({ path }) => path), LOCKFILE];
     const before = topLevel(lockfile);
-    const checked = new Set([
-      ...shared,
-      ...pinning.flatMap(({ text }) => pinnedNames(text)),
-    ]);
     const stale = Object.entries(
       parseLockfile(await readFile(join(this.#root, LOCKFILE), 'utf8'))
         .packages,
@@ -235,6 +253,42 @@ export class FollowElt extends Step<Push> {
       );
     const sha = await this.#git(['rev-parse', '--short', 'HEAD']);
     return this.fail(`moved @zukhruf to ${target} in ${sha}; push again`);
+  }
+
+  // The first publish time, in ms, of a release after `target` of any of
+  // `names`, from npm's `time` field.
+  async #releasedAfter(
+    names: readonly string[],
+    target: string,
+  ): Promise<
+    | { readonly kind: 'failed'; readonly reason: string }
+    | { readonly kind: 'none' }
+    | { readonly kind: 'newer'; readonly first: number }
+  > {
+    const views = await Promise.all(
+      names.map(async (name) => ({
+        name,
+        view: await run('npm', ['view', name, 'time', '--json'], this.#root),
+      })),
+    );
+    const published: number[] = [];
+    for (const { name, view } of views) {
+      if (view.status !== 0)
+        return {
+          kind: 'failed',
+          reason: `npm view ${name} time failed: ${view.stderr.trim()}`,
+        };
+      // npm 12 prints `--json` of one package as an array.
+      const [time]: [Readonly<Record<string, string>>] = JSON.parse(
+        view.stdout,
+      );
+      for (const [version, at] of Object.entries(time))
+        if (RELEASE.test(version) && versions.compare(version, target) > 0)
+          published.push(Date.parse(at));
+    }
+    return published.length === 0
+      ? { kind: 'none' }
+      : { kind: 'newer', first: Math.min(...published) };
   }
 
   // Runs git in the checkout, and gives its output without the last newline.
