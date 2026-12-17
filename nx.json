@@ -25,11 +25,19 @@
     "@zukhruf/nx/test",
     "@zukhruf/nx/format"
   ],
+  "namedInputs": {
+    "eltLockfile": [
+      {
+        "runtime": "node --print \"require('node:crypto').hash('sha256', require('node:fs').readFileSync('../elt/package-lock.json'))\""
+      }
+    ]
+  },
   "targetDefaults": {
     "typecheck": {
       "dependsOn": ["format:check", "lint", "...", "generate", "^sdk"],
       "inputs": [
         "...",
+        "eltLockfile",
         {
           "dependentTasksOutputFiles": "**/*.ts"
         }
@@ -42,6 +50,7 @@
       "dependsOn": ["generate", "^sdk", "..."],
       "inputs": [
         "...",
+        "eltLockfile",
         {
           "dependentTasksOutputFiles": "**/*.ts"
         }
