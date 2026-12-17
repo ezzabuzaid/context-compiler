@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 
+import { SemaphoreSlim } from '@zukhruf/async';
 import {
   decisionBatchingMiddleware,
+  decisionRateLimitMiddleware,
   wrapDecisionModel,
 } from '@zukhruf/model-middleware';
 import {
@@ -49,10 +51,15 @@ const write = db.prepare(
 const rowSchema = z.object({ probability: z.number() });
 
 // The questions that the interests ask about one article in one turn of the
-// event loop go to d1 as one call, which answers them in one pass.
-const coalesced = wrapDecisionModel({
+// event loop go to d1 as one call, which answers them in one pass, and at
+// most 8 such calls run at a time: the model carries the limit that
+// DecisionScorer no longer sets.
+const limited = wrapDecisionModel({
   model: d1,
-  middleware: decisionBatchingMiddleware(),
+  middleware: [
+    decisionBatchingMiddleware(),
+    decisionRateLimitMiddleware({ limiter: new SemaphoreSlim(8) }),
+  ],
 });
 
 // The decision model behind the table: it reads the stored answer and asks
@@ -90,7 +97,7 @@ const cached: typeof d1 = {
         },
         warnings: [],
       };
-    const result = await coalesced.doDecide(options);
+    const result = await limited.doDecide(options);
     const answer = result.answers[id];
     if (answer?.type === 'boolean')
       write.run(part.text, question.instructions, answer.probability);
