@@ -49,7 +49,7 @@ const program = new Program('context-compiler')
   )
   .option(
     '--transcription-model <id>',
-    'file name of a speech model installed on this Mac, such as cohere-transcribe-arabic-07-2026-Q8_0.gguf, or off',
+    "id of a speech model installed on this Mac, such as 'Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf:Q8_0', or off",
   )
   .showHelpAfterError('(add --help for additional information)')
   // Each command reads its own options, so sync watch --connector reaches

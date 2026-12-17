@@ -127,8 +127,8 @@ export class Settings implements Disposable {
       }));
   }
 
-  // The transcription model the user chose, by its file name: the hosts find
-  // the file on whichever Mac reads the store.
+  // The transcription model the user chose, by its id (its store and its id
+  // in that store): the hosts find it on whichever Mac reads the store.
   transcription(): string | null {
     const row = this.settings
       .prepare('SELECT model FROM transcription WHERE id = 1')

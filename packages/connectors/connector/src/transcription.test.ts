@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -156,11 +156,12 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   const audio = join(directory.path, 'voice.opus');
   await writeFile(audio, Buffer.from([0, 1, 2, 3]));
   // A whisper.cpp model's magic is enough for discovery to list the model.
-  const snapshot = join(
-    directory.path,
-    'hub/models--ggerganov--whisper.cpp/snapshots/a1',
-  );
+  // hf-hub's refs/main names the snapshot of the repo's main branch.
+  const repo = join(directory.path, 'hub/models--ggerganov--whisper.cpp');
+  const snapshot = join(repo, 'snapshots/a1');
   await mkdir(snapshot, { recursive: true });
+  await mkdir(join(repo, 'refs'));
+  await writeFile(join(repo, 'refs/main'), 'a1');
   await writeFile(join(snapshot, 'ggml-small.bin'), 'lmgg');
   // The Vision pool on a store of the test's own: a Pool sends the reads and
   // a PoolWorkers offers the worker.
@@ -189,6 +190,8 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
     new SpeechModels({
       hub: join(directory.path, 'hub'),
       home: directory.path,
+      clock: globalThis,
+      env: process.env,
     }),
     ocr,
     fileURLToPath(
@@ -241,7 +244,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
     )[0]?.status;
   await pipeline.run();
   assert.equal(await status(), 'empty');
-  other.setTranscription('ggml-small.bin');
+  other.setTranscription('Hugging Face:ggerganov/whisper.cpp:small');
   await host.refresh();
   // The stored voice note as the attachment text rule gives it to the parser.
   const stored = {
@@ -249,7 +252,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
     head: async (length: number) => (await readFile(audio)).subarray(0, length),
   };
   const identity = await host.parser.identityFor(stored);
-  assert.ok(identity?.includes('ggml-small.bin'));
+  assert.ok(identity?.includes('Hugging Face:ggerganov/whisper.cpp:small'));
   // The real decoder fails on these deliberately corrupt bytes. Its failure
   // proves that the already-built pipeline used the newly enabled model.
   await pipeline.run();
@@ -262,4 +265,93 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   await host.refresh();
   await pipeline.run();
   assert.equal(await status(), 'empty');
+});
+
+// Stand-ins for df and mdutil, the only programs on the PATH of the env that
+// SpeechModels gives Spotlight: Spotlight indexing that is off for the home folder's volume
+// cannot be made without turning it off for the whole Mac. `df -P <home>` names
+// the volume and `mdutil -s <volume>` says that Spotlight does not index it.
+// Any other call exits with 64.
+async function spotlightOff(
+  folder: string,
+  home: string,
+  volume: string,
+): Promise<Record<string, string | undefined>> {
+  const bin = join(folder, 'bin');
+  await mkdir(bin);
+  const scripts = {
+    df: `const args = process.argv.slice(2);
+if (args.length === 2 && args[0] === '-P' && args[1] === ${JSON.stringify(home)})
+  process.stdout.write(${JSON.stringify(`Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk3s5 1942700360 1 1 1% ${volume}\n`)});
+else process.exitCode = 64;
+`,
+    mdutil: `const args = process.argv.slice(2);
+if (args.length === 2 && args[0] === '-s' && args[1] === ${JSON.stringify(volume)})
+  process.stdout.write(${JSON.stringify(`${volume}:\n\tIndexing disabled.\n`)});
+else process.exitCode = 64;
+`,
+  };
+  for (const [name, script] of Object.entries(scripts)) {
+    const path = join(bin, name);
+    await writeFile(path, `#!${process.execPath}\n${script}`);
+    await chmod(path, 0o755);
+  }
+  return { PATH: bin };
+}
+
+test('a model that is not installed is refused with the ids of the installed models and the problems that may hide it', async () => {
+  // Arrange
+  await using directory = await new TemporaryFiles().directory(
+    'transcription-configure-',
+  );
+  installSettings(directory.path);
+  const hub = join(directory.path, 'hub');
+  const repo = join(hub, 'models--ggerganov--whisper.cpp');
+  await mkdir(join(repo, 'snapshots/a1'), { recursive: true });
+  await mkdir(join(repo, 'refs'));
+  await writeFile(join(repo, 'refs/main'), 'a1');
+  await writeFile(join(repo, 'snapshots/a1/ggml-small.bin'), 'lmgg');
+  // Outside a store that names its files, a whisper.cpp model counts from
+  // 1 MiB.
+  const hex = join(
+    directory.path,
+    'Library/Application Support/hex/models/ggml-large-v3-turbo.bin',
+  );
+  await mkdir(dirname(hex), { recursive: true });
+  await writeFile(
+    hex,
+    Buffer.concat([Buffer.from('lmgg'), Buffer.alloc(1024 * 1024)]),
+  );
+  const volume = '/System/Volumes/Data';
+  await using ocr = new Pool({
+    kind: visionKind,
+    store: join(directory.path, 'pool.sqlite'),
+    clock: globalThis,
+  });
+  await using host = new Transcription(
+    directory.path,
+    new SpeechModels({
+      hub,
+      home: directory.path,
+      clock: globalThis,
+      env: await spotlightOff(directory.path, directory.path, volume),
+    }),
+    ocr,
+    fileURLToPath(
+      import.meta.resolve('@eltjs/transcription-local/transcribe-local'),
+    ),
+    join(directory.path, 'pool.sqlite'),
+    globalThis,
+    process.env,
+  );
+
+  // Act
+  const configured = host.configure('ggml-small.bin');
+
+  // Assert
+  await assert.rejects(configured, {
+    message: `No speech model ggml-small.bin is installed on this Mac. Installed: Hex:ggml-large-v3-turbo, Hugging Face:ggerganov/whisper.cpp:small. Problems: {"kind":"spotlight-off","discoverer":"spotlight","volume":"${volume}"}.`,
+  });
+  using settings = new Settings(directory.path);
+  assert.equal(settings.transcription(), null);
 });

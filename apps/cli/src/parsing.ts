@@ -103,6 +103,8 @@ class Started implements AsyncDisposable {
       new SpeechModels({
         hub: join(homedir(), '.cache/huggingface/hub'),
         home: homedir(),
+        clock: globalThis,
+        env: process.env,
       }),
       this.#ocr,
       installation.helper('transcribe-local'),

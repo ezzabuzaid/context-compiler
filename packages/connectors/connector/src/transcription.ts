@@ -23,12 +23,17 @@ import {
 import { TranscriptionWorker } from '@eltjs/transcription-local/transcription-worker';
 import { Settings } from '@workspace/settings';
 
-// The hosts share the user's saved choice: the file name of a speech model,
-// which each host finds wherever it is installed on its own Mac. Each host
-// builds its Vision pool; this builds the pool of the chosen model's engine
-// on the store of the computer, so the hosts that chose the same model share
-// one engine, which loads the weights as soon as the model is chosen.
-// refresh notices choices another CLI process saved in the same settings.
+// No host gives a signal that ends a search for the speech models, and
+// disposal does not wait for one, so nothing cancels a search.
+const uncancelled = new AbortController().signal;
+
+// The hosts share the user's saved choice: the id of a speech model, its
+// store and its id in that store, which each host finds in that store on its
+// own Mac. Each host builds its Vision pool; this builds the pool of the
+// chosen model's engine on the store of the computer, so the hosts that chose
+// the same model share one engine, which loads the weights as soon as the
+// model is chosen. refresh notices choices another CLI process saved in the
+// same settings.
 export class Transcription implements AsyncDisposable {
   readonly #settings: Settings;
   readonly #models: SpeechModels;
@@ -102,7 +107,9 @@ export class Transcription implements AsyncDisposable {
       const configuration =
         loading.chosen === null
           ? undefined
-          : (await this.#models.find(loading.chosen))?.configuration;
+          : (await this.#models.list(uncancelled)).models.find(
+              ({ id }) => id === loading.chosen,
+            )?.configuration;
       if (this.#choice !== loading) {
         loading.done.resolve();
         return;
@@ -153,29 +160,20 @@ export class Transcription implements AsyncDisposable {
     if (this.#failedClosings.length > 0) throw this.#failedClosings[0];
   }
 
-  // Saves the installed model with this file name, or null to stop
-  // transcribing.
+  // Saves the installed model with this id, or null to stop transcribing.
+  // A problem of the search, such as Spotlight indexing that is off, may hide
+  // the model, so the error names each one.
   async configure(id: string | null): Promise<void> {
     if (id !== null) {
-      const installed = await this.#models.list();
-      if (!installed.some((candidate) => candidate.id === id))
+      const { models, problems } = await this.#models.list(uncancelled);
+      if (!models.some((model) => model.id === id))
         throw new Error(
-          `No speech model ${id} is installed on this Mac. Installed: ${installed.map((candidate) => candidate.id).join(', ') || 'none'}.`,
+          `No speech model ${id} is installed on this Mac. Installed: ${models.map((model) => model.id).join(', ') || 'none'}.${problems.length === 0 ? '' : ` Problems: ${problems.map((problem) => JSON.stringify(problem)).join(', ')}.`}`,
         );
       await TranscriptionWorker.check(this.#helper, { env: this.#env });
     }
     this.#settings.setTranscription(id);
     await this.refresh();
-  }
-
-  async choices() {
-    return {
-      selected: this.#settings.transcription(),
-      models: (await this.#models.list()).map(({ id, title }) => ({
-        id,
-        title,
-      })),
-    };
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

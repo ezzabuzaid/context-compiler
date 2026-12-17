@@ -51,7 +51,7 @@ npx nx run cli:start -- <command>
 | `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.           |
 | `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.     |
 
-Every command takes `--json`, which prints JSON and never prompts. Two options belong to the program, not to a command, and must come before the command name: `--directory <path>` picks another store, and `--transcription-model <file|off>` sets the speech model used for audio. After the command name they fail as unknown options.
+Every command takes `--json`, which prints JSON and never prompts. Two options belong to the program, not to a command, and must come before the command name: `--directory <path>` picks another store, and `--transcription-model <id|off>` sets the speech model used for audio, by its id, such as `Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf:Q8_0`; a missing id is refused with the installed ids. After the command name they fail as unknown options.
 
 ## Set up a connector
 
