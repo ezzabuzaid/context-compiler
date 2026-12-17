@@ -52,7 +52,9 @@ async function query(
   text: string,
 ): Promise<Record<string, unknown>[]> {
   await using sql = postgres(url, { max: 1, onnotice: () => {} });
-  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+  return (await sql.unsafe(text)).map((row) =>
+    Object.fromEntries(Object.entries(row)),
+  );
 }
 
 // A store that the first check of a watch reads as changed, and that never
@@ -211,90 +213,83 @@ class OneSourceConnector extends Connector {
   }
 }
 
-test(
-  'an import whose signal aborts stops at its next note, records the pass cancelled and no failure, and the next import resumes from the saved cursor',
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('import-');
-    await using database = await warehouses.database({ signal: t.signal });
-    const reads: unknown[] = [];
-    const paused = Promise.withResolvers<void>();
-    const resume = Promise.withResolvers<void>();
-    const connector = new OneSourceConnector(
-      new TwoNotesSource(reads, () => {
-        paused.resolve();
-        return resume.promise;
-      }),
+test('an import whose signal aborts stops at its next note, records the pass cancelled and no failure, and the next import resumes from the saved cursor', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  const reads: unknown[] = [];
+  const paused = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const connector = new OneSourceConnector(
+    new TwoNotesSource(reads, () => {
+      paused.resolve();
+      return resume.promise;
+    }),
+    database.connectionString,
+  );
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const selection = {
+    connector: connector.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], {
+    facts: () => connector,
+  });
+  const stop = new AbortController();
+  const lost = 'The flight is no longer this pass’s';
+  const first = connector.import(settings, selection, stop.signal);
+  const stopped = assert.rejects(first, (error) => error === lost);
+  await paused.promise;
+
+  stop.abort(lost);
+  resume.resolve();
+  await stopped;
+  // What status shows until the next pass: a stop is not a failure.
+  const failure = settings.connectionFailure(selection);
+  const next = await connector.import(settings, selection);
+
+  assert.equal(failure, undefined);
+  assert.deepEqual(next, { status: 'imported' });
+  assert.deepEqual(reads.slice(1), [{ after: 1 }]);
+  assert.deepEqual(
+    await query(
       database.connectionString,
-    );
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const selection = {
-      connector: connector.name,
-      scope: {},
-      includeAttachments: false,
-    };
-    settings.select([selection], {
-      facts: () => connector,
-    });
-    const stop = new AbortController();
-    const lost = 'The flight is no longer this pass’s';
-    const first = connector.import(settings, selection, stop.signal);
-    const stopped = assert.rejects(first, (error) => error === lost);
-    await paused.promise;
-
-    stop.abort(lost);
-    resume.resolve();
-    await stopped;
-    // What status shows until the next pass: a stop is not a failure.
-    const failure = settings.connectionFailure(selection);
-    const next = await connector.import(settings, selection);
-
-    assert.equal(failure, undefined);
-    assert.deepEqual(next, { status: 'imported' });
-    assert.deepEqual(reads.slice(1), [{ after: 1 }]);
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT status FROM marts.sync_attempts ORDER BY attempt_id',
-      ),
-      [{ status: 'cancelled' }, { status: 'succeeded' }],
-    );
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT id FROM marts.one_source_notes ORDER BY id',
-      ),
-      [{ id: 'n1' }, { id: 'n2' }],
-    );
-  },
-);
-
-test(
-  'a pass whose process was killed is recorded failed once the next import begins, and that import resumes from its last checkpoint',
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('import-');
-    await using database = await warehouses.database({ signal: t.signal });
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const reads: unknown[] = [];
-    const connector = new OneSourceConnector(
-      new TwoNotesSource(reads, async () => {}),
+      'SELECT status FROM marts.sync_attempts ORDER BY attempt_id',
+    ),
+    [{ status: 'cancelled' }, { status: 'succeeded' }],
+  );
+  assert.deepEqual(
+    await query(
       database.connectionString,
-    );
-    const selection = {
-      connector: connector.name,
-      scope: {},
-      includeAttachments: false,
-    };
-    settings.select([selection], {
-      facts: () => connector,
-    });
-    // The same import in a process of its own, whose source commits the
-    // first note and then waits until the process is killed, as a process
-    // that runs out of memory or is quit mid-pass leaves its pass.
-    const pass = `
+      'SELECT id FROM marts.one_source_notes ORDER BY id',
+    ),
+    [{ id: 'n1' }, { id: 'n2' }],
+  );
+});
+
+test('a pass whose process was killed is recorded failed once the next import begins, and that import resumes from its last checkpoint', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const reads: unknown[] = [];
+  const connector = new OneSourceConnector(
+    new TwoNotesSource(reads, async () => {}),
+    database.connectionString,
+  );
+  const selection = {
+    connector: connector.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], {
+    facts: () => connector,
+  });
+  // The same import in a process of its own, whose source commits the
+  // first note and then waits until the process is killed, as a process
+  // that runs out of memory or is quit mid-pass leaves its pass.
+  const pass = `
       const { Catalog, Gauge, Source, Stream } = await import('@eltjs/elt');
       class Unchanging extends Gauge { async read() { return 0; } }
       const { Settings } = await import('@workspace/settings');
@@ -338,113 +333,100 @@ test(
       }
       await new OneSourceConnector().import(new Settings(process.env.STORE), JSON.parse(process.env.SELECTION));
     `;
-    const killed = spawn(
-      process.execPath,
-      ['--input-type=module', '-e', pass],
+  const killed = spawn(process.execPath, ['--input-type=module', '-e', pass], {
+    cwd: join(import.meta.dirname, '..'),
+    env: {
+      ...process.env,
+      CONNECTOR: pathToFileURL(join(import.meta.dirname, 'connector.ts')).href,
+      STORE: join(scratch.path, 'Imports'),
+      SELECTION: JSON.stringify(selection),
+      WAREHOUSE: database.connectionString,
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  await once(killed.stdout, 'data');
+  killed.kill('SIGKILL');
+  await once(killed, 'exit');
+
+  const next = await connector.import(settings, selection);
+
+  assert.deepEqual(next, { status: 'imported' });
+  assert.deepEqual(reads, [{ after: 1 }]);
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT status, error, failure_type FROM marts.sync_attempts ORDER BY attempt_id',
+    ),
+    [
       {
-        cwd: join(import.meta.dirname, '..'),
-        env: {
-          ...process.env,
-          CONNECTOR: pathToFileURL(join(import.meta.dirname, 'connector.ts'))
-            .href,
-          STORE: join(scratch.path, 'Imports'),
-          SELECTION: JSON.stringify(selection),
-          WAREHOUSE: database.connectionString,
-        },
-        stdio: ['ignore', 'pipe', 'inherit'],
+        status: 'failed',
+        error:
+          'The session running this pass ended before the pass did: its process stopped, or lost the database',
+        failure_type: 'system',
       },
-    );
-    await once(killed.stdout, 'data');
-    killed.kill('SIGKILL');
-    await once(killed, 'exit');
+      { status: 'succeeded', error: null, failure_type: null },
+    ],
+  );
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT attempt_id::int AS attempt_id, stream, status FROM marts.extraction_coverage ORDER BY attempt_id',
+    ),
+    [
+      { attempt_id: 1, stream: 'notes', status: 'failed' },
+      { attempt_id: 2, stream: 'notes', status: 'succeeded' },
+    ],
+  );
+});
 
-    const next = await connector.import(settings, selection);
+test('an import whose signal aborts once its pass committed is imported with its pass succeeded, and the next import has the text of the files it stored', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  const file = join(scratch.path, 'Store/invoice.txt');
+  await mkdir(join(scratch.path, 'Store'));
+  await writeFile(file, 'Careem invoice 4471');
+  const source = new OneFileSource(file);
+  const connector = new OneSourceConnector(source, database.connectionString);
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const selection = {
+    connector: connector.name,
+    scope: {},
+    includeAttachments: true,
+  };
+  settings.select([selection], {
+    facts: () => connector,
+  });
+  const stop = new AbortController();
+  // The pass is recorded before its end is published, so the signal aborts
+  // after the pass committed. The text may be read by then or not: each
+  // commit starts a refresh of the derived data while the pass goes on.
+  // The channel also carries the passes of the tests that run beside it.
+  const abort = (message: unknown) => {
+    if (message instanceof PassFinished && message.connection.source === source)
+      stop.abort();
+  };
+  using subscription = new DisposableStack();
+  passChannels.finish.subscribe(abort);
+  subscription.defer(() => passChannels.finish.unsubscribe(abort));
 
-    assert.deepEqual(next, { status: 'imported' });
-    assert.deepEqual(reads, [{ after: 1 }]);
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT status, error, failure_type FROM marts.sync_attempts ORDER BY attempt_id',
-      ),
-      [
-        {
-          status: 'failed',
-          error:
-            'The session running this pass ended before the pass did: its process stopped, or lost the database',
-          failure_type: 'system',
-        },
-        { status: 'succeeded', error: null, failure_type: null },
-      ],
-    );
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT attempt_id::int AS attempt_id, stream, status FROM marts.extraction_coverage ORDER BY attempt_id',
-      ),
-      [
-        { attempt_id: 1, stream: 'notes', status: 'failed' },
-        { attempt_id: 2, stream: 'notes', status: 'succeeded' },
-      ],
-    );
-  },
-);
+  const first = await connector.import(settings, selection, stop.signal);
+  const next = await connector.import(settings, selection);
 
-test(
-  'an import whose signal aborts once its pass committed is imported with its pass succeeded, and the next import has the text of the files it stored',
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('import-');
-    await using database = await warehouses.database({ signal: t.signal });
-    const file = join(scratch.path, 'Store/invoice.txt');
-    await mkdir(join(scratch.path, 'Store'));
-    await writeFile(file, 'Careem invoice 4471');
-    const source = new OneFileSource(file);
-    const connector = new OneSourceConnector(source, database.connectionString);
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const selection = {
-      connector: connector.name,
-      scope: {},
-      includeAttachments: true,
-    };
-    settings.select([selection], {
-      facts: () => connector,
-    });
-    const stop = new AbortController();
-    // The pass is recorded before its end is published, so the signal aborts
-    // after the pass committed. The text may be read by then or not: each
-    // commit starts a refresh of the derived data while the pass goes on.
-    // The channel also carries the passes of the tests that run beside it.
-    const abort = (message: unknown) => {
-      if (
-        message instanceof PassFinished &&
-        message.connection.source === source
-      )
-        stop.abort();
-    };
-    using subscription = new DisposableStack();
-    passChannels.finish.subscribe(abort);
-    subscription.defer(() => passChannels.finish.unsubscribe(abort));
-
-    const first = await connector.import(settings, selection, stop.signal);
-    const next = await connector.import(settings, selection);
-
-    assert.deepEqual(first, { status: 'imported' });
-    assert.deepEqual(next, { status: 'imported' });
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT status FROM marts.sync_attempts ORDER BY attempt_id',
-      ),
-      [{ status: 'succeeded' }, { status: 'succeeded' }],
-    );
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT content FROM marts.one_source_attachment_text',
-      ),
-      [{ content: 'Careem invoice 4471' }],
-    );
-  },
-);
+  assert.deepEqual(first, { status: 'imported' });
+  assert.deepEqual(next, { status: 'imported' });
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT status FROM marts.sync_attempts ORDER BY attempt_id',
+    ),
+    [{ status: 'succeeded' }, { status: 'succeeded' }],
+  );
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT content FROM marts.one_source_attachment_text',
+    ),
+    [{ content: 'Careem invoice 4471' }],
+  );
+});

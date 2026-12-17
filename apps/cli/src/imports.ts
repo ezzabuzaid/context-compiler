@@ -4,11 +4,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { SemaphoreSlim } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
+import { SingleFlight } from '@zukhruf/single-flight';
 import {
   FlightFailedError,
   FlightInterruptedError,
-  SingleFlight,
-} from '@zukhruf/single-flight';
+  SocketStore,
+} from '@zukhruf/single-flight/socket';
 import postgres from 'postgres';
 
 import {
@@ -183,15 +184,15 @@ export class Imports {
       }).clear();
     }
     settings.select(selections, { facts });
-    await using flights = this.#flights();
+    await using store = this.#flightStore();
+    const flights = new SingleFlight(store);
     await removeStale(settings, flights);
   }
 
   // Where every setup and sync of these imports meets the others: a pass of
   // an import runs in one of them at a time, and the rest wait for its lines.
-  #flights(): SingleFlight<readonly SyncLine[]> {
-    return new SingleFlight({
-      directory: this.root,
+  #flightStore(): SocketStore<readonly SyncLine[]> {
+    return new SocketStore(this.root, {
       codec: { encode: JSON.stringify, decode: JSON.parse },
       clock: globalThis,
     });
@@ -290,7 +291,8 @@ export class Imports {
         throw new Error(`${name} is not set up; run: setup`);
     await this.#parsing.prepare();
     {
-      await using flights = this.#flights();
+      await using store = this.#flightStore();
+      const flights = new SingleFlight(store);
       await removeStale(settings, flights);
     }
     using _ = interruptible(observer);
@@ -372,7 +374,8 @@ export class Imports {
     const selections = selected(settings);
     // Syncs and watches read the files they store.
     await this.#parsing.prepare();
-    await using flights = this.#flights();
+    await using store = this.#flightStore();
+    const flights = new SingleFlight(store);
     await removeStale(settings, flights);
     const imports = [];
     // A selected connector that is not loaded cannot sync; status says so,

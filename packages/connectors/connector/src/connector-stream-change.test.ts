@@ -51,7 +51,9 @@ async function query(
   text: string,
 ): Promise<Record<string, unknown>[]> {
   await using sql = postgres(url, { max: 1, onnotice: () => {} });
-  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+  return (await sql.unsafe(text)).map((row) =>
+    Object.fromEntries(Object.entries(row)),
+  );
 }
 
 // A store that the first check of a watch reads as changed, and that never
@@ -205,205 +207,193 @@ async function heardClears<T>(
   }
 }
 
-test(
-  'an import whose stream changed its primary key since the last import clears that copy and loads it again, with only the rows the app holds now, and says it cleared it',
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('import-');
-    await using database = await warehouses.database({ signal: t.signal });
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const reads: { stream: string; state: unknown }[] = [];
-    const before = new OneSourceConnector(
-      database.connectionString,
-      new RekeyedSource(
-        ['id'],
-        [
-          { id: 'm1', chat: 'a', text: 'hi' },
-          { id: 'm2', chat: 'a', text: 'yo' },
-        ],
-        reads,
-      ),
-    );
-    const selection = {
-      connector: before.name,
-      scope: {},
-      includeAttachments: false,
-    };
-    settings.select([selection], { facts: () => before });
-    await before.import(settings, selection);
-    const after = new OneSourceConnector(
-      database.connectionString,
-      new RekeyedSource(
-        ['chat', 'id'],
-        [{ id: 'm1', chat: 'a', text: 'hi again' }],
-        reads,
-      ),
-    );
-
-    const { outcome, heard } = await heardClears(() =>
-      after.import(settings, selection),
-    );
-
-    assert.deepEqual(outcome, { status: 'imported' });
-    assert.equal(settings.connectionFailure(selection), undefined);
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT id, chat, text FROM marts.one_source_messages ORDER BY id',
-      ),
-      [{ id: 'm1', chat: 'a', text: 'hi again' }],
-    );
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT stream, status FROM marts.stream_status ORDER BY stream',
-      ),
+test('an import whose stream changed its primary key since the last import clears that copy and loads it again, with only the rows the app holds now, and says it cleared it', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const reads: { stream: string; state: unknown }[] = [];
+  const before = new OneSourceConnector(
+    database.connectionString,
+    new RekeyedSource(
+      ['id'],
       [
-        { stream: 'chats', status: 'succeeded' },
-        { stream: 'messages', status: 'succeeded' },
+        { id: 'm1', chat: 'a', text: 'hi' },
+        { id: 'm2', chat: 'a', text: 'yo' },
       ],
-    );
-    assert.deepEqual(
-      heard.map((message) =>
-        message instanceof CopyCleared
-          ? {
-              stream: message.copy.from.name,
-              changed: message.error instanceof StreamChangeError,
-            }
-          : message,
-      ),
-      [{ stream: 'messages', changed: true }],
-    );
-  },
-);
-
-test(
-  'an import that clears a copy whose stream changed keeps the rows and the checkpoint of every other copy, also of one that failed for another reason',
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('import-');
-    await using database = await warehouses.database({ signal: t.signal });
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const reads: { stream: string; state: unknown }[] = [];
-    const before = new OneSourceConnector(
-      database.connectionString,
-      new RekeyedSource(['id'], [{ id: 'm1', chat: 'a', text: 'hi' }], reads),
-    );
-    const selection = {
-      connector: before.name,
-      scope: {},
-      includeAttachments: false,
-    };
-    settings.select([selection], { facts: () => before });
-    await before.import(settings, selection);
-    const first = reads.length;
-    const after = new OneSourceConnector(
-      database.connectionString,
-      new RekeyedSource(
-        ['chat', 'id'],
-        [{ id: 'm1', chat: 'a', text: 'hi' }],
-        reads,
-        true,
-      ),
-    );
-
-    await after.import(settings, selection);
-
-    // Each pass of the second import reads the chats from their cursor, also
-    // the one after the pass in which the chats failed.
-    const resumed = reads
-      .slice(first)
-      .filter(({ stream }) => stream === 'chats')
-      .map(({ state }) => JSON.stringify(state));
-    assert.ok(resumed.length >= 2, `${resumed.length} passes read the chats`);
-    assert.deepEqual(new Set(resumed), new Set(['{"after":"a"}']));
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT id FROM marts.one_source_chats',
-      ),
-      [{ id: 'a' }],
-    );
-  },
-);
-
-test(
-  'a watch whose stream changed its primary key since the last import clears that copy and loads it again, with only the rows the app holds now, and says it cleared it',
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('import-');
-    await using database = await warehouses.database({ signal: t.signal });
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const reads: { stream: string; state: unknown }[] = [];
-    const before = new OneSourceConnector(
-      database.connectionString,
-      new RekeyedSource(
-        ['id'],
-        [
-          { id: 'm1', chat: 'a', text: 'hi' },
-          { id: 'm2', chat: 'a', text: 'yo' },
-        ],
-        reads,
-      ),
-    );
-    const selection = {
-      connector: before.name,
-      scope: {},
-      includeAttachments: false,
-    };
-    settings.select([selection], { facts: () => before });
-    await before.import(settings, selection);
-    const rekeyed = new RekeyedSource(
+      reads,
+    ),
+  );
+  const selection = {
+    connector: before.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], { facts: () => before });
+  await before.import(settings, selection);
+  const after = new OneSourceConnector(
+    database.connectionString,
+    new RekeyedSource(
       ['chat', 'id'],
       [{ id: 'm1', chat: 'a', text: 'hi again' }],
       reads,
-    );
-    const after = new OneSourceConnector(database.connectionString, rekeyed);
-    // The watch runs until the messages copy loaded completely, or until the
-    // time a watch takes to retry a failed copy once has long passed.
-    const stop = new AbortController();
-    const loaded = (message: unknown) => {
-      if (
-        message instanceof PassFinished &&
-        message.connection.source === rekeyed &&
-        message.outcomes.some(
-          ({ copy, failures }) =>
-            copy.from.name === 'messages' && failures.length === 0,
-        )
+    ),
+  );
+
+  const { outcome, heard } = await heardClears(() =>
+    after.import(settings, selection),
+  );
+
+  assert.deepEqual(outcome, { status: 'imported' });
+  assert.equal(settings.connectionFailure(selection), undefined);
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT id, chat, text FROM marts.one_source_messages ORDER BY id',
+    ),
+    [{ id: 'm1', chat: 'a', text: 'hi again' }],
+  );
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT stream, status FROM marts.stream_status ORDER BY stream',
+    ),
+    [
+      { stream: 'chats', status: 'succeeded' },
+      { stream: 'messages', status: 'succeeded' },
+    ],
+  );
+  assert.deepEqual(
+    heard.map((message) =>
+      message instanceof CopyCleared
+        ? {
+            stream: message.copy.from.name,
+            changed: message.error instanceof StreamChangeError,
+          }
+        : message,
+    ),
+    [{ stream: 'messages', changed: true }],
+  );
+});
+
+test('an import that clears a copy whose stream changed keeps the rows and the checkpoint of every other copy, also of one that failed for another reason', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const reads: { stream: string; state: unknown }[] = [];
+  const before = new OneSourceConnector(
+    database.connectionString,
+    new RekeyedSource(['id'], [{ id: 'm1', chat: 'a', text: 'hi' }], reads),
+  );
+  const selection = {
+    connector: before.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], { facts: () => before });
+  await before.import(settings, selection);
+  const first = reads.length;
+  const after = new OneSourceConnector(
+    database.connectionString,
+    new RekeyedSource(
+      ['chat', 'id'],
+      [{ id: 'm1', chat: 'a', text: 'hi' }],
+      reads,
+      true,
+    ),
+  );
+
+  await after.import(settings, selection);
+
+  // Each pass of the second import reads the chats from their cursor, also
+  // the one after the pass in which the chats failed.
+  const resumed = reads
+    .slice(first)
+    .filter(({ stream }) => stream === 'chats')
+    .map(({ state }) => JSON.stringify(state));
+  assert.ok(resumed.length >= 2, `${resumed.length} passes read the chats`);
+  assert.deepEqual(new Set(resumed), new Set(['{"after":"a"}']));
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT id FROM marts.one_source_chats',
+    ),
+    [{ id: 'a' }],
+  );
+});
+
+test('a watch whose stream changed its primary key since the last import clears that copy and loads it again, with only the rows the app holds now, and says it cleared it', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const reads: { stream: string; state: unknown }[] = [];
+  const before = new OneSourceConnector(
+    database.connectionString,
+    new RekeyedSource(
+      ['id'],
+      [
+        { id: 'm1', chat: 'a', text: 'hi' },
+        { id: 'm2', chat: 'a', text: 'yo' },
+      ],
+      reads,
+    ),
+  );
+  const selection = {
+    connector: before.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], { facts: () => before });
+  await before.import(settings, selection);
+  const rekeyed = new RekeyedSource(
+    ['chat', 'id'],
+    [{ id: 'm1', chat: 'a', text: 'hi again' }],
+    reads,
+  );
+  const after = new OneSourceConnector(database.connectionString, rekeyed);
+  // The watch runs until the messages copy loaded completely, or until the
+  // time a watch takes to retry a failed copy once has long passed.
+  const stop = new AbortController();
+  const loaded = (message: unknown) => {
+    if (
+      message instanceof PassFinished &&
+      message.connection.source === rekeyed &&
+      message.outcomes.some(
+        ({ copy, failures }) =>
+          copy.from.name === 'messages' && failures.length === 0,
       )
-        stop.abort();
-    };
-    using subscription = new DisposableStack();
-    passChannels.finish.subscribe(loaded);
-    subscription.defer(() => passChannels.finish.unsubscribe(loaded));
-    const timeout = setTimeout(() => stop.abort(), 30_000);
-    subscription.defer(() => clearTimeout(timeout));
+    )
+      stop.abort();
+  };
+  using subscription = new DisposableStack();
+  passChannels.finish.subscribe(loaded);
+  subscription.defer(() => passChannels.finish.unsubscribe(loaded));
+  const timeout = setTimeout(() => stop.abort(), 30_000);
+  subscription.defer(() => clearTimeout(timeout));
 
-    const { outcome, heard } = await heardClears(() =>
-      after.watch(settings, selection, stop.signal),
-    );
+  const { outcome, heard } = await heardClears(() =>
+    after.watch(settings, selection, stop.signal),
+  );
 
-    assert.deepEqual(outcome, { status: 'imported' });
-    assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT id, chat, text FROM marts.one_source_messages ORDER BY id',
-      ),
-      [{ id: 'm1', chat: 'a', text: 'hi again' }],
-    );
-    assert.deepEqual(
-      heard.map((message) =>
-        message instanceof CopyCleared
-          ? {
-              stream: message.copy.from.name,
-              changed: message.error instanceof StreamChangeError,
-            }
-          : message,
-      ),
-      [{ stream: 'messages', changed: true }],
-    );
-  },
-);
+  assert.deepEqual(outcome, { status: 'imported' });
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT id, chat, text FROM marts.one_source_messages ORDER BY id',
+    ),
+    [{ id: 'm1', chat: 'a', text: 'hi again' }],
+  );
+  assert.deepEqual(
+    heard.map((message) =>
+      message instanceof CopyCleared
+        ? {
+            stream: message.copy.from.name,
+            changed: message.error instanceof StreamChangeError,
+          }
+        : message,
+    ),
+    [{ stream: 'messages', changed: true }],
+  );
+});

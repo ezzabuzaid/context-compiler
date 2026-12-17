@@ -42,7 +42,9 @@ async function query(
   text: string,
 ): Promise<Record<string, unknown>[]> {
   await using sql = postgres(url, { max: 1, onnotice: () => {} });
-  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+  return (await sql.unsafe(text)).map((row) =>
+    Object.fromEntries(Object.entries(row)),
+  );
 }
 
 function connector(url: string): OpenSooqConnector {

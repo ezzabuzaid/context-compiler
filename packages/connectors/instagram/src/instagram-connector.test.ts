@@ -26,7 +26,7 @@ import {
   postgresSession,
   warehouse,
 } from '@eltjs/elt-postgresql';
-import { ScratchMac } from '@eltjs/sdk-chromium-cookies/test';
+import { ScratchMac } from '@eltjs/sdk-chromium-cookies/testing';
 import { ImageFormat } from '@eltjs/source-apple-macos/image-format';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { VisionWorker } from '@eltjs/source-apple-macos/vision';

@@ -51,7 +51,9 @@ async function query(
   text: string,
 ): Promise<Record<string, unknown>[]> {
   await using sql = postgres(url, { max: 1, onnotice: () => {} });
-  return (await sql.unsafe(text)).map((row) => ({ ...row }));
+  return (await sql.unsafe(text)).map((row) =>
+    Object.fromEntries(Object.entries(row)),
+  );
 }
 
 // A store that the first check of a watch reads as changed, and that never
@@ -207,130 +209,119 @@ function selected(
   return selection;
 }
 
-test(
-  'an import of a connector with two sources loads both into the warehouse, with the text of the files each stored, and a rerun writes nothing',
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('sources-');
-    await using database = await warehouses.database({ signal: t.signal });
-    await mkdir(join(scratch.path, 'Store'));
-    const invoice = join(scratch.path, 'Store/invoice.txt');
-    const receipt = join(scratch.path, 'Store/receipt.txt');
-    await writeFile(invoice, 'Careem invoice 4471');
-    await writeFile(receipt, 'Talabat receipt 9902');
-    const stores = [
-      new Store(
-        'chromium:dia',
-        { notes: [{ id: 'n1', file: invoice }] },
-        StoreDeniedError,
-      ),
-      new Store(
-        'dia-desktop',
-        { archivedTabs: [{ id: 't1', file: receipt }] },
-        StoreDeniedError,
-      ),
-    ] as const;
-    const connector = new TwoStoreConnector(database.connectionString, stores);
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const selection = selected(settings, connector, true);
-    const written: number[] = [];
-    // The channel also carries the passes of the tests that run beside it.
-    const hear = (message: unknown) => {
-      if (
-        message instanceof PassFinished &&
-        stores.some((store) => store === message.connection.source)
-      )
-        written.push(
-          ...message.outcomes.map(({ count, deleted }) => count + deleted),
-        );
-    };
-    passChannels.finish.subscribe(hear);
-    try {
-      const first = await connector.import(settings, selection);
-      const loaded = written.splice(0);
-      const rerun = await connector.import(settings, selection);
-
-      const warehouse = database.connectionString;
-      assert.deepEqual(
-        [first, rerun],
-        [{ status: 'imported' }, { status: 'imported' }],
-      );
-      assert.deepEqual(loaded, [1, 1]);
-      assert.deepEqual(written, [0, 0]);
-      assert.deepEqual(
-        await query(warehouse, 'SELECT id FROM marts.two_stores_notes'),
-        [{ id: 'n1' }],
-      );
-      assert.deepEqual(
-        await query(warehouse, 'SELECT id FROM marts.two_stores_archived_tabs'),
-        [{ id: 't1' }],
-      );
-      assert.deepEqual(
-        await query(
-          warehouse,
-          'SELECT connector, status FROM marts.sync_status ORDER BY connector',
-        ),
-        [
-          { connector: 'two-stores:chromium:dia', status: 'succeeded' },
-          { connector: 'two-stores:dia-desktop', status: 'succeeded' },
-        ],
-      );
-      assert.deepEqual(
-        await query(
-          warehouse,
-          'SELECT content FROM marts.two_stores_attachment_text ORDER BY content',
-        ),
-        [
-          { content: 'Careem invoice 4471' },
-          { content: 'Talabat receipt 9902' },
-        ],
-      );
-      assert.equal((await readPassStatus(warehouse)).pass?.state, 'succeeded');
-    } finally {
-      passChannels.finish.unsubscribe(hear);
-    }
-  },
-);
-
-test(
-  "a second source the user must grant leaves the import partial and the user's to fix, while the first source loads",
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('sources-');
-    await using database = await warehouses.database({ signal: t.signal });
-    class NotesDeniedError extends StoreDeniedError {}
-    class TabsDeniedError extends StoreDeniedError {}
-    const tabs = new Store(
+test('an import of a connector with two sources loads both into the warehouse, with the text of the files each stored, and a rerun writes nothing', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('sources-');
+  await using database = await warehouses.database({ signal: t.signal });
+  await mkdir(join(scratch.path, 'Store'));
+  const invoice = join(scratch.path, 'Store/invoice.txt');
+  const receipt = join(scratch.path, 'Store/receipt.txt');
+  await writeFile(invoice, 'Careem invoice 4471');
+  await writeFile(receipt, 'Talabat receipt 9902');
+  const stores = [
+    new Store(
+      'chromium:dia',
+      { notes: [{ id: 'n1', file: invoice }] },
+      StoreDeniedError,
+    ),
+    new Store(
       'dia-desktop',
-      { archivedTabs: [{ id: 't1' }] },
-      TabsDeniedError,
-    );
-    const connector = new TwoStoreConnector(database.connectionString, [
-      new Store('chromium:dia', { notes: [{ id: 'n1' }] }, NotesDeniedError),
-      tabs,
-    ]);
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const selection = selected(settings, connector);
-    const denied = new TabsDeniedError('Dia’s archive is behind access.');
-    tabs.opening = denied;
+      { archivedTabs: [{ id: 't1', file: receipt }] },
+      StoreDeniedError,
+    ),
+  ] as const;
+  const connector = new TwoStoreConnector(database.connectionString, stores);
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const selection = selected(settings, connector, true);
+  const written: number[] = [];
+  // The channel also carries the passes of the tests that run beside it.
+  const hear = (message: unknown) => {
+    if (
+      message instanceof PassFinished &&
+      stores.some((store) => store === message.connection.source)
+    )
+      written.push(
+        ...message.outcomes.map(({ count, deleted }) => count + deleted),
+      );
+  };
+  passChannels.finish.subscribe(hear);
+  try {
+    const first = await connector.import(settings, selection);
+    const loaded = written.splice(0);
+    const rerun = await connector.import(settings, selection);
 
-    const outcome = await connector.import(settings, selection);
-
-    const { pass } = await readPassStatus(database.connectionString);
-    assert.deepEqual(outcome, { status: 'imported' });
+    const warehouse = database.connectionString;
     assert.deepEqual(
-      await query(
-        database.connectionString,
-        'SELECT id FROM marts.two_stores_notes',
-      ),
+      [first, rerun],
+      [{ status: 'imported' }, { status: 'imported' }],
+    );
+    assert.deepEqual(loaded, [1, 1]);
+    assert.deepEqual(written, [0, 0]);
+    assert.deepEqual(
+      await query(warehouse, 'SELECT id FROM marts.two_stores_notes'),
       [{ id: 'n1' }],
     );
-    assert.deepEqual([pass?.state, pass?.failureType], ['partial', 'config']);
-    assert.match(pass?.error ?? '', /Dia’s archive is behind access\./);
-  },
-);
+    assert.deepEqual(
+      await query(warehouse, 'SELECT id FROM marts.two_stores_archived_tabs'),
+      [{ id: 't1' }],
+    );
+    assert.deepEqual(
+      await query(
+        warehouse,
+        'SELECT connector, status FROM marts.sync_status ORDER BY connector',
+      ),
+      [
+        { connector: 'two-stores:chromium:dia', status: 'succeeded' },
+        { connector: 'two-stores:dia-desktop', status: 'succeeded' },
+      ],
+    );
+    assert.deepEqual(
+      await query(
+        warehouse,
+        'SELECT content FROM marts.two_stores_attachment_text ORDER BY content',
+      ),
+      [{ content: 'Careem invoice 4471' }, { content: 'Talabat receipt 9902' }],
+    );
+    assert.equal((await readPassStatus(warehouse)).pass?.state, 'succeeded');
+  } finally {
+    passChannels.finish.unsubscribe(hear);
+  }
+});
+
+test("a second source the user must grant leaves the import partial and the user's to fix, while the first source loads", async (t) => {
+  await using scratch = await new TemporaryFiles().directory('sources-');
+  await using database = await warehouses.database({ signal: t.signal });
+  class NotesDeniedError extends StoreDeniedError {}
+  class TabsDeniedError extends StoreDeniedError {}
+  const tabs = new Store(
+    'dia-desktop',
+    { archivedTabs: [{ id: 't1' }] },
+    TabsDeniedError,
+  );
+  const connector = new TwoStoreConnector(database.connectionString, [
+    new Store('chromium:dia', { notes: [{ id: 'n1' }] }, NotesDeniedError),
+    tabs,
+  ]);
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const selection = selected(settings, connector);
+  const denied = new TabsDeniedError('Dia’s archive is behind access.');
+  tabs.opening = denied;
+
+  const outcome = await connector.import(settings, selection);
+
+  const { pass } = await readPassStatus(database.connectionString);
+  assert.deepEqual(outcome, { status: 'imported' });
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT id FROM marts.two_stores_notes',
+    ),
+    [{ id: 'n1' }],
+  );
+  assert.deepEqual([pass?.state, pass?.failureType], ['partial', 'config']);
+  assert.match(pass?.error ?? '', /Dia’s archive is behind access\./);
+});
 
 test('the choices of a connector are read from whichever of its sources declares each stream', async () => {
   // Listing choices loads nothing, so no warehouse answers at this address.
@@ -383,54 +374,50 @@ test('the choices of a connector are read from whichever of its sources declares
   });
 });
 
-test(
-  'two sources that declare one stream are refused as two writers of its table, not mixed in it',
-  { timeout: 60_000 },
-  async (t) => {
-    await using scratch = await new TemporaryFiles().directory('sources-');
-    await using database = await warehouses.database({ signal: t.signal });
-    const connector = new TwoStoreConnector(database.connectionString, [
-      new Store(
-        'chromium:dia',
-        { notes: [{ id: 'chromium' }] },
-        StoreDeniedError,
+test('two sources that declare one stream are refused as two writers of its table, not mixed in it', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('sources-');
+  await using database = await warehouses.database({ signal: t.signal });
+  const connector = new TwoStoreConnector(database.connectionString, [
+    new Store(
+      'chromium:dia',
+      { notes: [{ id: 'chromium' }] },
+      StoreDeniedError,
+    ),
+    new Store('dia-desktop', { notes: [{ id: 'dia' }] }, StoreDeniedError),
+  ]);
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const selection = selected(settings, connector);
+
+  const outcome = await connector.import(settings, selection);
+
+  const rows = await query(
+    database.connectionString,
+    'SELECT id FROM marts.two_stores_notes',
+  );
+  const [owner, refused] =
+    rows[0]?.id === 'dia'
+      ? ['two-stores:dia-desktop', 'two-stores:chromium:dia']
+      : ['two-stores:chromium:dia', 'two-stores:dia-desktop'];
+  assert.deepEqual(outcome, { status: 'imported' });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(
+    (
+      await query(
+        database.connectionString,
+        'SELECT connector, status, error FROM marts.sync_status ORDER BY connector',
+      )
+    ).map(({ connector, status, error }) => [connector, status, error]),
+    [owner, refused]
+      .sort()
+      .map((connection) =>
+        connection === owner
+          ? [owner, 'succeeded', null]
+          : [
+              refused,
+              'failed',
+              `The following copies did not load completely: ${refused}:notes: Target two_stores_notes is written by {"copy":"${owner}:notes"}; {"copy":"${refused}:notes"} cannot write it. A target has one writer; clear the owning copy, or drop the target, to reassign it.`,
+            ],
       ),
-      new Store('dia-desktop', { notes: [{ id: 'dia' }] }, StoreDeniedError),
-    ]);
-    installSettings(join(scratch.path, 'Imports'));
-    using settings = new Settings(join(scratch.path, 'Imports'));
-    const selection = selected(settings, connector);
-
-    const outcome = await connector.import(settings, selection);
-
-    const rows = await query(
-      database.connectionString,
-      'SELECT id FROM marts.two_stores_notes',
-    );
-    const [owner, refused] =
-      rows[0]?.id === 'dia'
-        ? ['two-stores:dia-desktop', 'two-stores:chromium:dia']
-        : ['two-stores:chromium:dia', 'two-stores:dia-desktop'];
-    assert.deepEqual(outcome, { status: 'imported' });
-    assert.equal(rows.length, 1);
-    assert.deepEqual(
-      (
-        await query(
-          database.connectionString,
-          'SELECT connector, status, error FROM marts.sync_status ORDER BY connector',
-        )
-      ).map(({ connector, status, error }) => [connector, status, error]),
-      [owner, refused]
-        .sort()
-        .map((connection) =>
-          connection === owner
-            ? [owner, 'succeeded', null]
-            : [
-                refused,
-                'failed',
-                `The following copies did not load completely: ${refused}:notes: Target two_stores_notes is written by {"copy":"${owner}:notes"}; {"copy":"${refused}:notes"} cannot write it. A target has one writer; clear the owning copy, or drop the target, to reassign it.`,
-              ],
-        ),
-    );
-  },
-);
+  );
+});

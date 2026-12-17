@@ -102,7 +102,7 @@ async function read(
     `WITH ${preset.name} AS (${readFileSync(preset.file, 'utf8')}) ${sql}`,
   );
   return {
-    rows: result.map((row) => ({ ...row })),
+    rows: result.map((row) => Object.fromEntries(Object.entries(row))),
     columns: result.columns.map(({ name }) => name),
   };
 }

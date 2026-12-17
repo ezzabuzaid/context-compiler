@@ -47,6 +47,10 @@ export default defineConfig(
       '@nx/enforce-module-boundaries': [
         'error',
         moduleBoundaries({
+          // The elt packages are npm packages that the workspaces of package.json
+          // link from ../elt, not projects of this workspace; Nx gives a file
+          // outside the root to the root project of @zukhruf/nx/lint (ADR 0035).
+          allow: ['@eltjs/**'],
           // The Calendar connector imports ./google-calendar-attachments with
           // a dynamic import() so gaxios loads only for an import that uses a
           // Google session, and its source statically from the same package.

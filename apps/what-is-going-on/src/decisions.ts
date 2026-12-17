@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 
 import {
-  decisionCoalescingMiddleware,
+  decisionBatchingMiddleware,
   wrapDecisionModel,
 } from '@zukhruf/model-middleware';
 import {
@@ -52,7 +52,7 @@ const rowSchema = z.object({ probability: z.number() });
 // event loop go to d1 as one call, which answers them in one pass.
 const coalesced = wrapDecisionModel({
   model: d1,
-  middleware: decisionCoalescingMiddleware(),
+  middleware: decisionBatchingMiddleware(),
 });
 
 // The decision model behind the table: it reads the stored answer and asks
