@@ -419,6 +419,78 @@ test('the step moves every @zukhruf pin to the version of elt, installs, commits
   ]);
 });
 
+test('a push that sends no commit follows elt when main is level with its remote-tracking ref', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  await using npm = await registry(folder.path);
+  await npm.publish('@zukhruf/x', '0.8.1');
+  const root = join(folder.path, 'cc');
+  await write(join(root, 'package.json'), {
+    name: 'cc',
+    private: true,
+    dependencies: { '@zukhruf/x': '^0.8.1' },
+  });
+  await write(
+    join(root, '.npmrc'),
+    `@zukhruf:registry=${npm.url}\ncache=${join(folder.path, 'npm-cache')}\nupdate-notifier=false\n`,
+  );
+  await write(join(root, '.gitignore'), 'node_modules\n');
+  // Not execFileSync: the registry answers from this process.
+  await promisify(execFile)('npm', ['install', '--no-audit', '--no-fund'], {
+    cwd: root,
+  });
+  await commitAll(root);
+  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  await npm.publish('@zukhruf/x', '0.8.2');
+  await write(
+    join(folder.path, 'elt', 'node_modules', '@zukhruf', 'x', 'package.json'),
+    { name: '@zukhruf/x', version: '0.8.2' },
+  );
+
+  // Act
+  const [outcome] = await push(root, '');
+
+  // Assert
+  const head = git(root, 'rev-parse', 'HEAD');
+  assert.deepEqual(outcome, {
+    kind: 'fail',
+    message: `moved @zukhruf to 0.8.2 in ${head.slice(0, 7)}; push again`,
+  });
+  assert.equal(
+    git(root, 'log', '-1', '--format=%s'),
+    'chore(deps): @zukhruf follows elt to 0.8.2',
+  );
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.deepEqual(await push(root, sendingMain(head)), [
+    { kind: 'pass', message: '@zukhruf packages are at 0.8.2, as in ../elt' },
+  ]);
+});
+
+test('a push that sends no commit skips when main is ahead of its remote-tracking ref', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  const { root } = await checkout(folder.path, {
+    ours: { '@zukhruf/x': '0.8.1' },
+    elt: { '@zukhruf/x': '0.8.2' },
+  });
+  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(root, 'commit', '--quiet', '--allow-empty', '--message', 'local');
+
+  // Act
+  const outcomes = await push(root, '');
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    {
+      kind: 'skip',
+      message:
+        'skipped: the push sends no commit, and main is 1 commit ahead of origin/main',
+    },
+  ]);
+  assert.equal(git(root, 'log', '-1', '--format=%s'), 'local');
+  assert.equal(git(root, 'status', '--porcelain'), '');
+});
+
 test('the step installs the version of elt, not a newer release that the registry published after it', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('follow-elt-');

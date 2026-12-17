@@ -57,10 +57,12 @@ interface Pinning {
 // build breaks (#7030). NewestRelease cannot keep this repo level: it bumps
 // in a snapshot, where the ../elt links do not resolve, so it skips this
 // repo (#7024). This step bumps in the checkout itself, which sees ../elt.
-// When the pushed commit installs an older @zukhruf than elt, the step moves
-// each pin to elt's version, runs npm install, commits the manifests and
-// the lockfile as a commit of their own, and stops the push one time, as
-// NewestRelease does.
+// A push that sends no commit counts as a push of HEAD's branch when that
+// branch is level with its remote-tracking ref, so an up-to-date push
+// follows elt too. When the pushed commit installs an older @zukhruf than
+// elt, the step moves each pin to elt's version, runs npm install, commits
+// the manifests and the lockfile as a commit of their own, and stops the
+// push one time, as NewestRelease does.
 export class FollowElt extends Step<Push> {
   readonly name = 'elt';
   readonly #root: string;
@@ -74,7 +76,31 @@ export class FollowElt extends Step<Push> {
     const branch = await push.checkedOut();
     if (branch === undefined) return this.skip('skipped: HEAD is on no branch');
     const branchName = branch.ref.replace(/^refs\/heads\//, '');
-    if (
+    // An up-to-date `git push` gives the hook no line, and the pushes after
+    // elt moves its @zukhruf often send nothing new (#9020). The rule and its
+    // messages are NewestRelease's (zukhruf ADR 0007, #8381).
+    if (push.updates.length === 0) {
+      if (push.remote.name === push.remote.url)
+        return this.skip(
+          `skipped: the push sends no commit and names a URL, not a remote, so there is no remote-tracking ref of ${branchName}`,
+        );
+      const upstream = `${push.remote.name}/${branchName}`;
+      const distance = await push.distanceFromUpstream(branch);
+      if (distance === undefined)
+        return this.skip(
+          `skipped: the push sends no commit, and there is no ${upstream} to compare ${branchName} with`,
+        );
+      const commits = (count: number) =>
+        `${count} ${count === 1 ? 'commit' : 'commits'}`;
+      const sides = [
+        ...(distance.ahead > 0 ? [`${commits(distance.ahead)} ahead of`] : []),
+        ...(distance.behind > 0 ? [`${commits(distance.behind)} behind`] : []),
+      ];
+      if (sides.length > 0)
+        return this.skip(
+          `skipped: the push sends no commit, and ${branchName} is ${sides.join(' and ')} ${upstream}`,
+        );
+    } else if (
       !push.updates.some(
         (update) =>
           update.kind !== 'delete' &&
