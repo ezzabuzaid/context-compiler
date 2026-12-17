@@ -4,13 +4,7 @@ import { join } from 'node:path';
 import { isSea } from 'node:sea';
 
 import { Command as Program } from 'commander';
-import postgres from 'postgres';
 
-import {
-  grantReading,
-  postgresSession,
-  warehouse as warehouseDeclaration,
-} from '@eltjs/elt-postgresql';
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
 import { provideHostModules } from '@workspace/connector-manifest/host-modules';
@@ -57,7 +51,7 @@ const program = new Program('context-compiler')
     '--transcription-model <id>',
     'file name of a speech model installed on this Mac, such as cohere-transcribe-arabic-07-2026-Q8_0.gguf, or off',
   )
-  .showHelpAfterError()
+  .showHelpAfterError('(add --help for additional information)')
   // Each command reads its own options, so sync watch --connector reaches
   // watch rather than sync.
   .enablePositionalOptions()
@@ -81,15 +75,6 @@ const { directory, transcriptionModel } = program.opts<{
 // Mac's tailnet address for the role.
 const warehouse =
   'postgres://context_compiler@devbox.tailf1764a.ts.net:5432/context_compiler';
-// The destination only checks the warehouse's objects; the host applies them
-// (elt-postgresql ADR 0014). The sync history and the checkpoints are
-// progress, so a changed declaration keeps the rows. Then agent_reader, the
-// role agents read marts as, may read the warehouse as of a position.
-{
-  await using sql = postgres(warehouse, { max: 1, onnotice: () => {} });
-  await warehouseDeclaration.apply(postgresSession(sql), { rows: 'keep' });
-  await grantReading(postgresSession(sql), 'agent_reader');
-}
 await using parsing = new Parsing(directory, installation);
 if (transcriptionModel !== undefined)
   await parsing

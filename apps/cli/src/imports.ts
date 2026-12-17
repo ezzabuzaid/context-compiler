@@ -13,6 +13,7 @@ import {
 import postgres from 'postgres';
 
 import {
+  EscalatedFailure,
   type PassState,
   type PassStatus,
   Pipeline,
@@ -21,7 +22,12 @@ import {
   recordedPassStatus,
   recordedStreamStatus,
 } from '@eltjs/elt';
-import { PostgresSyncHistory } from '@eltjs/elt-postgresql';
+import {
+  PostgresSyncHistory,
+  grantReading,
+  postgresSession,
+  warehouse as warehouseDeclaration,
+} from '@eltjs/elt-postgresql';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
 import {
@@ -167,6 +173,7 @@ export class Imports {
     // Checked before the clear, which settings.select cannot undo.
     const problems = selectionProblems(selections, facts);
     if (problems.length > 0) throw new Error(problems.join('\n'));
+    await this.#declare();
     const kept = new Set(
       selections.map((selection) => settings.directory(selection)),
     );
@@ -280,7 +287,11 @@ export class Imports {
   // owns the import once that one ends or dies. An import's watch ends on its
   // own once a setup removes or narrows its connector, and a setup that
   // selects it again starts a new one; or once its source's change signals
-  // cannot be declared or break the contract.
+  // cannot be declared or break the contract. Any other failure, as when an
+  // import's sync history cannot install itself, ends only that import's
+  // watch: it shows the failure, status names it, the other imports stay
+  // current, and the next start of the process watches it again. The watch
+  // never applies the warehouse's declaration; the commands that deploy do.
   async watch(
     only: readonly string[] | undefined,
     observer: WatchObserver,
@@ -297,8 +308,7 @@ export class Imports {
     }
     using _ = interruptible(observer);
     const watched = new Set<string>();
-    // A watch failed in a way no pass recorded, as when an import's sync
-    // history cannot install itself: the whole watch fails with it.
+    // An EscalatedFailure of an import's watch: the whole watch ends with it.
     const broken = new AbortController();
     let idle = false;
     observer.start();
@@ -320,21 +330,18 @@ export class Imports {
             selection,
             unloaded(selection.connector),
           );
-        else
-          keepCurrent(
-            {
-              settings,
-              connector,
-              selection,
-              show: shown(observer, connector),
-            },
-            observer,
-          ).then(
+        else {
+          const show = shown(observer, connector);
+          keepCurrent({ settings, connector, selection, show }, observer).then(
             (removed) => {
               if (removed) watched.delete(directory);
             },
-            (error: unknown) => broken.abort(error),
+            (error: unknown) => {
+              if (error instanceof EscalatedFailure) broken.abort(error);
+              else show(failed(connector, error, 0));
+            },
           );
+        }
       }
       // The wait ends early only when broken aborts, and the loop then
       // throws its reason.
@@ -350,16 +357,32 @@ export class Imports {
   // Keeps every selected connector current with no terminal, as watch does:
   // from now on, from each login on, and again whenever that watch dies.
   async startWatch(): Promise<BackgroundWatch> {
+    await this.#declare();
     await this.#background.start();
     return this.#background;
   }
 
   async restartWatch(): Promise<void> {
+    await this.#declare();
     await this.#background.restart();
   }
 
   async stopWatch(): Promise<void> {
     await this.#background.stop();
+  }
+
+  // The destination only checks the warehouse's objects; the host applies
+  // them before the first pass and again after each upgrade (elt-postgresql
+  // ADR 0014). So the commands that deploy apply them, as a migration runs
+  // before the new code: setup, sync, and sync watch start and restart, which
+  // install-app runs after it installs the app. The sync history and the
+  // checkpoints are progress, so a changed declaration keeps the rows. Then
+  // agent_reader, the role agents read marts as, may read the warehouse as of
+  // a position.
+  async #declare(): Promise<void> {
+    await using sql = postgres(this.#warehouse, { max: 1, onnotice: () => {} });
+    await warehouseDeclaration.apply(postgresSession(sql), { rows: 'keep' });
+    await grantReading(postgresSession(sql), 'agent_reader');
   }
 
   // The selection, less the imports it no longer names; each selected
@@ -372,6 +395,7 @@ export class Imports {
   ): Promise<void> {
     using settings = new Settings(this.root);
     const selections = selected(settings);
+    await this.#declare();
     // Syncs and watches read the files they store.
     await this.#parsing.prepare();
     await using store = this.#flightStore();

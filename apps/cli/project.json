@@ -22,7 +22,8 @@
           "rm -rf \"$HOME/Applications/Context Compiler.app\"",
           "ditto \"apps/cli/dist/macos/Context Compiler.app\" \"$HOME/Applications/Context Compiler.app\"",
           "mkdir -p \"$HOME/.local/bin\"",
-          "ln -sf \"$HOME/Applications/Context Compiler.app/Contents/MacOS/context-compiler\" \"$HOME/.local/bin/context-compiler\""
+          "ln -sf \"$HOME/Applications/Context Compiler.app/Contents/MacOS/context-compiler\" \"$HOME/.local/bin/context-compiler\"",
+          "out=$(\"$HOME/.local/bin/context-compiler\" sync watch restart 2>&1) || case $out in *'No background watch runs for this store'*) ;; *) printf '%s\\n' \"$out\" >&2; exit 1 ;; esac"
         ]
       },
       "cache": false

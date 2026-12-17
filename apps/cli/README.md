@@ -7,7 +7,7 @@ npx nx run cli:install-app        # builds Context Compiler.app into ~/Applicati
 context-compiler [--directory <path>] <command>
 ```
 
-`install-app` signs the app with the team's Developer ID and links `context-compiler` in `~/.local/bin`. From a checkout, `npx nx run cli:start -- <command>` runs the same commands with `node`.
+`install-app` signs the app with the team's Developer ID, links `context-compiler` in `~/.local/bin` and, when the background watch of the default folder runs, restarts it on the new version. From a checkout, `npx nx run cli:start -- <command>` runs the same commands with `node`.
 
 | Command                               | What it does                                                                        |
 | ------------------------------------- | ----------------------------------------------------------------------------------- |
@@ -24,6 +24,8 @@ context-compiler [--directory <path>] <command>
 ## Where the data goes
 
 Every import loads into the one Postgres warehouse on devbox: one view for each stream in `marts`, and `marts.catalog` describes each column. The selection is in `settings.sqlite` in `~/Library/Application Support/Context Compiler/Imports`. `--directory <path>` selects a different folder.
+
+`setup`, `sync`, `sync watch start` and `sync watch restart` create or update the tables and views of the warehouse, so they need to reach it. `sync watch` does not change them. When one connector fails in `sync watch`, `status` shows the error, and the other connectors keep loading.
 
 ## Things to know
 
