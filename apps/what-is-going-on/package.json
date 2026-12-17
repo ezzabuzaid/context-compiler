@@ -12,15 +12,15 @@
     "@hono/node-server": "2.1.5",
     "@sdk-it/hono": "0.46.11",
     "@workspace/data-folder": "0.0.1",
-    "@zukhruf/async": "^0.8.620",
-    "@zukhruf/embeddings": "^0.8.620",
-    "@zukhruf/event-detection": "^0.8.620",
-    "@zukhruf/model-middleware": "^0.8.620",
-    "@zukhruf/relevance-filtering": "^0.8.620",
-    "@zukhruf/schema-drift": "^0.8.620",
-    "@zukhruf/shutdown": "^0.8.620",
-    "@zukhruf/sqlite-open": "^0.8.620",
-    "@zukhruf/sqlite-transaction": "^0.8.620",
+    "@zukhruf/async": "^0.8.635",
+    "@zukhruf/embeddings": "^0.8.635",
+    "@zukhruf/event-detection": "^0.8.635",
+    "@zukhruf/model-middleware": "^0.8.635",
+    "@zukhruf/relevance-filtering": "^0.8.635",
+    "@zukhruf/schema-drift": "^0.8.635",
+    "@zukhruf/shutdown": "^0.8.635",
+    "@zukhruf/sqlite-open": "^0.8.635",
+    "@zukhruf/sqlite-transaction": "^0.8.635",
     "ai": "^7.0.177",
     "feedscout": "2.2.1",
     "feedsmith": "3.0.1",
@@ -28,7 +28,7 @@
     "zod": "4.6.5"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.620",
-    "@zukhruf/net": "^0.8.620"
+    "@zukhruf/fs": "^0.8.635",
+    "@zukhruf/net": "^0.8.635"
   }
 }
