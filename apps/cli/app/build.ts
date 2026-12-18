@@ -46,6 +46,11 @@ const helpers = [
     name: bundledHelpers['eventkit-helper'],
     entitlements: ['com.apple.security.personal-information.calendars'],
   },
+  {
+    specifier: '@zukhruf/powerd/helper',
+    name: bundledHelpers['power-events'],
+    entitlements: [],
+  },
 ] as const;
 
 // Modules that start a worker thread from a file beside them, by the bundled

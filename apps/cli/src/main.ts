@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isSea } from 'node:sea';
 
+import { PowerHelper } from '@zukhruf/powerd';
 import { Command as Program } from 'commander';
 
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
@@ -110,6 +111,7 @@ const imports = new Imports(
   warehouse,
   parsing,
   background,
+  new PowerHelper(installation.helper('power-events')),
 );
 
 for (const command of [

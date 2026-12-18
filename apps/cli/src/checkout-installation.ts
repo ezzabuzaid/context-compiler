@@ -13,6 +13,7 @@ const helpers: Record<Helper, string> = {
   'vision-worker': '@eltjs/source-apple-macos/vision-worker',
   'transcribe-local': '@eltjs/transcription-local/transcribe-local',
   'eventkit-helper': '@eltjs/sdk-apple-eventkit/eventkit-helper',
+  'power-events': '@zukhruf/powerd/helper',
 };
 
 // This CLI as node runs it from a checkout: launchd runs node with the entry

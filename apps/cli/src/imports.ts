@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { SemaphoreSlim } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
+import type { PowerHelper } from '@zukhruf/powerd';
 import { SingleFlight } from '@zukhruf/single-flight';
 import {
   FlightFailedError,
@@ -37,6 +38,7 @@ import {
 } from '@workspace/settings';
 
 import type { BackgroundWatch } from './background-watch.ts';
+import { FullWakes } from './full-wakes.ts';
 import type { Parsing } from './parsing.ts';
 import {
   type PassReport,
@@ -120,6 +122,7 @@ export class Imports {
   readonly #warehouse: string;
   readonly #parsing: Parsing;
   readonly #background: BackgroundWatch;
+  readonly #power: PowerHelper;
 
   constructor(
     connectors: readonly Connector[],
@@ -127,12 +130,14 @@ export class Imports {
     warehouse: string,
     parsing: Parsing,
     background: BackgroundWatch,
+    power: PowerHelper,
   ) {
     this.connectors = connectors;
     this.root = resolve(directory);
     this.#warehouse = warehouse;
     this.#parsing = parsing;
     this.#background = background;
+    this.#power = power;
   }
 
   get names(): string[] {
@@ -276,21 +281,24 @@ export class Imports {
       );
   }
 
-  // Keeps each selected connector's import current, or only those named: a
-  // pass at once, then one for each change its source reports, until Ctrl-C
-  // or SIGTERM stops it, or until an EscalatedFailure of elt ends it (a newer
-  // revision of the Vision pool started): then it rejects with it, and the
-  // command exits 1. Each second it reads the selection and starts a
-  // watch for each import it does not watch yet; with nothing selected it
-  // waits for a setup. One process owns an import at a time: a watch that
-  // finds another owner, a sync running a pass or another watch, waits and
-  // owns the import once that one ends or dies. An import's watch ends on its
-  // own once a setup removes or narrows its connector, and a setup that
-  // selects it again starts a new one; or once its source's change signals
-  // cannot be declared or break the contract. Any other failure, as when an
-  // import's sync history cannot install itself, ends only that import's
-  // watch: it shows the failure, status names it, the other imports stay
-  // current, and the next start of the process watches it again. The watch
+  // Keeps each selected connector's import current, or only those named: a pass
+  // at once, then one for each change its source reports, until Ctrl-C or
+  // SIGTERM stops it, or until an EscalatedFailure of elt ends it (a newer
+  // revision of the Vision pool started) or the helper that reports the Mac's
+  // power state exits: then it rejects with it, and the command exits 1.
+  // Imports are watched only in a full wake: a dark wake or a sleep stops each
+  // import's watch, its pass in flight recorded as cancelled, and the next full
+  // wake watches it again, from a first pass. Each second it reads the
+  // selection and starts a watch for each import it does not watch yet; with
+  // nothing selected it waits for a setup. One process owns an import at a
+  // time: a watch that finds another owner, a sync running a pass or another
+  // watch, waits and owns the import once that one ends or dies. An import's
+  // watch ends on its own once a setup removes or narrows its connector, and a
+  // setup that selects it again starts a new one; or once its source's change
+  // signals cannot be declared or break the contract. Any other failure, as
+  // when an import's sync history cannot install itself, ends only that
+  // import's watch: it shows the failure, status names it, the other imports
+  // stay current, and the next start of the process watches it again. The watch
   // never applies the warehouse's declaration; the commands that deploy do.
   async watch(
     only: readonly string[] | undefined,
@@ -308,8 +316,12 @@ export class Imports {
     }
     using _ = interruptible(observer);
     const watched = new Set<string>();
-    // An EscalatedFailure of an import's watch: the whole watch ends with it.
+    // An EscalatedFailure of an import's watch, or the exit of the power
+    // helper: the whole watch ends with it.
     const broken = new AbortController();
+    await using power = await this.#power.start();
+    power.on('error', (error) => broken.abort(error));
+    using wakes = new FullWakes(power);
     let idle = false;
     observer.start();
     while (!broken.signal.aborted) {
@@ -332,7 +344,11 @@ export class Imports {
           );
         else {
           const show = shown(observer, connector);
-          keepCurrent({ settings, connector, selection, show }, observer).then(
+          keepCurrent(
+            { settings, connector, selection, show },
+            observer,
+            wakes,
+          ).then(
             (removed) => {
               if (removed) watched.delete(directory);
             },
@@ -665,13 +681,14 @@ function shown(observer: SyncObserver, connector: Connector) {
   };
 }
 
-// Owns the import once no other process does, then watches it until the
-// watch ends on its own, and says whether a setup removed its connector. A
-// watch the removal ended removes its import while it still owns it, so a
-// later setup of the same connector loads it from the start.
+// Owns the import once no other process does, then watches it in each full
+// wake until the watch ends on its own, and says whether a setup removed its
+// connector. A watch the removal ended removes its import while it still owns
+// it, so a later setup of the same connector loads it from the start.
 async function keepCurrent(
   run: Omit<ImportRun, 'flights'>,
   observer: WatchObserver,
+  wakes: FullWakes,
 ): Promise<boolean> {
   const { settings, connector, selection, show } = run;
   const directory = settings.directory(selection);
@@ -689,8 +706,8 @@ async function keepCurrent(
     passed: (_, summary) => show(summary),
     cleared: (...args) => observer.cleared(...args),
   });
-  const outcome = await observed.run(() =>
-    connector.watch(settings, selection),
+  const outcome = await wakes.keep((wake) =>
+    observed.run(() => connector.watch(settings, selection, wake)),
   );
   if (outcome.status === 'unconnected')
     show(failed(connector, outcome.error, 0));

@@ -4,7 +4,8 @@ import type { HostModule } from '@workspace/connector-manifest/host-modules';
 import type { UserFolders } from '@workspace/connector-manifest/user-folders';
 
 // The programs this CLI starts beside itself.
-export type Helper = 'vision-worker' | 'transcribe-local' | 'eventkit-helper';
+export type Helper =
+  'vision-worker' | 'transcribe-local' | 'eventkit-helper' | 'power-events';
 
 // The name of each helper in Context Compiler.app's Contents/Helpers. Vision
 // keys its compiled-model cache by the executable's name, so elt's own
@@ -14,6 +15,7 @@ export const bundledHelpers: Record<Helper, string> = {
   'vision-worker': 'context-compiler-vision-worker',
   'transcribe-local': 'transcribe-local',
   'eventkit-helper': 'eventkit-helper',
+  'power-events': 'zukhruf-power-events',
 };
 
 // The keys of the launchd job that runs this CLI.
