@@ -181,8 +181,10 @@ const options = {
   splitting: true,
   metafile: true,
   outdir: bundle,
-  // A dependency imports Bun's driver only when Bun runs it.
-  external: ['bun:*'],
+  // A dependency imports Bun's driver only when Bun runs it, and
+  // @zukhruf/sql imports mssql only at a SQL Server connection, which this
+  // app never makes (mssql is an optional peer; zukhruf #9214).
+  external: ['bun:*', 'mssql'],
   outExtension: { '.js': '.mjs' },
   entryNames: '[name]',
   chunkNames: '[name]-[hash]',
