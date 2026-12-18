@@ -31,7 +31,7 @@ Paths are relative to the repository root. The _source_ is the elt package that 
 7. Run `npm install`. Nx keeps the TypeScript project references current itself (`sync.applyChanges` in `nx.json`).
 8. Add the connector's row to the permissions table in `README.md`: the grant it needs, and whether its app must be open or run for the import to be current. Stream details go in the README of the source's package in elt; elt's `docs/reference.md` is being retired, so add nothing to it.
 9. Run `npx nx run connector-<source>:typecheck` and `npx nx run cli:typecheck`.
-10. Run `npx nx run connector-manifest:test`. The `cli` project has no tests.
+10. Run `npx nx run connector-manifest:test` and `npx nx run cli:test`.
 
 ## Gotchas
 
