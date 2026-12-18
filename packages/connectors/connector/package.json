@@ -28,7 +28,8 @@
     "@zukhruf/async": "^0.8.654",
     "@zukhruf/checkpoint": "^0.8.654",
     "@zukhruf/database": "^0.8.654",
-    "@zukhruf/pool": "^0.8.654"
+    "@zukhruf/pool": "^0.8.654",
+    "@zukhruf/sqlite-open": "^0.8.654"
   },
   "devDependencies": {
     "@zukhruf/fs": "^0.8.654",

@@ -1,7 +1,6 @@
 import { channel } from 'node:diagnostics_channel';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 
 import type { SemaphoreSlim } from '@zukhruf/async';
 import {
@@ -10,6 +9,7 @@ import {
   type Format,
 } from '@zukhruf/checkpoint';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { open } from '@zukhruf/sqlite-open';
 
 import {
   type Catalog,
@@ -300,7 +300,7 @@ export abstract class Connector {
     // full refresh (elt ADR 0038).
     const uncommitted = new ConsumerGroup(
       'choices',
-      new CheckpointStore(new SqliteDatabase(new DatabaseSync(':memory:'))),
+      new CheckpointStore(new SqliteDatabase(open(':memory:'))),
     );
     const none: Format<null> = {
       version: 1,
