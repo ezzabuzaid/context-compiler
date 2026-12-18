@@ -25,6 +25,11 @@ import { TerminalHost } from './terminal-host.ts';
 if (process.platform !== 'darwin')
   throw new Error('The connectors read apps on a Mac.');
 
+// The app's single executable ignores NODE_OPTIONS, so --trace-warnings cannot
+// reach the background watch. This is the in-process equivalent: it adds the
+// stack to each warning, such as a TimeoutNegativeWarning (#9188).
+process.traceProcessWarnings = true;
+
 // Node gives each address of a host 250 ms to connect, then drops it for the
 // next. A connection that takes longer, as one to Google took 200 to 400 ms
 // on a Mac whose network has no IPv6 route, then fails on every address.
