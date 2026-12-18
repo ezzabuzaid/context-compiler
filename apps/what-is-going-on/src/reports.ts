@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { EventDetector, design3152b } from '@zukhruf/event-detection';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
@@ -110,12 +111,6 @@ export class Reports extends DerivedDataset<SQLiteTable> {
     );
     using database = open(this.#path, { timeout: 30_000 });
     declaration.apply(database, { rows: 'replace' });
-    // The packages only check their tables; the app applies them (#6874).
-    // Vectors and events come again from the reports; the cache keeps what
-    // the model embedded.
-    Collection.declaration.apply(database, { rows: 'replace' });
-    Collection.cacheDeclaration.apply(database, { rows: 'keep' });
-    EventDetector.declaration.apply(database, { rows: 'replace' });
     const upsert = database.prepare(
       `INSERT INTO report (id, url, title, lead, source, kind, publisher, published_at, stored_at)
       VALUES (:id, :url, :title, :lead, :source, :kind, :publisher, :published, :now)
@@ -188,9 +183,9 @@ export class Reports extends DerivedDataset<SQLiteTable> {
       { mode: 'immediate' },
     );
 
-    const detector = new EventDetector({
-      database,
-      vectors: new Collection({ database, model }),
+    const sqlite = new SqliteDatabase(database);
+    const detector = new EventDetector(sqlite, {
+      vectors: new Collection(sqlite, { model }),
       design: design3152b,
     });
     // The detector skips the reports it has already.
