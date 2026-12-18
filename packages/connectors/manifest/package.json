@@ -40,7 +40,7 @@
   "devDependencies": {
     "@eltjs/sdk-apple-eventkit": "0.0.1",
     "@eltjs/source-apple-macos": "0.0.1",
-    "@zukhruf/async": "^0.8.654",
-    "@zukhruf/fs": "^0.8.654"
+    "@zukhruf/async": "^0.8.656",
+    "@zukhruf/fs": "^0.8.656"
   }
 }
