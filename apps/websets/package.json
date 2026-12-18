@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.121",
+    "@ai-sdk/openai": "^4.0.140",
     "@deepagents/experimental": "7.7.0",
     "@eltjs/elt": "*",
     "@eltjs/elt-sqlite": "*",
@@ -22,7 +22,7 @@
     "@zukhruf/sqlite-open": "^0.8.660",
     "@zukhruf/sqlite-queue": "^0.8.660",
     "@zukhruf/sqlite-transaction": "^0.8.660",
-    "ai": "^7.0.177",
+    "ai": "^7.1.14",
     "diff": "9.0.0",
     "hono": "4.13.20",
     "zod": "4.6.5"

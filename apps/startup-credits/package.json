@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@ai-sdk/typesafe-ai": "^3.0.41",
+    "@ai-sdk/typesafe-ai": "^3.0.56",
     "@deepagents/experimental": "7.7.0",
     "@eltjs/elt": "*",
     "@eltjs/elt-sqlite": "*",
@@ -16,7 +16,7 @@
     "@zukhruf/shutdown": "^0.8.660",
     "@zukhruf/snapshot-differential": "^0.8.660",
     "@zukhruf/sqlite-open": "^0.8.660",
-    "ai": "^7.0.177",
+    "ai": "^7.1.14",
     "tldts": "7.4.19",
     "zod": "4.6.5"
   },

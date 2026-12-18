@@ -34,7 +34,7 @@
   "devDependencies": {
     "@zukhruf/fs": "^0.8.660",
     "@zukhruf/testing": "^0.8.660",
-    "ai": "^7.0.177",
+    "ai": "^7.1.14",
     "postgres": "^4.2.0"
   }
 }
