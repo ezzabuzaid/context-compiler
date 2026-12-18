@@ -4,9 +4,14 @@ import { join } from 'node:path';
 import { SemaphoreSlim } from '@zukhruf/async';
 
 import type { DocumentParser } from '@eltjs/elt';
-import { type GoogleRequester, googleSession } from '@eltjs/google-auth';
+import {
+  type GoogleRequester,
+  googleSession,
+  openBrowser,
+} from '@eltjs/google-auth';
 import type { ConnectorHost } from '@workspace/connector/connector';
 
+import type { BackgroundWatch } from './background-watch.ts';
 import { GoogleClientFile } from './google-client-file.ts';
 
 // The CLI as the host of the connectors: Google content is read with the
@@ -21,15 +26,18 @@ export class TerminalHost implements ConnectorHost {
   readonly warehouse: string;
 
   readonly eventKitHelper: string;
+  readonly #background: BackgroundWatch;
 
   constructor(
     parser: () => DocumentParser,
     warehouse: string,
     eventKitHelper: string,
+    background: BackgroundWatch,
   ) {
     this.#parser = parser;
     this.warehouse = warehouse;
     this.eventKitHelper = eventKitHelper;
+    this.#background = background;
   }
 
   get documentParser(): DocumentParser {
@@ -55,6 +63,15 @@ export class TerminalHost implements ConnectorHost {
       scopes,
       directory: this.#config,
       clock: globalThis,
+      openBrowser: this.#background.runsHere ? consentInTerminal : openBrowser,
     });
   }
+}
+
+// The background watch cannot show Google's consent page, so it never waits
+// for an answer nobody gives.
+async function consentInTerminal(): Promise<never> {
+  throw new Error(
+    'Google asks for your consent, which the background watch cannot show. Run sync --connector calendar in a terminal to sign in.',
+  );
 }

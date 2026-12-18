@@ -28,6 +28,8 @@ export class BackgroundWatch {
   readonly log: AbsolutePath;
   // The program the job runs, which needs the access the terminal app had.
   readonly grantee: Client;
+  // Whether this process is the job, which has nobody at the screen.
+  readonly runsHere: boolean;
   readonly #job: Job;
 
   constructor(directory: string, installation: Installation) {
@@ -35,6 +37,8 @@ export class BackgroundWatch {
     if (!isAbsolutePath(root))
       throw new Error(`${root} is not an absolute path.`);
     this.#label = `com.ezzabuzaid.context-compiler.sync-watch.${hash('sha256', root).slice(0, 16)}`;
+    // launchd names the job it starts in XPC_SERVICE_NAME.
+    this.runsHere = process.env.XPC_SERVICE_NAME === this.#label;
     this.log = `${root}/sync-watch.log`;
     this.grantee = installation.grantee;
     this.#job = installation.job(['--directory', root, 'sync', 'watch']);

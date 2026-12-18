@@ -92,6 +92,7 @@ const { connectors, broken } = await new Connectors(
     () => parsing.parser,
     warehouse,
     installation.helper('eventkit-helper'),
+    background,
   ),
 );
 

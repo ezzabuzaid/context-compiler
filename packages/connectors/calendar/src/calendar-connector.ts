@@ -42,20 +42,26 @@ export default class CalendarConnector extends Connector {
   // An import that stores attachments downloads those kept in Google Drive
   // and Gmail when the host offers a Google session; one that stores none
   // needs no session. The Google client loads only then, so a host without
-  // one never runs it.
+  // one never runs it. The session opens at the first attachment in Google,
+  // so a session that cannot open fails those downloads, and the events
+  // still load.
   protected override async importSources({
     scope,
     includeAttachments,
   }: Selection) {
     if (!includeAttachments || this.host.google === undefined)
       return this.sources(scope);
-    const google = await this.host.google([
-      GOOGLE_DRIVE_READONLY_SCOPE,
-      GMAIL_READONLY_SCOPE,
-    ]);
+    const google = this.host.google.bind(this.host);
     const { googleCalendarAttachments } =
       await import('@eltjs/source-apple-calendar/google-calendar-attachments');
-    return [this.#calendar(scope, googleCalendarAttachments(google))] as const;
+    return [
+      this.#calendar(
+        scope,
+        googleCalendarAttachments(() =>
+          google([GOOGLE_DRIVE_READONLY_SCOPE, GMAIL_READONLY_SCOPE]),
+        ),
+      ),
+    ] as const;
   }
 
   #calendar(scope: ImportScope, attachments: CalendarAttachmentFetcher) {
