@@ -38,20 +38,20 @@
     "@workspace/connector-slack-desktop": "0.0.1",
     "@workspace/connector-whatsapp-desktop": "0.0.1",
     "@workspace/settings": "0.0.1",
-    "@zukhruf/async": "^0.8.660",
-    "@zukhruf/election": "^0.8.660",
-    "@zukhruf/launchd": "^0.8.660",
-    "@zukhruf/pool": "^0.8.660",
-    "@zukhruf/powerd": "^0.8.660",
-    "@zukhruf/single-flight": "^0.8.660",
-    "@zukhruf/tcc": "^0.8.660",
+    "@zukhruf/async": "^0.8.674",
+    "@zukhruf/election": "^0.8.674",
+    "@zukhruf/launchd": "^0.8.674",
+    "@zukhruf/pool": "^0.8.674",
+    "@zukhruf/powerd": "^0.8.674",
+    "@zukhruf/single-flight": "^0.8.674",
+    "@zukhruf/tcc": "^0.8.674",
     "commander": "15.0.0",
     "postgres": "^4.2.0",
     "zod": "4.6.5"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.660",
-    "@zukhruf/testing": "^0.8.660",
+    "@zukhruf/fs": "^0.8.674",
+    "@zukhruf/testing": "^0.8.674",
     "esbuild": "0.28.2"
   }
 }

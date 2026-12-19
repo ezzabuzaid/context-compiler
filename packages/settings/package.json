@@ -12,13 +12,13 @@
   "dependencies": {
     "@eltjs/elt": "*",
     "@eltjs/source-apple-macos": "0.0.1",
-    "@zukhruf/schema-drift": "^0.8.660",
-    "@zukhruf/sqlite-data-version": "^0.8.660",
-    "@zukhruf/sqlite-open": "^0.8.660",
-    "@zukhruf/sqlite-transaction": "^0.8.660"
+    "@zukhruf/schema-drift": "^0.8.674",
+    "@zukhruf/sqlite-data-version": "^0.8.674",
+    "@zukhruf/sqlite-open": "^0.8.674",
+    "@zukhruf/sqlite-transaction": "^0.8.674"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.660",
-    "@zukhruf/testing": "^0.8.660"
+    "@zukhruf/fs": "^0.8.674",
+    "@zukhruf/testing": "^0.8.674"
   }
 }
