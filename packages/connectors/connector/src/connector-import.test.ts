@@ -247,7 +247,7 @@ test('an import whose signal aborts stops at its next note, records the pass can
   await stopped;
   // What status shows until the next pass: a stop is not a failure.
   const failure = settings.connectionFailure(selection);
-  const next = await connector.import(settings, selection);
+  const next = await connector.import(settings, selection, t.signal);
 
   assert.equal(failure, undefined);
   assert.deepEqual(next, { status: 'imported' });
@@ -266,6 +266,46 @@ test('an import whose signal aborts stops at its next note, records the pass can
     ),
     [{ id: 'n1' }, { id: 'n2' }],
   );
+});
+
+test('an import whose signal aborts while it discovers its streams rejects with the reason, and keeps no connection failure', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  const discovering = Promise.withResolvers<void>();
+  // A source whose discovery asks its upstream, which answers only once the
+  // discovery stops.
+  const source = new (class extends TwoNotesSource {
+    override async discover({
+      signal,
+    }: {
+      readonly signal: AbortSignal;
+    }): Promise<Catalog> {
+      discovering.resolve();
+      await once(signal, 'abort');
+      throw signal.reason;
+    }
+  })([], async () => {});
+  const connector = new OneSourceConnector(source, database.connectionString);
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const selection = {
+    connector: connector.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], {
+    facts: () => connector,
+  });
+  const stop = new AbortController();
+  const lost = 'The flight is no longer this pass’s';
+  const first = connector.import(settings, selection, stop.signal);
+  const stopped = assert.rejects(first, (error) => error === lost);
+  await discovering.promise;
+
+  stop.abort(lost);
+
+  await stopped;
+  assert.equal(settings.connectionFailure(selection), undefined);
 });
 
 test('a pass whose process was killed is recorded failed once the next import begins, and that import resumes from its last checkpoint', async (t) => {
@@ -331,7 +371,8 @@ test('a pass whose process was killed is recorded failed once the next import be
         }
         sources() { return [new TwoNotesSource()]; }
       }
-      await new OneSourceConnector().import(new Settings(process.env.STORE), JSON.parse(process.env.SELECTION));
+      // Only the SIGKILL ends this pass, so nothing aborts its signal.
+      await new OneSourceConnector().import(new Settings(process.env.STORE), JSON.parse(process.env.SELECTION), new AbortController().signal);
     `;
   const killed = spawn(process.execPath, ['--input-type=module', '-e', pass], {
     cwd: join(import.meta.dirname, '..'),
@@ -348,7 +389,7 @@ test('a pass whose process was killed is recorded failed once the next import be
   killed.kill('SIGKILL');
   await once(killed, 'exit');
 
-  const next = await connector.import(settings, selection);
+  const next = await connector.import(settings, selection, t.signal);
 
   assert.deepEqual(next, { status: 'imported' });
   assert.deepEqual(reads, [{ after: 1 }]);
@@ -411,7 +452,7 @@ test('an import whose signal aborts once its pass committed is imported with its
   subscription.defer(() => passChannels.finish.unsubscribe(abort));
 
   const first = await connector.import(settings, selection, stop.signal);
-  const next = await connector.import(settings, selection);
+  const next = await connector.import(settings, selection, t.signal);
 
   assert.deepEqual(first, { status: 'imported' });
   assert.deepEqual(next, { status: 'imported' });

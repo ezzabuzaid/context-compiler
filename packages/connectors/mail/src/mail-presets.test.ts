@@ -68,12 +68,17 @@ async function importMail(
   connector: Connector,
   directory: string,
   url: string,
+  signal: AbortSignal,
 ): Promise<void> {
-  await using wiring = await connector.connections(directory, {
-    connector: connector.name,
-    scope: {},
-    includeAttachments: false,
-  });
+  await using wiring = await connector.connections(
+    directory,
+    {
+      connector: connector.name,
+      scope: {},
+      includeAttachments: false,
+    },
+    signal,
+  );
   const {
     connections: [connection],
     derived,
@@ -448,6 +453,7 @@ test('mail_full_messages reads each message with both body formats, recipients, 
     connector,
     join(scratch.path, 'import'),
     database.connectionString,
+    t.signal,
   );
   const presets = connector.presets();
   const fullMessages = presets.find(
@@ -667,7 +673,9 @@ test('a Mail import whose run meets a message file Mail changes reads that file 
         subscriptions.defer(() => channel.unsubscribe(hear));
       }
       try {
-        await own.run(true, () => connector.import(settings, selection));
+        await own.run(true, () =>
+          connector.import(settings, selection, subtest.signal),
+        );
         assert.equal(attempts, expected.length);
         assert.deepEqual(
           (

@@ -19,7 +19,7 @@ export class OptionsCommand extends Command {
 
   protected async run(declaration: Declaration): Promise<Output> {
     const name: string = declaration.processedArgs[0];
-    const choices = await this.imports.options(name);
+    const choices = await this.imports.options(name, this.signal);
     return {
       data: choices.map(({ title, scope, options }) => ({
         title,

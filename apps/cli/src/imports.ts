@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events';
 import { rmSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -155,9 +156,9 @@ export class Imports {
   }
 
   // What a connector can be narrowed to; opening it is also what makes macOS
-  // ask for access.
-  async options(name: string): Promise<ChoiceOptions[]> {
-    return this.connector(name).listChoices();
+  // ask for access. signal stops it.
+  async options(name: string, signal: AbortSignal): Promise<ChoiceOptions[]> {
+    return this.connector(name).listChoices(signal);
   }
 
   selections(): Selection[] {
@@ -171,8 +172,12 @@ export class Imports {
   // stops, and the next setup or sync removes that import's folder. A clear
   // that fails, as when Google or Instagram cannot be reached to build the
   // import's copies, fails the setup and saves nothing. A connector that is
-  // no longer loaded cannot name its copies, so its rows stay.
-  async select(selections: readonly Selection[]): Promise<void> {
+  // no longer loaded cannot name its copies, so its rows stay. signal stops
+  // the discovery of the copies to clear.
+  async select(
+    selections: readonly Selection[],
+    signal: AbortSignal,
+  ): Promise<void> {
     using settings = new Settings(this.root);
     const facts = (name: string) => this.connector(name);
     // Checked before the clear, which settings.select cannot undo.
@@ -186,7 +191,11 @@ export class Imports {
       const directory = settings.directory(selection);
       const connector = this.#loaded(selection.connector);
       if (kept.has(directory) || connector === undefined) continue;
-      await using wiring = await connector.connections(directory, selection);
+      await using wiring = await connector.connections(
+        directory,
+        selection,
+        signal,
+      );
       await new Pipeline({
         connections: wiring.connections,
         history: new PostgresSyncHistory({ url: this.#warehouse }),
@@ -214,19 +223,22 @@ export class Imports {
   // the observer, once the imports no longer selected are removed. A sync that
   // finds another sync running an import's pass waits for that pass and shows
   // it instead of running its own; one that finds a sync watch keeping an
-  // import current leaves it to the watch. Ctrl-C or SIGTERM stops a sync at
-  // once: what it committed stays and its checkpoints resume it. A pass that
-  // did not load completely, or one it waited for whose sync stopped first,
-  // leaves exit status 1; a connector another setup removed meanwhile does
-  // not. An error no pass recorded, as when an import's sync history cannot
-  // install itself, fails only its connector: the others finish and show
-  // their passes, then the sync names it and exits 1.
+  // import current leaves it to the watch. Once signal aborts, as Ctrl-C or
+  // SIGTERM abort it, each pass it runs stops and is recorded as cancelled,
+  // each wait for another sync's pass ends, and the sync rejects with the
+  // signal's reason: what it committed stays and its checkpoints resume it. A
+  // pass that did not load completely, or one it waited for whose sync
+  // stopped first, leaves exit status 1; a connector another setup removed
+  // meanwhile does not. An error no pass recorded, as when an import's sync
+  // history cannot install itself, fails only its connector: the others
+  // finish and show their passes, then the sync names it and exits 1.
   async sync(
     only: readonly string[] | undefined,
     observer: SyncObserver,
+    signal: AbortSignal,
   ): Promise<void> {
     const errors: unknown[] = [];
-    await this.#each(only, observer, async (run) => {
+    await this.#each(only, observer, signal, async (run) => {
       const { settings, flights, connector, selection, show } = run;
       const directory = settings.directory(selection);
       // What this sync shows of its own pass, for the syncs that wait on it.
@@ -235,10 +247,15 @@ export class Imports {
         lines.push(line);
         show(line);
       };
+      // The stop ends the wait for another sync's pass at once. A pass this
+      // sync leads stops itself, and the wait for it ends with it, so its
+      // cleanup runs before the sync's.
+      const waiting = new AbortController();
+      using joins = new DisposableStack();
       try {
         const { value, joined } = await flights.run(
           directory,
-          async ({ signal }) => {
+          async (lease) => {
             await using owner = await owners(settings, directory).campaign();
             if (owner === undefined) {
               own({ connector: connector.name, status: 'watched' });
@@ -250,7 +267,11 @@ export class Imports {
               cleared: (...args) => observer.cleared(...args),
             });
             const outcome = await observed.run(() =>
-              connector.import(settings, selection, signal),
+              connector.import(
+                settings,
+                selection,
+                AbortSignal.any([lease.signal, signal]),
+              ),
             );
             if (outcome.status === 'unconnected')
               own(failed(connector, outcome.error, 0));
@@ -258,11 +279,25 @@ export class Imports {
               own({ connector: connector.name, status: 'removed' });
             return lines;
           },
-          { onJoin: () => observer.joined(connector) },
+          {
+            onJoin: () => {
+              observer.joined(connector);
+              joins.use(
+                addAbortListener(signal, () => waiting.abort(signal.reason)),
+              );
+            },
+            signal: waiting.signal,
+          },
         );
         if (joined) for (const line of value) show(line);
       } catch (error) {
-        if (error instanceof FlightInterruptedError)
+        // A sync whose process stopped fails its pass with the stop's
+        // AbortError.
+        if (
+          error instanceof FlightInterruptedError ||
+          (error instanceof FlightFailedError &&
+            error.failure.name === 'AbortError')
+        )
           show({ connector: connector.name, status: 'interrupted' });
         else if (error instanceof FlightFailedError)
           show(failed(connector, error.failure.message, 0));
@@ -282,10 +317,12 @@ export class Imports {
   }
 
   // Keeps each selected connector's import current, or only those named: a pass
-  // at once, then one for each change its source reports, until Ctrl-C or
-  // SIGTERM stops it, or until an EscalatedFailure of elt ends it (a newer
-  // revision of the Vision pool started) or the helper that reports the Mac's
-  // power state exits: then it rejects with it, and the command exits 1.
+  // at once, then one for each change its source reports, until signal aborts,
+  // as Ctrl-C or SIGTERM abort it, or until an EscalatedFailure of elt ends it
+  // (a newer revision of the Vision pool started) or the helper that reports
+  // the Mac's power state exits. Then each import's watch stops, its pass in
+  // flight recorded as cancelled, and once every one ended it rejects with the
+  // signal's reason, or with the failure, and the command exits 1.
   // Imports are watched only in a full wake: a dark wake or a sleep stops each
   // import's watch, its pass in flight recorded as cancelled, and the next full
   // wake watches it again, from a first pass. Each second it reads the
@@ -303,6 +340,7 @@ export class Imports {
   async watch(
     only: readonly string[] | undefined,
     observer: WatchObserver,
+    signal: AbortSignal,
   ): Promise<void> {
     using settings = new Settings(this.root);
     for (const name of only ?? [])
@@ -314,17 +352,19 @@ export class Imports {
       const flights = new SingleFlight(store);
       await removeStale(settings, flights);
     }
-    using _ = interruptible(observer);
+    using _ = interruptible(observer, signal);
     const watched = new Set<string>();
     // An EscalatedFailure of an import's watch, or the exit of the power
     // helper: the whole watch ends with it.
     const broken = new AbortController();
+    const ended = AbortSignal.any([broken.signal, signal]);
+    const watches: Promise<void>[] = [];
     await using power = await this.#power.start();
     power.on('error', (error) => broken.abort(error));
     using wakes = new FullWakes(power);
     let idle = false;
     observer.start();
-    while (!broken.signal.aborted) {
+    while (!ended.aborted) {
       const wanted = settings
         .selections()
         .filter(({ connector }) => only?.includes(connector) ?? true);
@@ -344,30 +384,36 @@ export class Imports {
           );
         else {
           const show = shown(observer, connector);
-          keepCurrent(
-            { settings, connector, selection, show },
-            observer,
-            wakes,
-          ).then(
-            (removed) => {
-              if (removed) watched.delete(directory);
-            },
-            (error: unknown) => {
-              if (error instanceof EscalatedFailure) broken.abort(error);
-              else show(failed(connector, error, 0));
-            },
+          watches.push(
+            keepCurrent(
+              { settings, connector, selection, show },
+              observer,
+              wakes,
+              ended,
+            ).then(
+              (removed) => {
+                if (removed) watched.delete(directory);
+              },
+              (error: unknown) => {
+                if (error instanceof EscalatedFailure) broken.abort(error);
+                else if (error !== ended.reason)
+                  show(failed(connector, error, 0));
+              },
+            ),
           );
         }
       }
-      // The wait ends early only when broken aborts, and the loop then
-      // throws its reason.
-      await sleep(followMs, undefined, { signal: broken.signal }).catch(
+      // The wait ends early only when the watch ends.
+      await sleep(followMs, undefined, { signal: ended }).catch(
         (error: unknown) => {
-          if (!broken.signal.aborted) throw error;
+          if (!ended.aborted) throw error;
         },
       );
     }
-    throw broken.signal.reason;
+    // The settings, the power helper and the full wakes outlive every
+    // import's watch.
+    await Promise.all(watches);
+    throw ended.reason;
   }
 
   // Keeps every selected connector current with no terminal, as watch does:
@@ -403,10 +449,12 @@ export class Imports {
 
   // The selection, less the imports it no longer names; each selected
   // connector, or each one named, run side by side and shown through the
-  // observer; Ctrl-C and SIGTERM; and the exit status.
+  // observer, which hears when signal aborts; and the exit status. Once signal
+  // aborts, it rejects with its reason after every import ended.
   async #each(
     only: readonly string[] | undefined,
     observer: SyncObserver,
+    signal: AbortSignal,
     each: (run: ImportRun) => Promise<void>,
   ): Promise<void> {
     using settings = new Settings(this.root);
@@ -431,7 +479,7 @@ export class Imports {
         unsynced = true;
       } else imports.push({ connector, selection });
     }
-    using _ = interruptible(observer);
+    using _ = interruptible(observer, signal);
     const passes: PassSummary[] = [];
     const show = (connector: Connector) => (line: SyncLine) => {
       if (line.status === 'interrupted') unsynced = true;
@@ -439,6 +487,8 @@ export class Imports {
         passes.push(line);
       shown(observer, connector)(line);
     };
+    // A stop during the start, which takes no signal, starts no pass.
+    signal.throwIfAborted();
     observer.start();
     await Promise.all(
       imports.map(({ connector, selection }) =>
@@ -451,6 +501,7 @@ export class Imports {
         }),
       ),
     );
+    signal.throwIfAborted();
     observer.finish();
     process.exitCode =
       !unsynced &&
@@ -645,26 +696,26 @@ function optionalInstant(value: unknown): string | null {
   return value === null ? null : instant(value);
 }
 
-// Ctrl-C and SIGTERM for a sync or a watch, until disposed. The signal ends
-// the process the default way: process.exit would first wait for a source
-// stuck in a filesystem call, such as a pipe no one writes, and never return.
-// A listener left for the signal, such as this one when clack exits, would
-// take it instead, and it would be lost.
-function interruptible(observer: SyncObserver): Disposable {
-  const interrupt = (signal: NodeJS.Signals) => {
-    observer.interrupted();
-    process.removeAllListeners(signal);
-    process.kill(process.pid, signal);
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
-  // In a terminal clack's spinner reads Ctrl-C itself and exits with 0,
-  // which no finished sync does.
+// Shows the interruption of a sync or a watch once signal aborts, until
+// disposed. In a terminal clack's spinner reads Ctrl-C itself and exits with
+// 0 (@clack/core dist/index.mjs:150-151), so no SIGINT reaches the signal. No
+// finished sync or watch exits with 0 while this listens, so that exit dies by
+// SIGINT instead, as a shell's `sync && next` must not run next.
+function interruptible(
+  observer: SyncObserver,
+  signal: AbortSignal,
+): Disposable {
+  const listening = new DisposableStack();
+  listening.use(addAbortListener(signal, () => observer.interrupted()));
   const cancelled = (code: number) => {
-    if (code === 0) interrupt('SIGINT');
+    if (code !== 0) return;
+    observer.interrupted();
+    process.removeAllListeners('SIGINT');
+    process.kill(process.pid, 'SIGINT');
   };
   process.on('exit', cancelled);
-  return { [Symbol.dispose]: () => process.off('exit', cancelled) };
+  listening.defer(() => process.off('exit', cancelled));
+  return listening;
 }
 
 // Shows one line of an import through the observer: a pass, or an import
@@ -684,21 +735,27 @@ function shown(observer: SyncObserver, connector: Connector) {
 // Owns the import once no other process does, then watches it in each full
 // wake until the watch ends on its own, and says whether a setup removed its
 // connector. A watch the removal ended removes its import while it still owns
-// it, so a later setup of the same connector loads it from the start.
+// it, so a later setup of the same connector loads it from the start. Once
+// signal aborts, the wait or the watch stops, and it rejects with the
+// signal's reason.
 async function keepCurrent(
   run: Omit<ImportRun, 'flights'>,
   observer: WatchObserver,
   wakes: FullWakes,
+  signal: AbortSignal,
 ): Promise<boolean> {
   const { settings, connector, selection, show } = run;
   const directory = settings.directory(selection);
   const election = owners(settings, directory);
   // Every owner stops once its connector is removed, so a watch that waits
   // always gets the import, and then hears of the removal itself.
-  let owner = await election.campaign();
+  let owner = await election.campaign({ signal });
   if (owner === undefined) observer.waiting(connector);
   while (owner === undefined)
-    owner = await election.campaign({ timeout: Number.POSITIVE_INFINITY });
+    owner = await election.campaign({
+      timeout: Number.POSITIVE_INFINITY,
+      signal,
+    });
   // Held until the watch ends; the kernel frees it if the process dies.
   await using _ = owner;
   using observed = new WatchPasses(connector, {
@@ -706,8 +763,9 @@ async function keepCurrent(
     passed: (_, summary) => show(summary),
     cleared: (...args) => observer.cleared(...args),
   });
-  const outcome = await wakes.keep((wake) =>
-    observed.run(() => connector.watch(settings, selection, wake)),
+  const outcome = await wakes.keep(
+    (wake) => observed.run(() => connector.watch(settings, selection, wake)),
+    signal,
   );
   if (outcome.status === 'unconnected')
     show(failed(connector, outcome.error, 0));

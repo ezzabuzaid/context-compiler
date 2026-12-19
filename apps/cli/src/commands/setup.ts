@@ -137,10 +137,14 @@ export class SetupCommand extends Command {
         includeAttachments,
       }),
     );
-    await this.imports.select(selections);
+    await this.imports.select(selections, this.signal);
     // A sync reports itself.
     if (sync) {
-      await this.imports.sync(undefined, new SyncReport(interactive));
+      await this.imports.sync(
+        undefined,
+        new SyncReport(interactive),
+        this.signal,
+      );
       return undefined;
     }
     return {
@@ -162,6 +166,7 @@ export class SetupCommand extends Command {
     intro('Context Compiler setup');
     const chosen = await multiselect<Connector>({
       message: 'Which connectors should be imported?',
+      signal: this.signal,
       options: this.imports.connectors.map((connector) => ({
         value: connector,
         label: connector.title,
@@ -179,8 +184,9 @@ export class SetupCommand extends Command {
     const denied: string[] = [];
     for (const connector of chosen)
       try {
-        choices.set(connector, await connector.listChoices());
+        choices.set(connector, await connector.listChoices(this.signal));
       } catch (error) {
+        if (this.signal.aborted && error === this.signal.reason) throw error;
         denied.push(
           `${connector.title}: ${Error.isError(error) ? error.message : String(error)}`,
         );
@@ -200,6 +206,7 @@ export class SetupCommand extends Command {
         ? []
         : await multiselect<Connector>({
             message: 'Narrow any connector? (leave empty to import everything)',
+            signal: this.signal,
             options: narrowable.map((connector) => ({
               value: connector,
               label: connector.title,
@@ -232,13 +239,17 @@ export class SetupCommand extends Command {
       if (scope === null) return cancelled();
       selections.push({ connector: connector.name, scope, includeAttachments });
     }
-    await this.imports.select(selections);
+    await this.imports.select(selections, this.signal);
 
-    const sync = await confirm({ message: 'Sync now?' });
+    const sync = await confirm({
+      message: 'Sync now?',
+      signal: this.signal,
+    });
     outro(
       `Saved ${selections.map(({ connector, scope }) => this.imports.connector(connector).titled(scope)).join(', ')}.`,
     );
-    if (sync === true) await this.imports.sync(undefined, new SyncReport(true));
+    if (sync === true)
+      await this.imports.sync(undefined, new SyncReport(true), this.signal);
   }
 
   async #narrow(
@@ -252,6 +263,7 @@ export class SetupCommand extends Command {
       if (choice.options.length === 0) continue;
       const ids = await multiselect<string>({
         message: `${title}: ${choice.title} (leave empty for all)`,
+        signal: this.signal,
         options: choice.options.map(({ id, label }) => ({ value: id, label })),
         initialValues: (previous[choice.scope] ?? []).filter((id) =>
           choice.options.some((option) => option.id === id),
@@ -270,6 +282,7 @@ export class SetupCommand extends Command {
         const saved = previous[bound];
         const answer = await text({
           message: `${title}: ${datedBy} ${label} (YYYY-MM-DD, leave empty for no limit)`,
+          signal: this.signal,
           initialValue: saved === undefined ? '' : dayOf(bound, saved),
           validate: (value) =>
             !value || boundOf(bound, value) !== null

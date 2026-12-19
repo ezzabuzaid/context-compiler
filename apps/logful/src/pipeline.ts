@@ -59,15 +59,11 @@ export default new Pipeline({
       source,
       destination,
       steps: [
-        new Copy(
-          (await source.discover()).get('news'),
-          destination.table('news'),
-          {
-            id: 'anthropic:news',
-            syncMode: 'incremental',
-            destinationSyncMode: 'append_dedup',
-          },
-        ),
+        new Copy({ name: 'news' }, destination.table('news'), {
+          id: 'anthropic:news',
+          syncMode: 'incremental',
+          destinationSyncMode: 'append_dedup',
+        }),
       ],
     }),
   ],

@@ -8,7 +8,7 @@ import { UnavailableError, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { z } from 'zod';
 
-import { type Connection, DerivedDataset } from '@eltjs/elt';
+import { type ConfiguredCopy, DerivedDataset } from '@eltjs/elt';
 import {
   SQLiteDestination,
   type SQLiteTable,
@@ -95,10 +95,10 @@ export class Reports extends DerivedDataset<SQLiteTable> {
   }
 
   async refresh({
-    connections,
+    copies,
     signal,
   }: {
-    readonly connections: readonly Connection<SQLiteTable>[];
+    readonly copies: readonly ConfiguredCopy<SQLiteTable>[];
     readonly signal?: AbortSignal;
   }) {
     const sources = new Map(
@@ -134,7 +134,7 @@ export class Reports extends DerivedDataset<SQLiteTable> {
           string,
           { title: string; body: string; publisher: string; publishedAt: Date }
         >();
-        const rows = articles(connections)
+        const rows = articles(copies)
           .flatMap((row) => {
             const source = sources.get(row.inputUrl);
             return source === undefined ? [] : [{ row, source }];
@@ -223,27 +223,32 @@ export class Reports extends DerivedDataset<SQLiteTable> {
 
 // The article pages that the copies loaded; list pages and pages without a
 // title are not reports.
-function articles(connections: readonly Connection<SQLiteTable>[]) {
-  return connections.flatMap(({ destination, steps }) => {
-    if (!(destination instanceof SQLiteDestination)) return [];
-    using database = destinationReader(destination.path);
-    if (database === undefined) return [];
-    return steps.flatMap(({ to }) => {
+function articles(copies: readonly ConfiguredCopy<SQLiteTable>[]) {
+  return copies.flatMap(
+    ({
+      connection: { destination },
+      copy: {
+        to: { name },
+      },
+    }) => {
+      if (!(destination instanceof SQLiteDestination)) return [];
+      using database = destinationReader(destination.path);
+      if (database === undefined) return [];
       if (
         database
           .prepare('SELECT 1 FROM sqlite_schema WHERE name = ?')
-          .get(to.name) === undefined
+          .get(name) === undefined
       )
         return [];
       return database
         .prepare(
-          `SELECT inputUrl, articleUrl, title, publishedTime, published, inferredPublished, textContent FROM "${to.name}"
+          `SELECT inputUrl, articleUrl, title, publishedTime, published, inferredPublished, textContent FROM "${name}"
           WHERE NOT list AND title IS NOT NULL`,
         )
         .all()
         .map((row) => articleSchema.parse(row));
-    });
-  });
+    },
+  );
 }
 
 // A reader of a destination's file, which appears with its first pass's first

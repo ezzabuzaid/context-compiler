@@ -66,12 +66,17 @@ async function importActivity(
   connector: Connector,
   directory: string,
   url: string,
+  signal: AbortSignal,
 ): Promise<void> {
-  await using wiring = await connector.connections(directory, {
-    connector: connector.name,
-    scope: {},
-    includeAttachments: false,
-  });
+  await using wiring = await connector.connections(
+    directory,
+    {
+      connector: connector.name,
+      scope: {},
+      includeAttachments: false,
+    },
+    signal,
+  );
   const {
     connections: [connection],
     derived,
@@ -361,6 +366,7 @@ test('Activity presets pair each start with its end into sessions, visits and sp
     connector,
     join(home, 'import'),
     database.connectionString,
+    t.signal,
   );
   const presets = connector.presets();
   const rows = async (name: string) => {

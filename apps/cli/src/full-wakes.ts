@@ -1,4 +1,4 @@
-import { Latch, WaitGroup } from '@zukhruf/async';
+import { Latch, WaitGroup, untilAborted } from '@zukhruf/async';
 import type {
   PowerMonitor,
   PowerStateChange,
@@ -25,17 +25,26 @@ export class FullWakes implements Disposable {
     power.on('willSleep', this.#willSleep);
   }
 
-  // Runs watch in each full wake, with a signal the end of that wake aborts,
-  // until it returns while its wake lasts.
-  async keep<T>(watch: (wake: AbortSignal) => Promise<T>): Promise<T> {
+  // Runs watch in each full wake, with a signal the end of that wake or signal
+  // aborts, until it returns while its wake lasts. Once signal aborts, the
+  // wait for a full wake or the watch stops, and it rejects with the signal's
+  // reason.
+  async keep<T>(
+    watch: (wake: AbortSignal) => Promise<T>,
+    signal: AbortSignal,
+  ): Promise<T> {
     for (;;) {
       const now = this.#now;
       const wake =
-        now instanceof AbortController ? now.signal : await now.wait();
+        now instanceof AbortController
+          ? now.signal
+          : await untilAborted(now.wait(), signal);
+      signal.throwIfAborted();
       // The wake can end between its start and this turn.
       if (wake.aborted) continue;
       using _watching = this.#running.add();
-      const value = await watch(wake);
+      const value = await watch(AbortSignal.any([wake, signal]));
+      signal.throwIfAborted();
       if (!wake.aborted) return value;
     }
   }

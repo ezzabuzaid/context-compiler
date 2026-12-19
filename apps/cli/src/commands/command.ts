@@ -23,9 +23,13 @@ export abstract class Command {
   // Every command reaches the connectors and their imports through the
   // mediator.
   protected readonly imports: Imports;
+  // Aborts at the process's first stop request, a termination signal or a
+  // crash; the process then ends by its cause once the command's cleanup ran.
+  protected readonly signal: AbortSignal;
 
-  constructor(imports: Imports) {
+  constructor(imports: Imports, signal: AbortSignal) {
     this.imports = imports;
+    this.signal = signal;
   }
 
   protected abstract configure(declaration: Declaration): void;
@@ -56,6 +60,8 @@ export abstract class Command {
             `${interactive ? output.text() : json(output.data, 2)}\n`,
           );
       } catch (error) {
+        // A command that stopped at the stop request has no failure to show.
+        if (this.signal.aborted && error === this.signal.reason) return;
         // The stack and every cause and suppressed error, so a crash of the
         // background watch names the layer that threw in its log (#7613).
         process.stderr.write(`${inspect(error, { depth: Infinity })}\n`);

@@ -193,7 +193,11 @@ class FolderConnector extends Connector {
 // One import as a host keeps it, in directory and the warehouse: the pipeline
 // Connector builds from its connection and derived datasets, over a folder in
 // upstream.
-async function importStore(directory: string, warehouse: string) {
+async function importStore(
+  directory: string,
+  warehouse: string,
+  signal: AbortSignal,
+) {
   const upstream = join(directory, 'upstream');
   await mkdir(upstream, { recursive: true });
   const host: { documentParser: DocumentParser } = {
@@ -205,11 +209,15 @@ async function importStore(directory: string, warehouse: string) {
   // The pipeline and the wiring it runs on, which the caller disposes once
   // the pipeline ends.
   const pipeline = async () => {
-    const wiring = await connector.connections(imported, {
-      connector: connector.name,
-      scope: {},
-      includeAttachments: true,
-    });
+    const wiring = await connector.connections(
+      imported,
+      {
+        connector: connector.name,
+        scope: {},
+        includeAttachments: true,
+      },
+      signal,
+    );
     return {
       pipeline: new Pipeline({
         clock: globalThis,
@@ -353,7 +361,11 @@ function textPdf(text: string): string {
 test('an unreadable file loads as failed with its error, and the sync still reads every other file', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   await store.put('invoice.txt', 'Careem invoice 4471');
   await store.put('corrupt.pdf', 'not a pdf');
   await store.put('note.txt', 'Dinner at eight');
@@ -379,7 +391,11 @@ test('an unreadable file loads as failed with its error, and the sync still read
 test('a file whose read failed is read again on the next sync', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   await store.put('invoice.txt', 'Careem invoice 4471');
   // The real parser fails only for reasons a test cannot switch on and off,
   // such as Vision under a sandbox or an osascript timeout.
@@ -465,7 +481,7 @@ test('under a watch, a file whose parse escalates a failure ends the watch with 
   await watched.put('invoice.txt', 'Careem invoice 4471');
 
   await assert.rejects(
-    watched.connector.watch(settings, watched.selection),
+    watched.connector.watch(settings, watched.selection, t.signal),
     (error) => error === escalated,
   );
 
@@ -525,7 +541,11 @@ test('under a watch, a file whose parse fails loads as failed with its error, an
 test('under a watch, a stored copy that a commit removes with its document while the copy is read leaves no row and no failure once the refresh after that commit ends', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   await store.put('invoice.txt', 'hold Careem invoice 4471');
   await store.put('note.txt', 'Dinner at eight');
   const parser = new HoldingParser();
@@ -574,7 +594,11 @@ test(
   async (t) => {
     await using directory = await new TemporaryFiles().directory('att-');
     await using database = await warehouses.database({ signal: t.signal });
-    const store = await importStore(directory.path, database.connectionString);
+    const store = await importStore(
+      directory.path,
+      database.connectionString,
+      t.signal,
+    );
     await store.put('a-slow.txt', 'hold until released');
     for (const name of ['b', 'c', 'd', 'e', 'f', 'g'])
       await store.put(`${name}.txt`, `text of ${name}`);
@@ -614,7 +638,11 @@ test(
 test('a watched import loads and commits its rows while a file is still being read', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   await store.put('slow.txt', 'hold until released');
   const parser = new HoldingParser();
   const stop = new AbortController();
@@ -646,7 +674,11 @@ test('a watched import loads and commits its rows while a file is still being re
 test('a sync stopped while files are read keeps no text of the reads it stopped, and the next sync reads every file again', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   // Whichever reads start first stay held, leaving the rest queued.
   const files = readers + 2;
   for (let index = 0; index < files; index++)
@@ -678,7 +710,11 @@ test('a sync stopped while files are read keeps no text of the reads it stopped,
 test('a sync of an import with no files yet reads nothing and fails nothing', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   const parser = new CountingParser();
 
   await store.sync(parser);
@@ -693,7 +729,11 @@ test('a sync of an import with no files yet reads nothing and fails nothing', as
 test('a reader finds a stored file by its text: text and PDF files load their text, a file with no text loads empty', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   const contents = {
     'note.txt': 'Dinner at eight',
     'receipt.pdf': textPdf('Careem invoice 4471'),
@@ -750,7 +790,11 @@ test('a reader finds a stored file by its text: text and PDF files load their te
 test('a sync with nothing new reads no file', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   await store.put('note.txt', 'Dinner at eight');
   await store.put('invoice.txt', 'Careem invoice 4471');
   await store.put('blob.bin', '\u0001\u0002\u0003 binary');
@@ -766,7 +810,11 @@ test('a sync with nothing new reads no file', async (t) => {
 test('a parser with a new identity reads every file again', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   await store.put('note.txt', 'Dinner at eight');
   await store.put('invoice.txt', 'Careem invoice 4471');
   await store.sync(new MacOSDocumentParser());
@@ -787,7 +835,11 @@ test('a parser with a new identity reads every file again', async (t) => {
 test('a file the import deletes loses its text on the next sync', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   await store.put('note.txt', 'Dinner at eight');
   await store.put('invoice.txt', 'Careem invoice 4471');
   await store.sync(new MacOSDocumentParser());
@@ -804,7 +856,11 @@ test('a file the import deletes loses its text on the next sync', async (t) => {
 test('one file attached in three chats is read once, and all three find its text', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   for (const chat of ['family', 'work', 'friends'])
     await store.put(`${chat}-invoice.txt`, 'Careem invoice 4471');
   const parser = new CountingParser();
@@ -826,7 +882,11 @@ test('one file attached in three chats is read once, and all three find its text
 test('enabling or changing an audio model processes stored audio; disabling keeps its transcript', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-audio-');
   await using database = await warehouses.database({ signal: t.signal });
-  const store = await importStore(directory.path, database.connectionString);
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
   await store.put('note.txt', 'Keep this document');
   await store.put('voice.opus', '\u0000audio');
   await store.sync(new MacOSDocumentParser());

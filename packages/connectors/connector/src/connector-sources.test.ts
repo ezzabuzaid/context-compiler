@@ -246,9 +246,9 @@ test('an import of a connector with two sources loads both into the warehouse, w
   };
   passChannels.finish.subscribe(hear);
   try {
-    const first = await connector.import(settings, selection);
+    const first = await connector.import(settings, selection, t.signal);
     const loaded = written.splice(0);
-    const rerun = await connector.import(settings, selection);
+    const rerun = await connector.import(settings, selection, t.signal);
 
     const warehouse = database.connectionString;
     assert.deepEqual(
@@ -308,7 +308,7 @@ test("a second source the user must grant leaves the import partial and the user
   const denied = new TabsDeniedError('Dia’s archive is behind access.');
   tabs.opening = denied;
 
-  const outcome = await connector.import(settings, selection);
+  const outcome = await connector.import(settings, selection, t.signal);
 
   const { pass } = await readPassStatus(database.connectionString);
   assert.deepEqual(outcome, { status: 'imported' });
@@ -323,7 +323,7 @@ test("a second source the user must grant leaves the import partial and the user
   assert.match(pass?.error ?? '', /Dia’s archive is behind access\./);
 });
 
-test('the choices of a connector are read from whichever of its sources declares each stream', async () => {
+test('the choices of a connector are read from whichever of its sources declares each stream', async (t) => {
   // Listing choices loads nothing, so no warehouse answers at this address.
   const warehouse = 'postgres://localhost/unused';
   const sources = () =>
@@ -343,7 +343,7 @@ test('the choices of a connector are read from whichever of its sources declares
   const listed = await new TwoStoreConnector(warehouse, sources(), [
     choice('profiles'),
     choice('spaces'),
-  ]).listChoices();
+  ]).listChoices(t.signal);
   // Reading the probe opens the store that declares it, so a denial of the
   // second store fails there.
   const [profiles, spaces] = sources();
@@ -354,11 +354,11 @@ test('the choices of a connector are read from whichever of its sources declares
     [profiles, spaces],
     [],
     'spaces',
-  ).choiceRows();
+  ).choiceRows(t.signal);
   const undeclared = new TwoStoreConnector(warehouse, sources(), [
     choice('profiles'),
     choice('folders'),
-  ]).listChoices();
+  ]).listChoices(t.signal);
 
   assert.deepEqual(
     listed.map(({ stream, options }) => [stream, options]),
@@ -389,7 +389,7 @@ test('two sources that declare one stream are refused as two writers of its tabl
   using settings = new Settings(join(scratch.path, 'Imports'));
   const selection = selected(settings, connector);
 
-  const outcome = await connector.import(settings, selection);
+  const outcome = await connector.import(settings, selection, t.signal);
 
   const rows = await query(
     database.connectionString,

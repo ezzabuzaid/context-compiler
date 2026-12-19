@@ -250,12 +250,12 @@ export abstract class Connector {
   // The rows of the streams this connector can be narrowed by. Opening the
   // app's store is also what makes macOS ask for access, so a denial fails
   // here, before anything is selected. Each stream is read from the source
-  // that declares it.
-  async choiceRows(): Promise<Rows> {
+  // that declares it. signal stops the discovery of each source's streams.
+  async choiceRows(signal: AbortSignal): Promise<Rows> {
     const declared = await Promise.all(
       this.sources(this.defaultScope()).map(async (source) => ({
         source,
-        catalog: await source.discover(),
+        catalog: await source.discover({ signal }),
       })),
     );
     const streams =
@@ -348,8 +348,8 @@ export abstract class Connector {
     }
   }
 
-  async listChoices(): Promise<ChoiceOptions[]> {
-    const rows = await this.choiceRows();
+  async listChoices(signal: AbortSignal): Promise<ChoiceOptions[]> {
+    const rows = await this.choiceRows(signal);
     return this.choices.map((choice) => ({
       ...choice,
       options: (rows.get(choice.stream) ?? []).map((row) => ({
@@ -370,15 +370,13 @@ export abstract class Connector {
   async import(
     settings: Settings,
     selection: Selection,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<ImportOutcome> {
     return this.#load(
       settings,
       selection,
       signal,
-      async (pipeline, removal) => {
-        const stopped =
-          signal === undefined ? removal : AbortSignal.any([removal, signal]);
+      async (pipeline, stopped) => {
         try {
           try {
             await pipeline.run({ signal: stopped });
@@ -417,15 +415,13 @@ export abstract class Connector {
   async watch(
     settings: Settings,
     selection: Selection,
-    signal?: AbortSignal,
+    signal: AbortSignal,
   ): Promise<ImportOutcome> {
     return this.#load(
       settings,
       selection,
       signal,
-      async (pipeline, removal) => {
-        const stopped =
-          signal === undefined ? removal : AbortSignal.any([removal, signal]);
+      async (pipeline, stopped, removal) => {
         for await (const event of pipeline.watch({ signal: stopped }))
           if (event.kind === 'pass')
             await clearChanged(pipeline, event.outcomes);
@@ -439,17 +435,27 @@ export abstract class Connector {
     settings: Settings,
     selection: Selection,
     // The caller's own stop, which the load combines with the removal.
-    signal: AbortSignal | undefined,
+    signal: AbortSignal,
     load: (
       pipeline: Pipeline<PostgresTable>,
+      // The removal combined with the caller's own stop.
+      stopped: AbortSignal,
       removal: AbortSignal,
     ) => Promise<unknown>,
   ): Promise<ImportOutcome> {
     using removal = settings.removal(selection, this.host.clock);
+    const stopped = AbortSignal.any([removal.signal, signal]);
     let built;
     try {
-      built = await this.connections(settings.directory(selection), selection);
+      built = await this.connections(
+        settings.directory(selection),
+        selection,
+        stopped,
+      );
     } catch (error) {
+      // A removal or a stop during the discovery is no failure to connect.
+      if (error instanceof ConnectorRemovedError) return { status: 'removed' };
+      if (signal.aborted && error === signal.reason) throw error;
       settings.saveConnectionFailure(
         selection,
         Error.isError(error) ? error.message : String(error),
@@ -469,6 +475,7 @@ export abstract class Connector {
           clock: this.host.clock,
           admission: this.host.admission,
         }),
+        stopped,
         removal.signal,
       );
     } catch (error) {
@@ -476,7 +483,7 @@ export abstract class Connector {
       // A caller that stopped the import, as a flight's lost lease does, made
       // no failure: the history recorded the pass cancelled, and the run that
       // goes on records its own outcome.
-      if (signal?.aborted && error === signal.reason) throw error;
+      if (signal.aborted && error === signal.reason) throw error;
       // The history recorded each failure these hold: what each copy did not
       // load, or why the watch stopped.
       if (error instanceof PipelineError || error instanceof WatchError)
@@ -506,10 +513,12 @@ export abstract class Connector {
   // than mixing their rows. Its derived datasets are its own and, when it
   // stores files, attachment_text, the text of each file any of its sources
   // stored. The caller disposes the result once its pipeline ends, which
-  // closes the connection of the file storage (elt ADR 0040).
+  // closes the connection of the file storage (elt ADR 0040). signal stops
+  // the discovery of each source's streams, which shape the copies.
   async connections(
     directory: string,
     selection: Selection,
+    signal: AbortSignal,
   ): Promise<
     {
       connections: readonly [
@@ -533,7 +542,7 @@ export abstract class Connector {
     const files = destination.files();
     const load = async (source: Source) => {
       const connectionName = `${this.name}:${source.identity}`;
-      const { streams } = await source.discover();
+      const { streams } = await source.discover({ signal });
       const copies = streams
         .filter(({ name }) => !(narrowed && this.unscoped.includes(name)))
         .map((stream) => ({

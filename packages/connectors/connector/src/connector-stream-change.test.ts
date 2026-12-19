@@ -230,7 +230,7 @@ test('an import whose stream changed its primary key since the last import clear
     includeAttachments: false,
   };
   settings.select([selection], { facts: () => before });
-  await before.import(settings, selection);
+  await before.import(settings, selection, t.signal);
   const after = new OneSourceConnector(
     database.connectionString,
     new RekeyedSource(
@@ -241,7 +241,7 @@ test('an import whose stream changed its primary key since the last import clear
   );
 
   const { outcome, heard } = await heardClears(() =>
-    after.import(settings, selection),
+    after.import(settings, selection, t.signal),
   );
 
   assert.deepEqual(outcome, { status: 'imported' });
@@ -292,7 +292,7 @@ test('an import that clears a copy whose stream changed keeps the rows and the c
     includeAttachments: false,
   };
   settings.select([selection], { facts: () => before });
-  await before.import(settings, selection);
+  await before.import(settings, selection, t.signal);
   const first = reads.length;
   const after = new OneSourceConnector(
     database.connectionString,
@@ -304,7 +304,7 @@ test('an import that clears a copy whose stream changed keeps the rows and the c
     ),
   );
 
-  await after.import(settings, selection);
+  await after.import(settings, selection, t.signal);
 
   // Each pass of the second import reads the chats from their cursor, also
   // the one after the pass in which the chats failed.
@@ -346,7 +346,7 @@ test('a watch whose stream changed its primary key since the last import clears 
     includeAttachments: false,
   };
   settings.select([selection], { facts: () => before });
-  await before.import(settings, selection);
+  await before.import(settings, selection, t.signal);
   const rekeyed = new RekeyedSource(
     ['chat', 'id'],
     [{ id: 'm1', chat: 'a', text: 'hi again' }],

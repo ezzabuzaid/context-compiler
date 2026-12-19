@@ -24,8 +24,12 @@ export class ApproveCommand extends Command {
 
   readonly #approvals: ConnectorApprovals;
 
-  constructor(imports: Imports, approvals: ConnectorApprovals) {
-    super(imports);
+  constructor(
+    imports: Imports,
+    signal: AbortSignal,
+    approvals: ConnectorApprovals,
+  ) {
+    super(imports, signal);
     this.#approvals = approvals;
   }
 

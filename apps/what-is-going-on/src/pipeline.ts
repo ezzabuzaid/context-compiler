@@ -51,7 +51,7 @@ const history = new SQLiteSyncHistory({ soleWriter: true });
 // match the source's posts pattern, one hop, so a first crawl reads what the page
 // shows and never the site's sitemaps or archive. Starting pages are read
 // again every hour; posts when they change, as AdaptiveRevisit learns.
-async function connection(
+function connection(
   name: 'feeds' | 'blogs',
   inputs: readonly string[],
   readers: readonly Reader<unknown, unknown>[],
@@ -86,7 +86,7 @@ async function connection(
     destination,
     steps: [
       new Copy(
-        (await source.discover()).get(`${name}_articles`),
+        { name: `${name}_articles` },
         destination.table(`${name}_articles`),
         {
           id: `${name}:articles`,
@@ -101,9 +101,7 @@ async function connection(
 // Built from the sources the user added as they are now, as well as the
 // given ones, because a WebStream takes its include patterns and its revisit
 // policy when it is made.
-export default async function pipeline(options: {
-  sources: readonly Source[];
-}) {
+export default function pipeline(options: { sources: readonly Source[] }) {
   // One input is read once, under the first source that names it.
   const sources = [
     ...Map.groupBy(
@@ -122,18 +120,11 @@ export default async function pipeline(options: {
     connections: [
       ...(feeds.length === 0
         ? []
-        : [
-            await connection(
-              'feeds',
-              feeds,
-              [new NewestFeedItems()],
-              undefined,
-            ),
-          ]),
+        : [connection('feeds', feeds, [new NewestFeedItems()], undefined)]),
       ...(posts === undefined
         ? []
         : [
-            await connection(
+            connection(
               'blogs',
               blogs.map(({ site }) => site),
               [new LinkReader({ maxDepth: 0, maxPages: 0 })],

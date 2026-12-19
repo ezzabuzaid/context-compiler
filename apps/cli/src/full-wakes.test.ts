@@ -259,15 +259,19 @@ async function watchedInFullWakes(
     const fake = stack.use(new FakePowerHelper(scratch.path, state));
     const power = stack.use(await new PowerHelper(fake.path).start());
     const watches: Promise<unknown>[] = [];
+    const stop = new AbortController();
     stack.defer(async () => {
+      stop.abort();
       await Promise.allSettled(watches);
     });
     const wakes = stack.use(new FullWakes(power));
-    void wakes.keep((wake) => {
-      const watch = connector.watch(settings, selection, wake);
-      watches.push(watch);
-      return watch;
-    });
+    watches.push(
+      wakes.keep((wake) => {
+        const watch = connector.watch(settings, selection, wake);
+        watches.push(watch);
+        return watch;
+      }, stop.signal),
+    );
     return {
       url: database.connectionString,
       fake,

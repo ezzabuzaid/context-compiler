@@ -478,6 +478,7 @@ async function contextCompilerSync(
   home: string,
   url: string,
   names: readonly ('mail' | 'messages')[],
+  signal: AbortSignal,
   { includeAttachments = false } = {},
 ) {
   for (const name of names) {
@@ -497,6 +498,7 @@ async function contextCompilerSync(
         scope: {},
         includeAttachments: name === 'mail' && includeAttachments,
       },
+      signal,
     );
     const { connections, derived } = wiring;
     // A copy that does not load fails the run with a PipelineError.
@@ -610,7 +612,7 @@ test("ipay copies the candidate emails, with their attachments' text, and only t
   const url = database.connectionString;
   mailStore(home.path, [careemReceipt, fareInvoice, dinner, pdfInvoice]);
   chatStore(home.path, [careemCharge, friendText]);
-  await contextCompilerSync(home.path, url, ['mail', 'messages'], {
+  await contextCompilerSync(home.path, url, ['mail', 'messages'], t.signal, {
     includeAttachments: true,
   });
   const ipay = ipayCopies(join(home.path, 'ipay'), url);
@@ -701,7 +703,7 @@ test('a connector ipay reads that Context Compiler has not imported fails its co
   const url = database.connectionString;
   mailStore(home.path, [careemReceipt]);
   chatStore(home.path, [careemCharge]);
-  await contextCompilerSync(home.path, url, ['messages']);
+  await contextCompilerSync(home.path, url, ['messages'], t.signal);
   const ipay = ipayCopies(join(home.path, 'ipay'), url);
 
   const error = await ipay.pipeline.run().then(
@@ -740,7 +742,7 @@ test("a watch copies an import's next pass without a restart, and reads only tha
   const url = database.connectionString;
   mailStore(home.path, [careemReceipt]);
   chatStore(home.path, [careemCharge]);
-  await contextCompilerSync(home.path, url, ['mail', 'messages']);
+  await contextCompilerSync(home.path, url, ['mail', 'messages'], t.signal);
   const ipay = ipayCopies(join(home.path, 'ipay'), url);
   const stop = new AbortController();
   const passes: string[][] = [];
@@ -759,7 +761,7 @@ test("a watch copies an import's next pass without a restart, and reads only tha
     );
 
     mailStore(home.path, [careemReceipt, fareInvoice]);
-    await contextCompilerSync(home.path, url, ['mail']);
+    await contextCompilerSync(home.path, url, ['mail'], t.signal);
 
     await waitFor(
       () =>

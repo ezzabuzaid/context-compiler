@@ -299,7 +299,7 @@ function instagram(slides: ReadonlyMap<string, Buffer>) {
   );
 }
 
-test('setup offers the accounts the browser’s Instagram account follows, by username and name', async () => {
+test('setup offers the accounts the browser’s Instagram account follows, by username and name', async (t) => {
   await using mac = await signedInMac();
   await using _wire = instagram(new Map());
 
@@ -307,7 +307,7 @@ test('setup offers the accounts the browser’s Instagram account follows, by us
     new MacOSDocumentParser(),
     mac.path,
     unused,
-  ).listChoices();
+  ).listChoices(t.signal);
 
   assert.deepEqual(profiles?.options, [
     { id: '44555906095', label: 'hivefitnationgym (Hive Fit Nation)' },
@@ -315,7 +315,7 @@ test('setup offers the accounts the browser’s Instagram account follows, by us
   ]);
 });
 
-test('an everything import keeps each followed profile once across overlapping pages', async () => {
+test('an everything import keeps each followed profile once across overlapping pages', async (t) => {
   await using mac = await signedInMac();
   await using imports = await new TemporaryFiles().directory(
     'instagram-partitions-',
@@ -371,18 +371,23 @@ test('an everything import keeps each followed profile once across overlapping p
     unused,
   );
 
-  await using wiring = await instagramConnector.connections(imports.path, {
-    connector: instagramConnector.name,
-    scope: {},
-    includeAttachments: false,
-  });
+  await using wiring = await instagramConnector.connections(
+    imports.path,
+    {
+      connector: instagramConnector.name,
+      scope: {},
+      includeAttachments: false,
+    },
+    t.signal,
+  );
   const {
     connections: [connection],
   } = wiring;
-  connection.validate();
-  const catalog = await connection.source.discover();
-  const [profiles] = await instagramConnector.listChoices();
+  const catalog = await connection.source.discover({ signal: t.signal });
+  const { missing } = connection.configure(catalog);
+  const [profiles] = await instagramConnector.listChoices(t.signal);
 
+  assert.deepEqual(missing, []);
   assert.deepEqual(
     connection.source.coverage(catalog.get('profiles')).selection,
     { profileIds: ['6720734023', '44555906095'] },
@@ -439,11 +444,15 @@ test('an import that keeps attachments, as setup does by default, makes the text
     mac.path,
     database.connectionString,
   );
-  await using wiring = await instagramConnector.connections(imports.path, {
-    connector: instagramConnector.name,
-    scope: { collectionIds: [hive.pk] },
-    includeAttachments: true,
-  });
+  await using wiring = await instagramConnector.connections(
+    imports.path,
+    {
+      connector: instagramConnector.name,
+      scope: { collectionIds: [hive.pk] },
+      includeAttachments: true,
+    },
+    t.signal,
+  );
   const {
     connections: [connection],
     derived,

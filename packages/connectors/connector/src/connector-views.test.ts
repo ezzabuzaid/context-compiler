@@ -200,7 +200,8 @@ async function imports(
     selection,
     break: () => writeFile(broken, ''),
     repair: () => rm(broken),
-    import: () => connector.import(settings, selection),
+    import: (signal: AbortSignal) =>
+      connector.import(settings, selection, signal),
     views: async () =>
       (
         await query(
@@ -225,7 +226,7 @@ test("a connector's view that reads a stream whose first pass failed waits for i
     await app.break();
 
     // The calls failure is in the sync history; both has nothing to read yet.
-    assert.deepEqual(await app.import(), { status: 'imported' });
+    assert.deepEqual(await app.import(t.signal), { status: 'imported' });
     assert.deepEqual(await app.views(), [
       'two_stores_everyone',
       'two_stores_everyone',
@@ -233,7 +234,7 @@ test("a connector's view that reads a stream whose first pass failed waits for i
     assert.equal(app.settings.connectionFailure(app.selection), undefined);
 
     await app.repair();
-    assert.deepEqual(await app.import(), { status: 'imported' });
+    assert.deepEqual(await app.import(t.signal), { status: 'imported' });
 
     // Published, and described in the catalog.
     assert.deepEqual(await app.views(), [
@@ -257,7 +258,10 @@ test('a view that cannot be published once every stream loaded fails the import,
     },
   ]);
   try {
-    await assert.rejects(app.import(), /column c\.missing does not exist/);
+    await assert.rejects(
+      app.import(t.signal),
+      /column c\.missing does not exist/,
+    );
     assert.match(
       app.settings.connectionFailure(app.selection)?.error ?? '',
       /column c\.missing does not exist/,

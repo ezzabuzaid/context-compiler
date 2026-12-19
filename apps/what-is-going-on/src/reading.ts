@@ -45,7 +45,7 @@ export class Reading implements AsyncDisposable {
 }
 
 async function read(sources: readonly Source[], signal: AbortSignal) {
-  const reader = await pipeline({ sources });
+  const reader = pipeline({ sources });
   for await (const event of reader.watch({ signal })) {
     // A derived dataset that failed fails alone; the passes go on.
     if (event.kind === 'refresh') {

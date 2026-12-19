@@ -45,7 +45,7 @@ async function query(
   );
 }
 
-test('an import that stores no attachments needs no Google session', async () => {
+test('an import that stores no attachments needs no Google session', async (t) => {
   await using directory = await new TemporaryFiles().directory(
     'calendar-connector-',
   );
@@ -81,12 +81,13 @@ test('an import that stores no attachments needs no Google session', async () =>
       scope: {},
       includeAttachments: false,
     },
+    t.signal,
   );
   const {
     connections: [connection],
   } = wiring;
 
-  const { streams } = await connection.source.discover();
+  const { streams } = await connection.source.discover({ signal: t.signal });
   assert.ok(streams.some(({ name }) => name === 'events'));
 });
 
@@ -206,7 +207,7 @@ test('an import whose Google session needs a consent nobody can give loads the e
   };
   settings.select([selection], { facts: () => calendar });
 
-  const outcome = await calendar.import(settings, selection);
+  const outcome = await calendar.import(settings, selection, t.signal);
 
   assert.deepEqual(outcome, { status: 'imported' });
   assert.deepEqual(asked, ['accounts.google.com']);

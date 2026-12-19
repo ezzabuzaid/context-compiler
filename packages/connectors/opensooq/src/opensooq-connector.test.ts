@@ -149,7 +149,7 @@ test('an import with no category chosen loads the categories alone, and requests
     facts: () => opensooq,
   });
 
-  const outcome = await opensooq.import(settings, selection);
+  const outcome = await opensooq.import(settings, selection, t.signal);
 
   assert.deepEqual(outcome, { status: 'imported' });
   assert.equal(settings.connectionFailure(selection), undefined);
@@ -173,13 +173,13 @@ test('an import with no category chosen loads the categories alone, and requests
   );
 });
 
-test('setup offers the categories of OpenSooq Jordan, each under its top-level category', async () => {
+test('setup offers the categories of OpenSooq Jordan, each under its top-level category', async (t) => {
   await using _wire = openSooq();
 
   // Listing choices loads nothing, so no warehouse answers at this address.
   const [categories] = await connector(
     'postgres://localhost/unused',
-  ).listChoices();
+  ).listChoices(t.signal);
 
   assert.deepEqual(categories?.options, [
     { id: 'https://jo.opensooq.com/en/cars', label: 'Autos' },
@@ -200,7 +200,7 @@ test('an import of the categories chosen in setup loads their listings and the c
   await using database = await warehouses.database({ signal: t.signal });
   await using wire = openSooq();
   const opensooq = connector(database.connectionString);
-  const [categories] = await opensooq.listChoices();
+  const [categories] = await opensooq.listChoices(t.signal);
   const chosen = (categories?.options ?? [])
     .filter(({ label }) => label.includes(' / '))
     .map(({ id }) => id);
@@ -218,7 +218,7 @@ test('an import of the categories chosen in setup loads their listings and the c
     facts: () => opensooq,
   });
 
-  const outcome = await opensooq.import(settings, selection);
+  const outcome = await opensooq.import(settings, selection, t.signal);
 
   assert.deepEqual(outcome, { status: 'imported' });
   assert.deepEqual(

@@ -20,9 +20,9 @@ export class SyncWatchCommand extends Command {
         'watch only these connectors',
       ).choices(this.imports.names),
     );
-    new SyncWatchStartCommand(this.imports).attach(declaration);
-    new SyncWatchRestartCommand(this.imports).attach(declaration);
-    new SyncWatchStopCommand(this.imports).attach(declaration);
+    new SyncWatchStartCommand(this.imports, this.signal).attach(declaration);
+    new SyncWatchRestartCommand(this.imports, this.signal).attach(declaration);
+    new SyncWatchStopCommand(this.imports, this.signal).attach(declaration);
   }
 
   protected async run(
@@ -30,7 +30,11 @@ export class SyncWatchCommand extends Command {
     interactive: boolean,
   ): Promise<Output | undefined> {
     const { connector } = declaration.opts<{ connector?: string[] }>();
-    await this.imports.watch(connector, new WatchReport(interactive));
+    await this.imports.watch(
+      connector,
+      new WatchReport(interactive),
+      this.signal,
+    );
     return undefined;
   }
 }

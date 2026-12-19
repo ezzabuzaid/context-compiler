@@ -55,7 +55,7 @@ const pagesOf = ({ pages, seeds }: Pick<Crawled, 'pages' | 'seeds'>) => [
 // each read opens and at each check of its watch, so a new dataset, or a
 // page that a search found, is crawled in the pass that the next check asks
 // for, after a pass that runs then (elt ADR 0018 of source-web-pages).
-export default async function pipeline() {
+export default function pipeline() {
   const streams = [
     // A page is read itself; the crawl follows none of its links.
     {
@@ -90,7 +90,6 @@ export default async function pipeline() {
     },
   ];
   const source = new WebSource({ streams, client });
-  const catalog = await source.discover();
   const tables = streams.map(({ stream }) => stream.name);
   const storedPages = new View({
     into: destination,
@@ -246,7 +245,7 @@ export default async function pipeline() {
         destination,
         steps: tables.map(
           (table) =>
-            new Copy(catalog.get(table), destination.table(table), {
+            new Copy({ name: table }, destination.table(table), {
               id: `web:${table}`,
               syncMode: 'incremental',
               destinationSyncMode: 'append_dedup',

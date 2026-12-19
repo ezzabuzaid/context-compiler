@@ -123,11 +123,15 @@ async function importWhatsApp(
 ) {
   await using database = await warehouses.database({ signal });
   const connector = connectorUnder(home, database.connectionString);
-  await using wiring = await connector.connections(directory, {
-    connector: connector.name,
-    scope,
-    includeAttachments: false,
-  });
+  await using wiring = await connector.connections(
+    directory,
+    {
+      connector: connector.name,
+      scope,
+      includeAttachments: false,
+    },
+    signal,
+  );
   const {
     connections: [connection],
     derived,

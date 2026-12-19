@@ -21,6 +21,8 @@ context-compiler [--directory <path>] <command>
 
 `--json` prints JSON and never prompts. `--help` gives the flags of each command.
 
+The first Ctrl-C, SIGTERM or SIGHUP stops the work of a command and its cleanup runs; then the process dies by that signal, so `sync && next` does not run `next`. A second one ends the process at once. While `sync` or `sync watch` shows its progress in a terminal, the progress reads the keys itself, so a typed Ctrl-C ends the process at once, also by SIGINT.
+
 ## Where the data goes
 
 Every import loads into the one Postgres warehouse on devbox: one view for each stream in `marts`, and `marts.catalog` describes each column. The selection is in `settings.sqlite` in `~/Library/Application Support/Context Compiler/Imports`. `--directory <path>` selects a different folder.

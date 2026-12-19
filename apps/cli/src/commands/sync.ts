@@ -16,7 +16,7 @@ export class SyncCommand extends Command {
         'sync only these connectors',
       ).choices(this.imports.names),
     );
-    new SyncWatchCommand(this.imports).attach(declaration);
+    new SyncWatchCommand(this.imports, this.signal).attach(declaration);
   }
 
   protected async run(
@@ -24,7 +24,11 @@ export class SyncCommand extends Command {
     interactive: boolean,
   ): Promise<Output | undefined> {
     const { connector } = declaration.opts<{ connector?: string[] }>();
-    await this.imports.sync(connector, new SyncReport(interactive));
+    await this.imports.sync(
+      connector,
+      new SyncReport(interactive),
+      this.signal,
+    );
     return undefined;
   }
 }

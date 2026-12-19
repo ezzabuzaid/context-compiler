@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { isSea } from 'node:sea';
 
 import { PowerHelper } from '@zukhruf/powerd';
+import { Shutdown } from '@zukhruf/shutdown';
 import { Command as Program } from 'commander';
 
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
@@ -25,6 +26,11 @@ import { TerminalHost } from './terminal-host.ts';
 
 if (process.platform !== 'darwin')
   throw new Error('The connectors read apps on a Mac.');
+
+// The first SIGINT, SIGTERM or SIGHUP, or a crash, aborts its signal: the
+// command stops and its cleanup runs, then the process dies by that signal,
+// or exits 1 after a crash. A second signal ends it at once.
+using shutdown = new Shutdown();
 
 // The app's single executable ignores NODE_OPTIONS, so --trace-warnings cannot
 // reach the background watch. This is the in-process equivalent: it adds the
@@ -115,13 +121,13 @@ const imports = new Imports(
 );
 
 for (const command of [
-  new SetupCommand(imports),
-  new OptionsCommand(imports),
-  new SyncCommand(imports),
-  new StatusCommand(imports),
+  new SetupCommand(imports, shutdown.signal),
+  new OptionsCommand(imports, shutdown.signal),
+  new SyncCommand(imports, shutdown.signal),
+  new StatusCommand(imports, shutdown.signal),
   // Only the app gates the user's connectors on an approval.
   ...(installation instanceof AppInstallation
-    ? [new ApproveCommand(imports, installation.approvals)]
+    ? [new ApproveCommand(imports, shutdown.signal, installation.approvals)]
     : []),
 ])
   command.attach(program);

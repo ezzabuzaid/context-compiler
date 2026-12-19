@@ -96,7 +96,6 @@ const source = new WebSource({
     'StartupCredits/0.1 (+https://github.com/ezzabuzaid/context-compiler)',
   cachePath: join(directory, 'web-http.sqlite'),
 });
-const catalog = await source.discover();
 const pages = destination.table('program_pages');
 // The language copies of each stored page, grouped as Google groups them:
 // two pages are copies when each declares the other, in its head, its Link
@@ -201,7 +200,7 @@ export default new Pipeline({
       source,
       destination,
       steps: [
-        new Copy(catalog.get('program_pages'), pages, {
+        new Copy({ name: 'program_pages' }, pages, {
           id: 'lists:program_pages',
           syncMode: 'incremental',
           destinationSyncMode: 'append_dedup',
@@ -209,7 +208,7 @@ export default new Pipeline({
         // Every route by which the crawl found a page: the alerts follow
         // them from each link of a list to the pages that it led to.
         new Copy(
-          catalog.get('program_pages_routes'),
+          { name: 'program_pages_routes' },
           destination.table('program_pages_routes'),
           {
             id: 'lists:program_pages_routes',
@@ -221,7 +220,7 @@ export default new Pipeline({
         // from an absence only behind it, as a stream processor waits for its
         // watermark.
         new Copy(
-          catalog.get('program_pages_crawls'),
+          { name: 'program_pages_crawls' },
           destination.table('program_pages_crawls'),
           {
             id: 'lists:program_pages_crawls',
@@ -233,7 +232,7 @@ export default new Pipeline({
         // alerts wait for these pages, and take any other linked page that
         // the crawl stored nothing of as one that gave no text.
         new Copy(
-          catalog.get('program_pages_failures'),
+          { name: 'program_pages_failures' },
           destination.table('program_pages_failures'),
           {
             id: 'lists:program_pages_failures',
