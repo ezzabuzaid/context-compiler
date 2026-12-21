@@ -1,9 +1,8 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { type Push, Step, type Tree } from '@zukhruf/git-hooks';
+import { Command } from '@zukhruf/process';
 
 const LOCKFILE = 'package-lock.json';
 const COMMITTED = 'chore(deps): @zukhruf follows elt to';
@@ -225,7 +224,7 @@ export class FollowElt extends Step<Push> {
       ],
       this.#root,
     );
-    if (install.status !== 0) {
+    if (install.exitCode !== 0) {
       // npm writes no lockfile when it fails, so the manifests go back to
       // the commit and the checkout is as it was.
       for (const { path, text } of moved)
@@ -269,7 +268,7 @@ export class FollowElt extends Step<Push> {
       ],
       this.#root,
     );
-    if (commit.status !== 0)
+    if (commit.exitCode !== 0)
       return this.fail(
         [
           `git commit failed after @zukhruf moved to ${target}:`,
@@ -299,7 +298,7 @@ export class FollowElt extends Step<Push> {
     );
     const published: number[] = [];
     for (const { name, view } of views) {
-      if (view.status !== 0)
+      if (view.exitCode !== 0)
         return {
           kind: 'failed',
           reason: `npm view ${name} time failed: ${view.stderr.trim()}`,
@@ -320,7 +319,7 @@ export class FollowElt extends Step<Push> {
   // Runs git in the checkout, and gives its output without the last newline.
   async #git(args: readonly string[]) {
     const result = await run('git', args, this.#root);
-    if (result.status !== 0)
+    if (result.exitCode !== 0)
       throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
     return result.stdout.trimEnd();
   }
@@ -390,25 +389,12 @@ function isMissing(error: unknown) {
   return Error.isError(error) && 'code' in error && error.code === 'ENOENT';
 }
 
-// Runs a command in `cwd`, and gives its exit code and output. An exit code
-// other than 0 is a result; a command that cannot start throws.
-async function run(command: string, args: readonly string[], cwd: string) {
-  const child = spawn(command, args, {
+// Runs a command in `cwd`, and gives its end and output. An end other than
+// exit code 0 is a result; a command that cannot start throws.
+function run(command: string, args: readonly string[], cwd: string) {
+  return new Command(command, args, {
     cwd,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-    stdout.push(chunk);
-  });
-  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-    stderr.push(chunk);
-  });
-  await once(child, 'close');
-  return {
-    status: child.exitCode,
-    stdout: stdout.join(''),
-    stderr: stderr.join(''),
-  };
+    env: process.env,
+    clock: globalThis,
+  }).run();
 }

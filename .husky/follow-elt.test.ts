@@ -1,21 +1,31 @@
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { prePush } from '@zukhruf/git-hooks/testing';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { FollowElt } from './follow-elt.ts';
 
 const absent = '0'.repeat(40);
 
-function git(root: string, ...args: string[]) {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+// Runs a command in `cwd` to an exit code of 0, and gives its stdout.
+async function run(file: string, args: readonly string[], cwd: string) {
+  const ran = await new Command(file, args, {
+    cwd,
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  if (ran.exitCode !== 0) throw new ExitError(file, ran);
+  return ran.stdout;
+}
+
+async function git(root: string, ...args: string[]) {
+  return (await run('git', args, root)).trim();
 }
 
 async function write(path: string, content: unknown) {
@@ -75,16 +85,16 @@ async function checkout(
       version,
     });
   await commitAll(root);
-  return { root, head: git(root, 'rev-parse', 'HEAD') };
+  return { root, head: await git(root, 'rev-parse', 'HEAD') };
 }
 
 async function commitAll(root: string) {
-  git(root, 'init', '--quiet', '--initial-branch=main');
-  git(root, 'config', 'user.name', 'test');
-  git(root, 'config', 'user.email', 'test@example.com');
-  git(root, 'config', 'commit.gpgsign', 'false');
-  git(root, 'add', '--all');
-  git(root, 'commit', '--quiet', '--message', 'initial');
+  await git(root, 'init', '--quiet', '--initial-branch=main');
+  await git(root, 'config', 'user.name', 'test');
+  await git(root, 'config', 'user.email', 'test@example.com');
+  await git(root, 'config', 'commit.gpgsign', 'false');
+  await git(root, 'add', '--all');
+  await git(root, 'commit', '--quiet', '--message', 'initial');
 }
 
 function push(root: string, input: string) {
@@ -172,10 +182,11 @@ async function registry(folder: string) {
         string,
         { filename: string; shasum: string; integrity: string }
       > = JSON.parse(
-        execFileSync('npm', ['pack', '--json', '--pack-destination', source], {
-          cwd: source,
-          encoding: 'utf8',
-        }),
+        await run(
+          'npm',
+          ['pack', '--json', '--pack-destination', source],
+          source,
+        ),
       );
       const pack = packed[name];
       if (pack === undefined) throw new Error(`npm pack printed no ${name}`);
@@ -213,8 +224,8 @@ test('the step passes and changes nothing when this repo installs the @zukhruf v
   assert.deepEqual(outcomes, [
     { kind: 'pass', message: '@zukhruf packages are at 0.8.2, as in ../elt' },
   ]);
-  assert.equal(git(root, 'rev-parse', 'HEAD'), head);
-  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(await git(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(await git(root, 'status', '--porcelain'), '');
 });
 
 test('the step skips when ../elt installs no @zukhruf package', async () => {
@@ -245,7 +256,7 @@ test('the step skips when the push does not send the checked-out branch at HEAD'
     ours: { '@zukhruf/x': '0.8.1' },
     elt: { '@zukhruf/x': '0.8.2' },
   });
-  git(root, 'branch', 'other');
+  await git(root, 'branch', 'other');
 
   // Act
   const outcomes = await push(
@@ -283,7 +294,7 @@ test('the step fails and says elt is behind when this repo installs a newer @zuk
       'pull elt and run npm install in ../elt to bring it level, then push again',
     ].join('\n'),
   );
-  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(await git(root, 'status', '--porcelain'), '');
 });
 
 test('the step fails and names each version when elt installs more than one @zukhruf version', async () => {
@@ -343,7 +354,7 @@ test('the step fails and touches no file when a manifest it would move has chang
     await readFile(join(root, 'package-lock.json'), 'utf8'),
     lockfile,
   );
-  assert.equal(git(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(await git(root, 'rev-parse', 'HEAD'), head);
 });
 
 test('the step moves every @zukhruf pin to the version of elt, installs, commits, and stops the push once', async () => {
@@ -369,10 +380,7 @@ test('the step moves every @zukhruf pin to the version of elt, installs, commits
     `@zukhruf:registry=${npm.url}\ncache=${join(folder.path, 'npm-cache')}\nupdate-notifier=false\n`,
   );
   await write(join(root, '.gitignore'), 'node_modules\n');
-  // Not execFileSync: the registry answers from this process.
-  await promisify(execFile)('npm', ['install', '--no-audit', '--no-fund'], {
-    cwd: root,
-  });
+  await run('npm', ['install', '--no-audit', '--no-fund'], root);
   await commitAll(root);
   await npm.publish('@zukhruf/x', '0.8.2');
   await npm.publish('@zukhruf/y', '0.8.2');
@@ -384,24 +392,24 @@ test('the step moves every @zukhruf pin to the version of elt, installs, commits
   // Act
   const [outcome] = await push(
     root,
-    sendingMain(git(root, 'rev-parse', 'HEAD')),
+    sendingMain(await git(root, 'rev-parse', 'HEAD')),
   );
 
   // Assert
-  const head = git(root, 'rev-parse', 'HEAD');
+  const head = await git(root, 'rev-parse', 'HEAD');
   assert.deepEqual(outcome, {
     kind: 'fail',
     message: `moved @zukhruf to 0.8.2 in ${head.slice(0, 7)}; push again`,
   });
   assert.equal(
-    git(root, 'log', '-1', '--format=%s'),
+    await git(root, 'log', '-1', '--format=%s'),
     'chore(deps): @zukhruf follows elt to 0.8.2',
   );
   assert.deepEqual(
-    git(root, 'show', '--name-only', '--format=', 'HEAD').split('\n'),
+    (await git(root, 'show', '--name-only', '--format=', 'HEAD')).split('\n'),
     ['package-lock.json', 'package.json', 'packages/a/package.json'],
   );
-  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(await git(root, 'status', '--porcelain'), '');
   const lockfile = JSON.parse(
     await readFile(join(root, 'package-lock.json'), 'utf8'),
   );
@@ -435,12 +443,9 @@ test('a push that sends no commit follows elt when main is level with its remote
     `@zukhruf:registry=${npm.url}\ncache=${join(folder.path, 'npm-cache')}\nupdate-notifier=false\n`,
   );
   await write(join(root, '.gitignore'), 'node_modules\n');
-  // Not execFileSync: the registry answers from this process.
-  await promisify(execFile)('npm', ['install', '--no-audit', '--no-fund'], {
-    cwd: root,
-  });
+  await run('npm', ['install', '--no-audit', '--no-fund'], root);
   await commitAll(root);
-  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  await git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   await npm.publish('@zukhruf/x', '0.8.2');
   await write(
     join(folder.path, 'elt', 'node_modules', '@zukhruf', 'x', 'package.json'),
@@ -451,16 +456,16 @@ test('a push that sends no commit follows elt when main is level with its remote
   const [outcome] = await push(root, '');
 
   // Assert
-  const head = git(root, 'rev-parse', 'HEAD');
+  const head = await git(root, 'rev-parse', 'HEAD');
   assert.deepEqual(outcome, {
     kind: 'fail',
     message: `moved @zukhruf to 0.8.2 in ${head.slice(0, 7)}; push again`,
   });
   assert.equal(
-    git(root, 'log', '-1', '--format=%s'),
+    await git(root, 'log', '-1', '--format=%s'),
     'chore(deps): @zukhruf follows elt to 0.8.2',
   );
-  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(await git(root, 'status', '--porcelain'), '');
   assert.deepEqual(await push(root, sendingMain(head)), [
     { kind: 'pass', message: '@zukhruf packages are at 0.8.2, as in ../elt' },
   ]);
@@ -473,8 +478,8 @@ test('a push that sends no commit skips when main is ahead of its remote-trackin
     ours: { '@zukhruf/x': '0.8.1' },
     elt: { '@zukhruf/x': '0.8.2' },
   });
-  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-  git(root, 'commit', '--quiet', '--allow-empty', '--message', 'local');
+  await git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  await git(root, 'commit', '--quiet', '--allow-empty', '--message', 'local');
 
   // Act
   const outcomes = await push(root, '');
@@ -487,8 +492,8 @@ test('a push that sends no commit skips when main is ahead of its remote-trackin
         'skipped: the push sends no commit, and main is 1 commit ahead of origin/main',
     },
   ]);
-  assert.equal(git(root, 'log', '-1', '--format=%s'), 'local');
-  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(await git(root, 'log', '-1', '--format=%s'), 'local');
+  assert.equal(await git(root, 'status', '--porcelain'), '');
 });
 
 test('the step installs the version of elt, not a newer release that the registry published after it', async () => {
@@ -508,10 +513,7 @@ test('the step installs the version of elt, not a newer release that the registr
     `@zukhruf:registry=${npm.url}\ncache=${join(folder.path, 'npm-cache')}\nupdate-notifier=false\n`,
   );
   await write(join(root, '.gitignore'), 'node_modules\n');
-  // Not execFileSync: the registry answers from this process.
-  await promisify(execFile)('npm', ['install', '--no-audit', '--no-fund'], {
-    cwd: root,
-  });
+  await run('npm', ['install', '--no-audit', '--no-fund'], root);
   await commitAll(root);
   await npm.publish('@zukhruf/x', '0.8.2');
   await npm.publish('@zukhruf/y', '0.8.2');
@@ -525,11 +527,11 @@ test('the step installs the version of elt, not a newer release that the registr
   // Act
   const [outcome] = await push(
     root,
-    sendingMain(git(root, 'rev-parse', 'HEAD')),
+    sendingMain(await git(root, 'rev-parse', 'HEAD')),
   );
 
   // Assert
-  const head = git(root, 'rev-parse', 'HEAD');
+  const head = await git(root, 'rev-parse', 'HEAD');
   assert.deepEqual(outcome, {
     kind: 'fail',
     message: `moved @zukhruf to 0.8.2 in ${head.slice(0, 7)}; push again`,
