@@ -21,10 +21,10 @@
   },
   "devDependencies": {
     "@workspace/settings": "0.0.1",
-    "@zukhruf/async": "^0.8.679",
-    "@zukhruf/fs": "^0.8.679",
-    "@zukhruf/sqlite-open": "^0.8.679",
-    "@zukhruf/testing": "^0.8.679",
+    "@zukhruf/async": "^0.8.680",
+    "@zukhruf/fs": "^0.8.680",
+    "@zukhruf/sqlite-open": "^0.8.680",
+    "@zukhruf/testing": "^0.8.680",
     "postgres": "^4.2.0"
   }
 }
