@@ -13,12 +13,17 @@
       "outputs": ["{projectRoot}/dist/macos"],
       "cache": false
     },
+    "deploy-check": {
+      "command": "sh apps/cli/scripts/deploy-check.sh",
+      "cache": false
+    },
     "install-app": {
-      "dependsOn": ["app"],
+      "dependsOn": ["deploy-check"],
       "executor": "nx:run-commands",
       "options": {
         "parallel": false,
         "commands": [
+          "npx nx run cli:app",
           "rm -rf \"$HOME/Applications/Context Compiler.app\"",
           "ditto \"apps/cli/dist/macos/Context Compiler.app\" \"$HOME/Applications/Context Compiler.app\"",
           "mkdir -p \"$HOME/.local/bin\"",
