@@ -82,4 +82,28 @@ export default defineConfig(
       ],
     },
   },
+  // Every child process starts through @zukhruf/process, so it ends with its
+  // parent (process ADR 0004), runs with the environment it is given (ADR
+  // 0003) and reports its end as a value (ADR 0002). A type import of
+  // ChildProcess stays allowed.
+  {
+    files: ['**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}'],
+    ignores: [
+      // The user said: "don't change anything on startupcredit".
+      'apps/startup-credits/**',
+    ],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: ['node:child_process', 'child_process'].map((name) => ({
+            name,
+            allowTypeImports: true,
+            message:
+              'Start a child process with Command or NodeCommand of @zukhruf/process (process ADR 0001).',
+          })),
+        },
+      ],
+    },
+  },
 );

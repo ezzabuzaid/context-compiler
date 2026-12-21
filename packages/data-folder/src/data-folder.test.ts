@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command, ExitError } from '@zukhruf/process';
 
 import { dataFolder } from './data-folder.ts';
 
@@ -24,15 +23,17 @@ test('the folder is made under XDG_DATA_HOME, with the folders above it', async 
 test('without XDG_DATA_HOME, the folder is made under ~/.local/share', async () => {
   await using root = await new TemporaryFiles().directory('data-folder-');
 
-  const { stdout: folder } = await promisify(execFile)(
+  const run = await new Command(
     process.execPath,
     [
       '--input-type=module',
       '--eval',
       "import { dataFolder } from '@workspace/data-folder'; process.stdout.write(await dataFolder('probe', process.env));",
     ],
-    { cwd: import.meta.dirname, env: { HOME: root.path } },
-  );
+    { cwd: import.meta.dirname, env: { HOME: root.path }, clock: globalThis },
+  ).run();
+  if (run.exitCode !== 0) throw new ExitError('node', run);
+  const folder = run.stdout;
 
   assert.equal(folder, join(root.path, '.local', 'share', 'probe'));
   assert.ok((await stat(folder)).isDirectory());

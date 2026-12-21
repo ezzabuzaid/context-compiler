@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,6 +14,7 @@ import {
   Pool,
   PoolWorkers,
 } from '@zukhruf/pool';
+import { Command, ExitError } from '@zukhruf/process';
 import { Msw } from '@zukhruf/testing/msw';
 import { Postgres } from '@zukhruf/testing/postgres';
 import { HttpResponse, http } from 'msw';
@@ -107,12 +107,14 @@ async function signedInMac() {
 
 // A PNG of the given line of text, drawn by AppKit, or a blank one; copied
 // from the Messages source's test.
-const renderedText = (path: string, text: string | null) =>
-  execFileSync('/usr/bin/osascript', [
-    '-l',
-    'JavaScript',
-    '-e',
-    `ObjC.import('AppKit');
+async function renderedText(path: string, text: string | null) {
+  const run = await new Command(
+    '/usr/bin/osascript',
+    [
+      '-l',
+      'JavaScript',
+      '-e',
+      `ObjC.import('AppKit');
     const image = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(null, 640, 160, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0);
     const context = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(image);
     $.NSGraphicsContext.saveGraphicsState;
@@ -129,7 +131,11 @@ const renderedText = (path: string, text: string | null) =>
     context.flushGraphics;
     $.NSGraphicsContext.restoreGraphicsState;
     image.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $()).writeToFileAtomically(${JSON.stringify(path)}, true);`,
-  ]);
+    ],
+    { env: process.env, clock: globalThis },
+  ).run();
+  if (run.exitCode !== 0) throw new ExitError('osascript', run);
+}
 
 const cdn = 'https://scontent.cdninstagram.com';
 const imageOf = (id: string) => `${cdn}/v/t51.2885-15/${id}_n.jpg?oh=signature`;
@@ -432,7 +438,7 @@ test('an import that keeps attachments, as setup does by default, makes the text
     ['40003963336766043491', null],
   ] as const) {
     const path = join(mac.path, `${id}.png`);
-    renderedText(path, text);
+    await renderedText(path, text);
     slides.set(id, readFileSync(path));
   }
   await using _wire = instagram(slides);

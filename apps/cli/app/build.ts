@@ -5,12 +5,11 @@
 // reads to the program launchd starts, so this app, not node, holds the
 // privacy access of the background watch, and a grant stays with the app
 // across rebuilds while no other program can use it.
-import { execFile } from 'node:child_process';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
+import { Command, type Completed, ExitError } from '@zukhruf/process';
 import { type BuildOptions, type Plugin, build, transform } from 'esbuild';
 
 import { hostModules } from '@workspace/connector-manifest/host-modules';
@@ -18,7 +17,14 @@ import { hostModules } from '@workspace/connector-manifest/host-modules';
 import { appBundle } from '../src/app-bundle.ts';
 import { bundledHelpers } from '../src/installation.ts';
 
-const run = promisify(execFile);
+async function run(file: string, args: readonly string[]): Promise<Completed> {
+  const completed = await new Command(file, args, {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  if (completed.exitCode !== 0) throw new ExitError(basename(file), completed);
+  return completed;
+}
 
 const { identifier, executable, team } = appBundle;
 

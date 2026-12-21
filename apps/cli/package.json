@@ -43,6 +43,7 @@
     "@zukhruf/launchd": "^0.8.682",
     "@zukhruf/pool": "^0.8.682",
     "@zukhruf/powerd": "^0.8.682",
+    "@zukhruf/process": "^0.8.682",
     "@zukhruf/shutdown": "^0.8.682",
     "@zukhruf/single-flight": "^0.8.682",
     "@zukhruf/tcc": "^0.8.682",

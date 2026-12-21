@@ -1,9 +1,5 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-
+import { Command, ExitError } from '@zukhruf/process';
 import { z } from 'zod';
-
-const run = promisify(execFile);
 
 const listed = z.record(
   z.string().regex(/^[a-z][a-z0-9-]*$/),
@@ -24,11 +20,21 @@ export class ConnectorApprovals {
 
   // The approved lock digest of each folder, by folder name.
   async list(): Promise<ReadonlyMap<string, string>> {
-    const { stdout } = await run(this.#helper, ['list']);
+    const stdout = await this.#run(['list']);
     return new Map(Object.entries(listed.parse(JSON.parse(stdout))));
   }
 
   async approve(name: string, digest: string): Promise<void> {
-    await run(this.#helper, ['approve', name, digest]);
+    await this.#run(['approve', name, digest]);
+  }
+
+  async #run(args: readonly string[]): Promise<string> {
+    const run = await new Command(this.#helper, args, {
+      name: 'the approvals helper',
+      env: process.env,
+      clock: globalThis,
+    }).run();
+    if (run.exitCode !== 0) throw new ExitError('the approvals helper', run);
+    return run.stdout;
   }
 }

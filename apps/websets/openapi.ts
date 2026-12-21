@@ -1,11 +1,10 @@
-import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 import { analyze } from '@sdk-it/generic';
 import { responseAnalyzer } from '@sdk-it/hono';
 import { generate } from '@sdk-it/typescript';
+import { Command, ExitError } from '@zukhruf/process';
 
 const app = import.meta.dirname;
 const specPath = join(app, 'openapi.json');
@@ -99,8 +98,10 @@ await generate(spec, {
   readme: false,
   pagination: false,
   formatCode: async ({ output, env }) => {
-    await promisify(execFile)('prettier', ['--write', specPath, output], {
+    const run = await new Command('prettier', ['--write', specPath, output], {
       env,
-    });
+      clock: globalThis,
+    }).run();
+    if (run.exitCode !== 0) throw new ExitError('prettier', run);
   },
 });

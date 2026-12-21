@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 import { SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Command } from '@zukhruf/process';
 import { Postgres } from '@zukhruf/testing/postgres';
 import postgres from 'postgres';
 
@@ -374,20 +374,29 @@ test('a pass whose process was killed is recorded failed once the next import be
       // Only the SIGKILL ends this pass, so nothing aborts its signal.
       await new OneSourceConnector().import(new Settings(process.env.STORE), JSON.parse(process.env.SELECTION), new AbortController().signal);
     `;
-  const killed = spawn(process.execPath, ['--input-type=module', '-e', pass], {
-    cwd: join(import.meta.dirname, '..'),
-    env: {
-      ...process.env,
-      CONNECTOR: pathToFileURL(join(import.meta.dirname, 'connector.ts')).href,
-      STORE: join(scratch.path, 'Imports'),
-      SELECTION: JSON.stringify(selection),
-      WAREHOUSE: database.connectionString,
+  await using killed = await new Command(
+    process.execPath,
+    ['--input-type=module', '-e', pass],
+    {
+      cwd: join(import.meta.dirname, '..'),
+      env: {
+        ...process.env,
+        CONNECTOR: pathToFileURL(join(import.meta.dirname, 'connector.ts'))
+          .href,
+        STORE: join(scratch.path, 'Imports'),
+        SELECTION: JSON.stringify(selection),
+        WAREHOUSE: database.connectionString,
+      },
+      clock: globalThis,
     },
-    stdio: ['ignore', 'pipe', 'inherit'],
+  ).start({
+    stdin: 'ignore',
+    stderr: 'inherit',
+    ready: { line: 'paused' },
+    signal: t.signal,
   });
-  await once(killed.stdout, 'data');
-  killed.kill('SIGKILL');
-  await once(killed, 'exit');
+  killed.signal('SIGKILL');
+  await killed.ended;
 
   const next = await connector.import(settings, selection, t.signal);
 
