@@ -6,6 +6,8 @@ import test from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
+import { Msw } from '@zukhruf/testing/msw';
+import { HttpResponse, http } from 'msw';
 import { z } from 'zod';
 
 const avinash = 'https://github.com/avinash201199/awesome-startup-credits';
@@ -131,28 +133,290 @@ type Decision =
   | { readonly kind: string }
   | { readonly status: number; readonly message: string };
 
-// The internet as the app's process sees it in a test, loaded before
-// main.ts: GitHub and the companies' websites answer these pages, every
-// robots.txt and sitemap.xml that a test does not give is missing, any other request fails, and each
-// request is written to stderr. The Codex Responses endpoint streams the next
-// answer planned for each request about a page, in the events of a real
-// GPT-6-Luna answer captured on 2026-11-02; OpenRouter's Decisions API answers each
-// request about a page with its decision, in the shape of a real Jev 1.14
-// answer captured on 2026-10-31. A request with no planned answer or
-// decision is written to stderr as unplanned. The clock runs ahead by the
-// given milliseconds, since a test cannot wait a month for the pages to be
-// due again.
+// A request to the Codex Responses endpoint, as the Codex provider sends it:
+// the model and the prompt.
+const codexRequestSchema = z.object({
+  model: z.string(),
+  input: z.array(
+    z.object({
+      role: z.string(),
+      content: z.union([z.string(), z.array(z.object({ text: z.string() }))]),
+    }),
+  ),
+});
+// A request to OpenRouter's Decisions API, as the decision model sends it:
+// the model, the state, which carries the page's URL and text, and the
+// criteria of the question about its kind.
+const decisionRequestSchema = z.object({
+  model: z.string(),
+  state: z.string(),
+  questions: z.object({
+    kind: z.object({ criteria: z.record(z.string(), z.unknown()) }),
+  }),
+});
+
+// One request to the Codex Responses endpoint or to the Decisions API, as
+// the internet hears it.
+type Asked = {
+  readonly page: string;
+  readonly model: string;
+  readonly authorization: string | null;
+};
+
+// What the internet records of the app's requests to a model.
+type Heard = {
+  readonly asked: Asked[];
+  readonly decided: Asked[];
+  readonly unplanned: string[];
+};
+
+const fold = (text: string) => text.replace(/\s+/gu, ' ').trim().toLowerCase();
+
+// The internet as the app's process sees it in a test: GitHub and the
+// companies' websites answer these pages, every robots.txt and sitemap.xml
+// that a test does not give is missing, and any other request fails. The
+// Codex Responses endpoint streams the next answer planned for each request
+// about a page, in the events of a real GPT-6-Luna answer captured on
+// 2026-11-02; OpenRouter's Decisions API answers each request about a page
+// with its decision, in the shape of a real Jev 1.14 answer captured on
+// 2026-10-31. Each request to a model is heard, and a request with no
+// planned answer or decision is unplanned.
 const internet = (
   pages: Readonly<Record<string, Page>>,
   model: Readonly<Record<string, readonly Answer[]>>,
   decisions: Readonly<Record<string, Decision>>,
-  ahead: number,
-) => `
-import { Msw } from ${JSON.stringify(import.meta.resolve('@zukhruf/testing/msw'))};
-import { HttpResponse, http } from ${JSON.stringify(import.meta.resolve('msw'))};
-const pages = ${JSON.stringify(pages)};
-const planned = ${JSON.stringify(model)};
-const decisions = ${JSON.stringify(decisions)};
+  heard: Heard,
+) => {
+  const asked = new Map<string, number>();
+  return [
+    ...Object.entries(pages).map(([url, page]) =>
+      http.get(url, () =>
+        'location' in page
+          ? new HttpResponse(null, {
+              status: page.status,
+              headers: { location: page.location },
+            })
+          : new HttpResponse(page.body, {
+              status: page.status,
+              headers: { 'content-type': page.type },
+            }),
+      ),
+    ),
+    http.get('*/robots.txt', () => new HttpResponse(null, { status: 404 })),
+    http.get('*/sitemap.xml', () => new HttpResponse(null, { status: 404 })),
+    http.post(
+      'https://chatgpt.com/backend-api/codex/responses',
+      async ({ request }) => {
+        const body = codexRequestSchema.parse(await request.json());
+        const prompt = body.input
+          .filter(({ role }) => role === 'user')
+          .flatMap(({ content }) =>
+            typeof content === 'string'
+              ? [content]
+              : content.map(({ text }) => text),
+          )
+          .join('\n');
+        const page = /^URL: (\S+)$/mu.exec(prompt)?.[1] ?? '';
+        heard.asked.push({
+          page,
+          model: body.model,
+          authorization: request.headers.get('authorization'),
+        });
+        const index = asked.get(page) ?? 0;
+        asked.set(page, index + 1);
+        const answer = model[page]?.[index];
+        if (answer === undefined) {
+          heard.unplanned.push(
+            `unplanned model request ${index + 1} for ${page}`,
+          );
+          return HttpResponse.error();
+        }
+        if ('hold' in answer) return new Promise<never>(() => {});
+        if ('status' in answer)
+          return Response.json(answer.body, {
+            status: answer.status,
+            headers: { 'retry-after': '0' },
+          });
+        const text =
+          'text' in answer
+            ? answer.text
+            : 'failed' in answer
+              ? ''
+              : JSON.stringify({
+                  offers: [
+                    ...answer.offers.filter(({ quote }) =>
+                      fold(prompt).includes(fold(String(quote))),
+                    ),
+                    ...(answer.invented ?? []),
+                  ],
+                });
+        const id = 'resp_09bbfa0984043937016ae822d27cf08191a424371743d31def';
+        const item = {
+          type: 'message',
+          id: 'msg_09bbfa0984043937016ae822d2ead48191aafda124fab9deca',
+          role: 'assistant',
+          phase: 'final_answer',
+        };
+        const part = {
+          type: 'output_text',
+          text,
+          annotations: [],
+          logprobs: [],
+        };
+        const done = { ...item, status: 'completed', content: [part] };
+        const response = (status: string, output: readonly unknown[]) => ({
+          id,
+          object: 'response',
+          created_at: 1793598162,
+          status,
+          model: body.model,
+          output,
+          error: null,
+          incomplete_details: null,
+          service_tier: 'default',
+        });
+        const position = {
+          item_id: item.id,
+          output_index: 0,
+          content_index: 0,
+        };
+        const started = [
+          { type: 'response.created', response: response('in_progress', []) },
+          {
+            type: 'response.in_progress',
+            response: response('in_progress', []),
+          },
+          {
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { ...item, status: 'in_progress', content: [] },
+          },
+        ];
+        // A response that fails after its answer started ends with
+        // response.failed, in the shape of OpenAI's Responses API reference.
+        const events =
+          'failed' in answer
+            ? [
+                ...started,
+                {
+                  type: 'response.failed',
+                  response: {
+                    ...response('failed', []),
+                    error: { code: 'server_error', message: answer.failed },
+                  },
+                },
+              ]
+            : [
+                ...started,
+                {
+                  type: 'response.content_part.added',
+                  ...position,
+                  part: { ...part, text: '' },
+                },
+                {
+                  type: 'response.output_text.delta',
+                  ...position,
+                  delta: text,
+                  logprobs: [],
+                },
+                { type: 'response.output_text.done', ...position, text },
+                { type: 'response.content_part.done', ...position, part },
+                {
+                  type: 'response.output_item.done',
+                  output_index: 0,
+                  item: done,
+                },
+                {
+                  type: 'response.completed',
+                  response: {
+                    ...response('completed', [done]),
+                    usage: {
+                      input_tokens: 633,
+                      input_tokens_details: { cached_tokens: 0 },
+                      output_tokens: 65,
+                      output_tokens_details: { reasoning_tokens: 0 },
+                      total_tokens: 698,
+                    },
+                  },
+                },
+              ];
+        return new HttpResponse(
+          events
+            .map(
+              (event, sequence_number) =>
+                `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number })}\n\n`,
+            )
+            .join(''),
+          { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+        );
+      },
+    ),
+    http.post(
+      'https://openrouter.ai/api/alpha/decisions',
+      async ({ request }) => {
+        const body = decisionRequestSchema.parse(await request.json());
+        const page = /^URL: (\S+)$/mu.exec(body.state)?.[1] ?? '';
+        heard.decided.push({
+          page,
+          model: body.model,
+          authorization: request.headers.get('authorization'),
+        });
+        const decision = decisions[page];
+        const criteria = Object.keys(body.questions.kind.criteria);
+        if (
+          decision === undefined ||
+          ('kind' in decision && !criteria.includes(decision.kind))
+        ) {
+          heard.unplanned.push(`unplanned decision for ${page}`);
+          return HttpResponse.error();
+        }
+        if ('status' in decision)
+          return HttpResponse.json(
+            { error: { message: decision.message, code: decision.status } },
+            { status: decision.status, headers: { 'retry-after': '0' } },
+          );
+        return HttpResponse.json(
+          {
+            model: 'typesafe/jev-1.14-20261014',
+            answers: {
+              kind: {
+                type: 'choice',
+                choice: decision.kind,
+                probabilities: Object.fromEntries(
+                  criteria.map((kind) => [
+                    kind,
+                    kind === decision.kind ? 1 : 0,
+                  ]),
+                ),
+                confidence: 1,
+              },
+            },
+            usage: {
+              input_tokens: 351,
+              output_tokens: 31,
+              cost: 0.000014742,
+            },
+            id: 'gen-dec-1793424713-wGFdCAJhdI68yDBeKJAj',
+            provider: 'TypeSafe',
+          },
+          {
+            headers: {
+              'x-generation-id': 'gen-dec-1793424713-wGFdCAJhdI68yDBeKJAj',
+              'x-provider-name': 'TypeSafe',
+            },
+          },
+        );
+      },
+    ),
+  ];
+};
+
+// The clock of the app's process runs ahead by the given milliseconds, since
+// a test cannot wait a month for the pages to be due again. The
+// interception's preload carries only the network, so the clock comes in a
+// preload of its own.
+const clock = (ahead: number) =>
+  `data:text/javascript,${encodeURIComponent(`
 const RealDate = Date;
 globalThis.Date = class extends RealDate {
   constructor(...args) {
@@ -163,124 +427,10 @@ globalThis.Date = class extends RealDate {
     return RealDate.now() + ${ahead};
   }
 };
-const fold = (text) => text.replace(/\\s+/gu, ' ').trim().toLowerCase();
-const asked = new Map();
-const { server } = new Msw().intercept(
-  ...Object.entries(pages).map(([url, page]) =>
-    http.get(url, () =>
-      'location' in page
-        ? new HttpResponse(null, { status: page.status, headers: { location: page.location } })
-        : new HttpResponse(page.body, { status: page.status, headers: { 'content-type': page.type } }),
-    ),
-  ),
-  http.get('*/robots.txt', () => new HttpResponse(null, { status: 404 })),
-  http.get('*/sitemap.xml', () => new HttpResponse(null, { status: 404 })),
-  http.post('https://chatgpt.com/backend-api/codex/responses', async ({ request }) => {
-    const body = await request.json();
-    const prompt = body.input
-      .filter(({ role }) => role === 'user')
-      .flatMap(({ content }) => typeof content === 'string' ? [content] : content.map(({ text }) => text))
-      .join('\\n');
-    const page = /^URL: (\\S+)$/mu.exec(prompt)?.[1];
-    process.stderr.write('model ' + JSON.stringify({ page, model: body.model, authorization: request.headers.get('authorization') }) + '\\n');
-    const index = asked.get(page) ?? 0;
-    asked.set(page, index + 1);
-    const answer = planned[page]?.[index];
-    if (answer === undefined) {
-      process.stderr.write('unplanned model request ' + (index + 1) + ' for ' + page + '\\n');
-      return HttpResponse.error();
-    }
-    if ('hold' in answer) return new Promise(() => {});
-    if ('status' in answer)
-      return HttpResponse.json(answer.body, { status: answer.status, headers: { 'retry-after': '0' } });
-    const text = 'text' in answer
-      ? answer.text
-      : 'failed' in answer
-      ? ''
-      : JSON.stringify({
-          offers: [
-            ...answer.offers.filter(({ quote }) => fold(prompt).includes(fold(quote))),
-            ...(answer.invented ?? []),
-          ],
-        });
-    const id = 'resp_09bbfa0984043937016ae822d27cf08191a424371743d31def';
-    const item = { type: 'message', id: 'msg_09bbfa0984043937016ae822d2ead48191aafda124fab9deca', role: 'assistant', phase: 'final_answer' };
-    const part = { type: 'output_text', text, annotations: [], logprobs: [] };
-    const done = { ...item, status: 'completed', content: [part] };
-    const response = (status, output) => ({ id, object: 'response', created_at: 1793598162, status, model: body.model, output, error: null, incomplete_details: null, service_tier: 'default' });
-    const position = { item_id: item.id, output_index: 0, content_index: 0 };
-    const started = [
-      { type: 'response.created', response: response('in_progress', []) },
-      { type: 'response.in_progress', response: response('in_progress', []) },
-      { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } },
-    ];
-    // A response that fails after its answer started ends with
-    // response.failed, in the shape of OpenAI's Responses API reference.
-    const events = 'failed' in answer ? [
-      ...started,
-      { type: 'response.failed', response: { ...response('failed', []), error: { code: 'server_error', message: answer.failed } } },
-    ] : [
-      ...started,
-      { type: 'response.content_part.added', ...position, part: { ...part, text: '' } },
-      { type: 'response.output_text.delta', ...position, delta: text, logprobs: [] },
-      { type: 'response.output_text.done', ...position, text },
-      { type: 'response.content_part.done', ...position, part },
-      { type: 'response.output_item.done', output_index: 0, item: done },
-      { type: 'response.completed', response: { ...response('completed', [done]), usage: { input_tokens: 633, input_tokens_details: { cached_tokens: 0 }, output_tokens: 65, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 698 } } },
-    ];
-    return new HttpResponse(
-      events.map((event, sequence_number) => 'event: ' + event.type + '\\ndata: ' + JSON.stringify({ ...event, sequence_number }) + '\\n\\n').join(''),
-      { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
-    );
-  }),
-  http.post('https://openrouter.ai/api/alpha/decisions', async ({ request }) => {
-    const body = await request.json();
-    const page = /^URL: (\\S+)$/mu.exec(body.state)?.[1];
-    process.stderr.write('decision ' + JSON.stringify({ page, model: body.model, authorization: request.headers.get('authorization') }) + '\\n');
-    const decision = decisions[page];
-    const criteria = Object.keys(body.questions.kind.criteria);
-    if (decision === undefined || ('kind' in decision && !criteria.includes(decision.kind))) {
-      process.stderr.write('unplanned decision for ' + page + '\\n');
-      return HttpResponse.error();
-    }
-    if ('status' in decision)
-      return HttpResponse.json(
-        { error: { message: decision.message, code: decision.status } },
-        { status: decision.status, headers: { 'retry-after': '0' } },
-      );
-    return HttpResponse.json(
-      {
-        model: 'typesafe/jev-1.14-20261014',
-        answers: {
-          kind: {
-            type: 'choice',
-            choice: decision.kind,
-            probabilities: Object.fromEntries(criteria.map((kind) => [kind, kind === decision.kind ? 1 : 0])),
-            confidence: 1,
-          },
-        },
-        usage: { input_tokens: 351, output_tokens: 31, cost: 0.000014742 },
-        id: 'gen-dec-1793424713-wGFdCAJhdI68yDBeKJAj',
-        provider: 'TypeSafe',
-      },
-      { headers: { 'x-generation-id': 'gen-dec-1793424713-wGFdCAJhdI68yDBeKJAj', 'x-provider-name': 'TypeSafe' } },
-    );
-  }),
-);
-server.events.on('request:start', ({ request }) => process.stderr.write('request ' + request.url + '\\n'));
-`;
-
-// One request to the Codex Responses endpoint or to the Decisions API, as the internet
-// writes it to stderr.
-const askedSchema = z.object({
-  page: z.string(),
-  model: z.string(),
-  authorization: z.string(),
-});
-type Asked = z.infer<typeof askedSchema>;
+`)}`;
 
 // What ends a run before the app exits or thirty seconds pass, checked on
-// each line the app writes: until ends it when it holds; quietAfter ends it
+// each line the app writes and each request it sends: until ends it when it holds; quietAfter ends it
 // two seconds after the app's last line once it holds, so a line that the
 // last answer causes is logged by then (the app checks its rows every
 // second).
@@ -313,9 +463,32 @@ async function running(
     readonly ahead: number;
   } & End,
 ) {
-  await using folder = await new TemporaryFiles().directory('internet-');
-  const setup = join(folder.path, 'internet.mjs');
-  await writeFile(setup, internet(pages, model, decisions, ahead));
+  const lines: string[] = [];
+  const requests: string[] = [];
+  const asked: Asked[] = [];
+  const decided: Asked[] = [];
+  const unplanned: string[] = [];
+  const errors: string[] = [];
+  // Ctrl-C reaches the app once.
+  const stopped = new AbortController();
+  let quiet: NodeJS.Timeout | undefined;
+  const check = () => {
+    if ('until' in end) {
+      if (end.until(lines, asked, decided)) stopped.abort();
+    } else if (end.quietAfter(lines, asked, decided)) {
+      clearTimeout(quiet);
+      quiet = setTimeout(() => stopped.abort(), 2_000);
+    }
+  };
+  await using interception = new Msw().intercept(
+    ...internet(pages, model, decisions, { asked, decided, unplanned }),
+  );
+  interception.server.events.on('request:start', ({ request }) => {
+    requests.push(request.url);
+    check();
+  });
+  interception.server.events.on('request:end', check);
+  await using folder = await new TemporaryFiles().directory('codex-');
   await writeFile(join(folder.path, 'auth.json'), codexLogin, { mode: 0o600 });
   // Only what the app needs, and none of the developer's logins:
   // XDG_DATA_HOME, the test's own folder, holds the app's files, CODEX_HOME
@@ -325,7 +498,13 @@ async function running(
   // mutation proof, as in ipay's test; an unset variable is not passed.
   await using app = await new Command(
     process.execPath,
-    ['--import', setup, join(import.meta.dirname, 'main.ts')],
+    [
+      '--import',
+      interception.preload.href,
+      '--import',
+      clock(ahead),
+      join(import.meta.dirname, 'main.ts'),
+    ],
     {
       env: {
         XDG_DATA_HOME: data,
@@ -336,26 +515,9 @@ async function running(
       clock: globalThis,
     },
   ).start({ stdin: 'ignore', stderr: 'stream', signal: limit });
-  // Ctrl-C reaches the app once.
-  const stopped = new AbortController();
   stopped.signal.addEventListener('abort', () => app.signal('SIGINT'), {
     once: true,
   });
-  const lines: string[] = [];
-  const requests: string[] = [];
-  const asked: Asked[] = [];
-  const decided: Asked[] = [];
-  const unplanned: string[] = [];
-  const errors: string[] = [];
-  let quiet: NodeJS.Timeout | undefined;
-  const check = () => {
-    if ('until' in end) {
-      if (end.until(lines, asked, decided)) stopped.abort();
-    } else if (end.quietAfter(lines, asked, decided)) {
-      clearTimeout(quiet);
-      quiet = setTimeout(() => stopped.abort(), 2_000);
-    }
-  };
   const stdout = (async () => {
     for await (const line of app.lines()) {
       lines.push(line);
@@ -363,19 +525,8 @@ async function running(
     }
   })();
   const stderr = (async () => {
-    for await (const line of createInterface({ input: app.stderr })) {
-      if (line.startsWith('request '))
-        requests.push(line.slice('request '.length));
-      else if (line.startsWith('model '))
-        asked.push(askedSchema.parse(JSON.parse(line.slice('model '.length))));
-      else if (line.startsWith('decision '))
-        decided.push(
-          askedSchema.parse(JSON.parse(line.slice('decision '.length))),
-        );
-      else if (line.startsWith('unplanned ')) unplanned.push(line);
-      else errors.push(line);
-      check();
-    }
+    for await (const line of createInterface({ input: app.stderr }))
+      errors.push(line);
   })();
   const [ended] = await Promise.all([app.ended, stdout, stderr]);
   clearTimeout(quiet);

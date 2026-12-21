@@ -5,6 +5,9 @@ import { join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
+import { Msw } from '@zukhruf/testing/msw';
+import { HttpResponse, http } from 'msw';
+import { z } from 'zod';
 
 import { promptfoo } from '../src/testing/promptfoo.ts';
 
@@ -21,59 +24,75 @@ type Decision =
   | { readonly kind: string }
   | { readonly status: number; readonly message: string };
 
-// The internet as promptfoo's process sees it, loaded before promptfoo:
-// OpenRouter's Decisions API answers a request with the test's key about a
-// page whose text the request carries with its decision, in the shape of a
-// real Jev 1.14 answer captured on 2026-10-31 (as src/startup-credits.test.ts
-// answers it), and every other request fails.
+// A request to OpenRouter's Decisions API, as the decision model sends it:
+// the state, which carries the page's URL and text, and the criteria of the
+// question about its kind.
+const decisionRequestSchema = z.object({
+  state: z.string(),
+  questions: z.object({
+    kind: z.object({ criteria: z.record(z.string(), z.unknown()) }),
+  }),
+});
+
+// The internet as promptfoo's process sees it: OpenRouter's Decisions API
+// answers a request with the test's key about a page whose text the request
+// carries with its decision, in the shape of a real Jev 1.14 answer captured
+// on 2026-10-31 (as src/startup-credits.test.ts answers it), and every other
+// request fails. A request with no planned decision is unplanned.
 const internet = (
   decisions: Readonly<Record<string, Decision>>,
   texts: Readonly<Record<string, string>>,
-) => `
-import { Msw } from ${JSON.stringify(import.meta.resolve('@zukhruf/testing/msw'))};
-import { HttpResponse, http } from ${JSON.stringify(import.meta.resolve('msw'))};
-const decisions = ${JSON.stringify(decisions)};
-const texts = ${JSON.stringify(texts)};
-new Msw().intercept(
-  http.post('https://openrouter.ai/api/alpha/decisions', async ({ request }) => {
-    const body = await request.json();
-    const page = /^URL: (\\S+)$/mu.exec(body.state)?.[1];
-    const decision = decisions[page];
-    const criteria = Object.keys(body.questions.kind.criteria);
-    if (
-      decision === undefined ||
-      !body.state.includes(texts[page]) ||
-      request.headers.get('authorization') !== ${JSON.stringify(`Bearer ${openRouterKey}`)} ||
-      ('kind' in decision && !criteria.includes(decision.kind))
-    ) {
-      process.stderr.write('unplanned decision for ' + page + '\\n');
-      return HttpResponse.error();
-    }
-    if ('status' in decision)
+  unplanned: string[],
+) =>
+  http.post(
+    'https://openrouter.ai/api/alpha/decisions',
+    async ({ request }) => {
+      const body = decisionRequestSchema.parse(await request.json());
+      const page = /^URL: (\S+)$/mu.exec(body.state)?.[1] ?? '';
+      const decision = decisions[page];
+      const text = texts[page];
+      const criteria = Object.keys(body.questions.kind.criteria);
+      if (
+        decision === undefined ||
+        text === undefined ||
+        !body.state.includes(text) ||
+        request.headers.get('authorization') !== `Bearer ${openRouterKey}` ||
+        ('kind' in decision && !criteria.includes(decision.kind))
+      ) {
+        unplanned.push(`unplanned decision for ${page}`);
+        return HttpResponse.error();
+      }
+      if ('status' in decision)
+        return HttpResponse.json(
+          { error: { message: decision.message, code: decision.status } },
+          { status: decision.status, headers: { 'retry-after': '0' } },
+        );
       return HttpResponse.json(
-        { error: { message: decision.message, code: decision.status } },
-        { status: decision.status, headers: { 'retry-after': '0' } },
-      );
-    return HttpResponse.json(
-      {
-        model: 'typesafe/jev-1.14-20261014',
-        answers: {
-          kind: {
-            type: 'choice',
-            choice: decision.kind,
-            probabilities: Object.fromEntries(criteria.map((kind) => [kind, kind === decision.kind ? 1 : 0])),
-            confidence: 1,
+        {
+          model: 'typesafe/jev-1.14-20261014',
+          answers: {
+            kind: {
+              type: 'choice',
+              choice: decision.kind,
+              probabilities: Object.fromEntries(
+                criteria.map((kind) => [kind, kind === decision.kind ? 1 : 0]),
+              ),
+              confidence: 1,
+            },
+          },
+          usage: { input_tokens: 351, output_tokens: 31, cost: 0.000014742 },
+          id: 'gen-dec-1793424713-wGFdCAJhdI68yDBeKJAj',
+          provider: 'TypeSafe',
+        },
+        {
+          headers: {
+            'x-generation-id': 'gen-dec-1793424713-wGFdCAJhdI68yDBeKJAj',
+            'x-provider-name': 'TypeSafe',
           },
         },
-        usage: { input_tokens: 351, output_tokens: 31, cost: 0.000014742 },
-        id: 'gen-dec-1793424713-wGFdCAJhdI68yDBeKJAj',
-        provider: 'TypeSafe',
-      },
-      { headers: { 'x-generation-id': 'gen-dec-1793424713-wGFdCAJhdI68yDBeKJAj', 'x-provider-name': 'TypeSafe' } },
-    );
-  }),
-);
-`;
+      );
+    },
+  );
 
 // A frozen test page and the kind that its label gives it.
 type Frozen = { readonly url: string; readonly kind: string };
@@ -170,19 +189,19 @@ async function answering(
   args: readonly string[],
 ) {
   // Each run is a process of its own, with its own decisions.
-  const stub = join(folder, 'internet.mjs');
-  await writeFile(
-    stub,
+  const unplanned: string[] = [];
+  await using interception = new Msw().intercept(
     internet(
       decisions,
       Object.fromEntries(pages.map((page) => [page.url, textOf(page)])),
+      unplanned,
     ),
   );
   const { stdout, stderr } = await promptfoo(folder, args, {
-    imports: [stub],
+    imports: [interception.preload.href],
     env: { OPENROUTER_API_KEY: openRouterKey },
   });
-  assert.doesNotMatch(stderr, /unplanned decision/u, stderr);
+  assert.deepEqual(unplanned, [], stderr);
   return stdout;
 }
 

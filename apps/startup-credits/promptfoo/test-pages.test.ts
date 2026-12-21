@@ -5,6 +5,9 @@ import { join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
+import { Msw } from '@zukhruf/testing/msw';
+import { HttpResponse, http } from 'msw';
+import { z } from 'zod';
 
 import { promptfoo } from '../src/testing/promptfoo.ts';
 
@@ -24,71 +27,151 @@ const serverError: Answer = {
   body: { error: { message: 'Internal server error', type: 'server_error' } },
 };
 
-// The internet as promptfoo's process sees it, loaded before promptfoo: the
-// Codex Responses endpoint streams the next answer planned for each request
-// about a page whose text the request carries, in the events of a real
-// GPT-6-Luna answer captured on 2026-11-02 (src/startup-credits.test.ts),
-// and every other request fails. The 500 body (as in
-// src/startup-credits.test.ts) and the answer cut at maxOutputTokens are
-// written by hand.
+// A request to the Codex Responses endpoint, as the Codex provider sends it:
+// the model and the prompt.
+const codexRequestSchema = z.object({
+  model: z.string(),
+  input: z.array(
+    z.object({
+      role: z.string(),
+      content: z.union([z.string(), z.array(z.object({ text: z.string() }))]),
+    }),
+  ),
+});
+
+// The internet as promptfoo's process sees it: the Codex Responses endpoint
+// streams the next answer planned for each request about a page whose text
+// the request carries, in the events of a real GPT-6-Luna answer captured
+// on 2026-11-02 (src/startup-credits.test.ts), and every other request
+// fails. The 500 body (as in src/startup-credits.test.ts) and the answer cut
+// at maxOutputTokens are written by hand. A request with no planned answer
+// is unplanned.
 const internet = (
   planned: Readonly<Record<string, readonly Answer[]>>,
   texts: Readonly<Record<string, string>>,
-) => `
-import { Msw } from ${JSON.stringify(import.meta.resolve('@zukhruf/testing/msw'))};
-import { HttpResponse, http } from ${JSON.stringify(import.meta.resolve('msw'))};
-const planned = ${JSON.stringify(planned)};
-const texts = ${JSON.stringify(texts)};
-const asked = new Map();
-new Msw().intercept(
-  http.post('https://chatgpt.com/backend-api/codex/responses', async ({ request }) => {
-    const body = await request.json();
-    const prompt = body.input
-      .filter(({ role }) => role === 'user')
-      .flatMap(({ content }) => typeof content === 'string' ? [content] : content.map(({ text }) => text))
-      .join('\\n');
-    const page = /^URL: (\\S+)$/mu.exec(prompt)?.[1];
-    const index = asked.get(page) ?? 0;
-    asked.set(page, index + 1);
-    const answer = planned[page]?.[index];
-    if (answer === undefined || !prompt.includes(texts[page])) {
-      process.stderr.write('unplanned model request ' + (index + 1) + ' for ' + page + '\\n');
-      return HttpResponse.error();
-    }
-    if ('status' in answer)
-      return HttpResponse.json(answer.body, { status: answer.status, headers: { 'retry-after': '0' } });
-    const id = 'resp_09bbfa0984043937016ae822d27cf08191a424371743d31def';
-    const usage = { input_tokens: 633, input_tokens_details: { cached_tokens: 0 }, output_tokens: 65, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 698 };
-    const stream = (events) => new HttpResponse(
-      events.map((event, sequence_number) => 'event: ' + event.type + '\\ndata: ' + JSON.stringify({ ...event, sequence_number }) + '\\n\\n').join(''),
-      { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
-    );
-    const response = (status, output) => ({ id, object: 'response', created_at: 1793598162, status, model: body.model, output, error: null, incomplete_details: null, service_tier: 'default' });
-    if ('cut' in answer)
+  unplanned: string[],
+) => {
+  const asked = new Map<string, number>();
+  return http.post(
+    'https://chatgpt.com/backend-api/codex/responses',
+    async ({ request }) => {
+      const body = codexRequestSchema.parse(await request.json());
+      const prompt = body.input
+        .filter(({ role }) => role === 'user')
+        .flatMap(({ content }) =>
+          typeof content === 'string'
+            ? [content]
+            : content.map(({ text }) => text),
+        )
+        .join('\n');
+      const page = /^URL: (\S+)$/mu.exec(prompt)?.[1] ?? '';
+      const index = asked.get(page) ?? 0;
+      asked.set(page, index + 1);
+      const answer = planned[page]?.[index];
+      const text = texts[page];
+      if (
+        answer === undefined ||
+        text === undefined ||
+        !prompt.includes(text)
+      ) {
+        unplanned.push(`unplanned model request ${index + 1} for ${page}`);
+        return HttpResponse.error();
+      }
+      if ('status' in answer)
+        return Response.json(answer.body, {
+          status: answer.status,
+          headers: { 'retry-after': '0' },
+        });
+      const id = 'resp_09bbfa0984043937016ae822d27cf08191a424371743d31def';
+      const usage = {
+        input_tokens: 633,
+        input_tokens_details: { cached_tokens: 0 },
+        output_tokens: 65,
+        output_tokens_details: { reasoning_tokens: 0 },
+        total_tokens: 698,
+      };
+      const stream = (
+        events: readonly ({ readonly type: string } & Record<
+          string,
+          unknown
+        >)[],
+      ) =>
+        new HttpResponse(
+          events
+            .map(
+              (event, sequence_number) =>
+                `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number })}\n\n`,
+            )
+            .join(''),
+          { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+        );
+      const response = (status: string, output: readonly unknown[]) => ({
+        id,
+        object: 'response',
+        created_at: 1793598162,
+        status,
+        model: body.model,
+        output,
+        error: null,
+        incomplete_details: null,
+        service_tier: 'default',
+      });
+      if ('cut' in answer)
+        return stream([
+          { type: 'response.created', response: response('in_progress', []) },
+          {
+            type: 'response.incomplete',
+            response: {
+              ...response('incomplete', []),
+              incomplete_details: { reason: 'max_output_tokens' },
+              usage,
+            },
+          },
+        ]);
+      const item = {
+        type: 'message',
+        id: 'msg_09bbfa0984043937016ae822d2ead48191aafda124fab9deca',
+        role: 'assistant',
+        phase: 'final_answer',
+      };
+      const part = {
+        type: 'output_text',
+        text: answer.text,
+        annotations: [],
+        logprobs: [],
+      };
+      const done = { ...item, status: 'completed', content: [part] };
+      const position = { item_id: item.id, output_index: 0, content_index: 0 };
       return stream([
         { type: 'response.created', response: response('in_progress', []) },
-        { type: 'response.incomplete', response: { ...response('incomplete', []), incomplete_details: { reason: 'max_output_tokens' }, usage } },
+        { type: 'response.in_progress', response: response('in_progress', []) },
+        {
+          type: 'response.output_item.added',
+          output_index: 0,
+          item: { ...item, status: 'in_progress', content: [] },
+        },
+        {
+          type: 'response.content_part.added',
+          ...position,
+          part: { ...part, text: '' },
+        },
+        {
+          type: 'response.output_text.delta',
+          ...position,
+          delta: answer.text,
+          logprobs: [],
+        },
+        { type: 'response.output_text.done', ...position, text: answer.text },
+        { type: 'response.content_part.done', ...position, part },
+        { type: 'response.output_item.done', output_index: 0, item: done },
+        {
+          type: 'response.completed',
+          response: { ...response('completed', [done]), usage },
+        },
       ]);
-    const { text } = answer;
-    const item = { type: 'message', id: 'msg_09bbfa0984043937016ae822d2ead48191aafda124fab9deca', role: 'assistant', phase: 'final_answer' };
-    const part = { type: 'output_text', text, annotations: [], logprobs: [] };
-    const done = { ...item, status: 'completed', content: [part] };
-    const position = { item_id: item.id, output_index: 0, content_index: 0 };
-    const events = [
-      { type: 'response.created', response: response('in_progress', []) },
-      { type: 'response.in_progress', response: response('in_progress', []) },
-      { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } },
-      { type: 'response.content_part.added', ...position, part: { ...part, text: '' } },
-      { type: 'response.output_text.delta', ...position, delta: text, logprobs: [] },
-      { type: 'response.output_text.done', ...position, text },
-      { type: 'response.content_part.done', ...position, part },
-      { type: 'response.output_item.done', output_index: 0, item: done },
-      { type: 'response.completed', response: { ...response('completed', [done]), usage } },
-    ];
-    return stream(events);
-  }),
-);
-`;
+    },
+  );
+};
 
 // The ChatGPT login of Codex in CODEX_HOME: an access token that does not
 // expire before 2100, so the provider asks for no refresh, and the account
@@ -210,11 +293,12 @@ async function evaluate(
   await using folder = await new TemporaryFiles().directory('test-pages-');
   await writeFile(join(folder.path, 'answer-key.json'), JSON.stringify(key));
   await writeFile(join(folder.path, 'pages.json'), JSON.stringify(cache));
-  await writeFile(
-    join(folder.path, 'internet.mjs'),
+  const unplanned: string[] = [];
+  await using interception = new Msw().intercept(
     internet(
       planned,
       Object.fromEntries(cache.map(({ url, text }) => [url, text])),
+      unplanned,
     ),
   );
   await writeFile(join(folder.path, 'auth.json'), codexLogin, { mode: 0o600 });
@@ -243,11 +327,11 @@ export default {
       'out.json',
     ],
     {
-      imports: [join(folder.path, 'internet.mjs')],
+      imports: [interception.preload.href],
       env: { CODEX_HOME: folder.path },
     },
   );
-  assert.doesNotMatch(stderr, /unplanned model request/u, stderr);
+  assert.deepEqual(unplanned, [], stderr);
   const run: Run = JSON.parse(
     await readFile(join(folder.path, 'out.json'), 'utf8'),
   );

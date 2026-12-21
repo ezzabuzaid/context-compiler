@@ -6,6 +6,8 @@ import test from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
+import { Msw } from '@zukhruf/testing/msw';
+import { HttpResponse, http, passthrough } from 'msw';
 import { z } from 'zod';
 
 // A page with its content type, or a page that never answers, so the pass
@@ -204,33 +206,231 @@ type Internet = {
   readonly ahead: number;
 };
 
-// The internet as the app's process sees it in a test, loaded before
-// main.ts: these pages answer, every robots.txt and sitemap.xml that a test
-// does not give is missing, any other request fails, and each request is
-// written to stderr. The Codex Responses endpoint streams each answer in the
-// events of a real GPT-6-Luna answer captured on 2026-11-02: a search, which
-// asks for pages with the web_search tool, gets the next planned search; an
-// evaluation gets the planned answer of its page and criterion; a field the
-// planned answer of its page and field. A request with no planned answer is
-// written to stderr as unplanned. The clock runs ahead by the given
-// milliseconds, since a test cannot wait a month for the pages to be due
-// again.
-const internet = ({
-  pages: served,
-  searches = [],
-  evaluations: judged = {},
-  fields = {},
-  ahead,
-}: Internet) => `
-import { Msw } from ${JSON.stringify(import.meta.resolve('@zukhruf/testing/msw'))};
-import { HttpResponse, http } from ${JSON.stringify(import.meta.resolve('msw'))};
-const pages = ${JSON.stringify(served)};
-const searches = ${JSON.stringify(searches)};
-const evaluations = ${JSON.stringify(judged)};
-const fields = ${JSON.stringify(fields)};
-let searched = 0;
-// A garbage dataset every 50 ms, as a long-running app has them: an
-// object that the app holds only weakly is gone by the stop.
+// A request to the Codex Responses endpoint, as the Codex provider sends it:
+// the model, its tools, the prompt and the schema of the answer.
+const codexRequestSchema = z.object({
+  model: z.string(),
+  tools: z.array(z.object({ type: z.string() })).optional(),
+  input: z.array(
+    z.object({
+      role: z.string(),
+      content: z.union([z.string(), z.array(z.object({ text: z.string() }))]),
+    }),
+  ),
+  text: z
+    .object({
+      format: z
+        .object({
+          schema: z
+            .object({ properties: z.record(z.string(), z.unknown()) })
+            .optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+
+// The answer text of GPT-6-Luna in the events of a real answer of the Codex
+// Responses endpoint, captured on 2026-11-02.
+const stream = (model: string, text: string) => {
+  const id = 'resp_09bbfa0984043937016ae822d27cf08191a424371743d31def';
+  const item = {
+    type: 'message',
+    id: 'msg_09bbfa0984043937016ae822d2ead48191aafda124fab9deca',
+    role: 'assistant',
+    phase: 'final_answer',
+  };
+  const part = { type: 'output_text', text, annotations: [], logprobs: [] };
+  const done = { ...item, status: 'completed', content: [part] };
+  const response = (status: string, output: readonly unknown[]) => ({
+    id,
+    object: 'response',
+    created_at: 1793598162,
+    status,
+    model,
+    output,
+    error: null,
+    incomplete_details: null,
+    service_tier: 'default',
+  });
+  const position = { item_id: item.id, output_index: 0, content_index: 0 };
+  const events = [
+    { type: 'response.created', response: response('in_progress', []) },
+    { type: 'response.in_progress', response: response('in_progress', []) },
+    {
+      type: 'response.output_item.added',
+      output_index: 0,
+      item: { ...item, status: 'in_progress', content: [] },
+    },
+    {
+      type: 'response.content_part.added',
+      ...position,
+      part: { ...part, text: '' },
+    },
+    {
+      type: 'response.output_text.delta',
+      ...position,
+      delta: text,
+      logprobs: [],
+    },
+    { type: 'response.output_text.done', ...position, text },
+    { type: 'response.content_part.done', ...position, part },
+    { type: 'response.output_item.done', output_index: 0, item: done },
+    {
+      type: 'response.completed',
+      response: {
+        ...response('completed', [done]),
+        usage: {
+          input_tokens: 633,
+          input_tokens_details: { cached_tokens: 0 },
+          output_tokens: 65,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 698,
+        },
+      },
+    },
+  ];
+  return new HttpResponse(
+    events
+      .map(
+        (event, sequence_number) =>
+          `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number })}\n\n`,
+      )
+      .join(''),
+    { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
+  );
+};
+
+// An error in the endpoint's shape, which the AI SDK retries at once.
+const failure = (answer: {
+  readonly status: number;
+  readonly body: Record<string, unknown>;
+}) =>
+  Response.json(answer.body, {
+    status: answer.status,
+    headers: { 'retry-after': '0' },
+  });
+
+// One request to a model as the internet hears it: an evaluation or a field
+// names its page and what it asks about.
+type Asked = {
+  readonly page: string;
+  readonly about: string;
+  readonly model: string;
+};
+// A field request names its prompt too, which holds what the field asks.
+type Read = Asked & { readonly prompt: string };
+type Searched = {
+  readonly model: string;
+  readonly tools: readonly string[];
+  readonly prompt: string;
+};
+
+// What the internet records of the app's requests to a model.
+type Heard = {
+  readonly evaluated: Asked[];
+  readonly read: Read[];
+  readonly searched: Searched[];
+  readonly unplanned: string[];
+};
+
+// The internet as the app's process sees it in a test: these pages answer,
+// every robots.txt and sitemap.xml that a test does not give is missing, and
+// any other request fails. The Codex Responses endpoint streams each answer
+// in the events of a real GPT-6-Luna answer captured on 2026-11-02: a
+// search, which asks for pages with the web_search tool, gets the next
+// planned search; an evaluation gets the planned answer of its page and
+// criterion; a field the planned answer of its page and field. Each request
+// to a model is heard, and a request with no planned answer is unplanned.
+const internet = (
+  {
+    pages: served,
+    searches = [],
+    evaluations: judged = {},
+    fields = {},
+  }: Internet,
+  heard: Heard,
+) => {
+  let searched = 0;
+  return [
+    ...Object.entries(served).map(([url, page]) =>
+      http.get(url, () =>
+        'hold' in page
+          ? new Promise<never>(() => {})
+          : new HttpResponse(page.body, {
+              status: page.status,
+              headers: { 'content-type': page.type },
+            }),
+      ),
+    ),
+    http.get('*/robots.txt', () => new HttpResponse(null, { status: 404 })),
+    http.get('*/sitemap.xml', () => new HttpResponse(null, { status: 404 })),
+    http.post(
+      'https://chatgpt.com/backend-api/codex/responses',
+      async ({ request }) => {
+        const body = codexRequestSchema.parse(await request.json());
+        const prompt = body.input
+          .filter(({ role }) => role === 'user')
+          .flatMap(({ content }) =>
+            typeof content === 'string'
+              ? [content]
+              : content.map(({ text }) => text),
+          )
+          .join('\n');
+        const page = /^URL: (\S+)$/mu.exec(prompt)?.[1] ?? '';
+        const properties = body.text?.format?.schema?.properties ?? {};
+        if ('pages' in properties) {
+          heard.searched.push({
+            model: body.model,
+            tools: (body.tools ?? []).map(({ type }) => type),
+            prompt,
+          });
+          const answer = searches[searched++];
+          if (
+            answer === undefined ||
+            !answer.for.every((text) => prompt.includes(text))
+          ) {
+            heard.unplanned.push(`unplanned search ${searched}`);
+            return HttpResponse.error();
+          }
+          return 'status' in answer
+            ? failure(answer)
+            : stream(body.model, JSON.stringify({ pages: answer.pages }));
+        }
+        if ('satisfied' in properties) {
+          const criterion = /^Criterion: (.+)$/mu.exec(prompt)?.[1] ?? '';
+          heard.evaluated.push({ page, about: criterion, model: body.model });
+          const answer = judged[page]?.[criterion];
+          if (answer === undefined) {
+            heard.unplanned.push(
+              `unplanned evaluation on ${criterion} for ${page}`,
+            );
+            return HttpResponse.error();
+          }
+          return 'status' in answer
+            ? failure(answer)
+            : stream(body.model, JSON.stringify(answer));
+        }
+        const field = /^Field: (.+)$/mu.exec(prompt)?.[1] ?? '';
+        heard.read.push({ page, about: field, model: body.model, prompt });
+        const answer = fields[page]?.[field];
+        if (answer === undefined) {
+          heard.unplanned.push(`unplanned field ${field} for ${page}`);
+          return HttpResponse.error();
+        }
+        return stream(body.model, JSON.stringify(answer));
+      },
+    ),
+  ];
+};
+
+// The clock of the app's process runs ahead by the given milliseconds, since
+// a test cannot wait a month for the pages to be due again, and a garbage
+// collection runs every 50 ms, as a long-running app has them: an object
+// that the app holds only weakly is gone by the stop. The interception's
+// preload carries only the network, so these come in a preload of their own.
+const clock = (ahead: number) =>
+  `data:text/javascript,${encodeURIComponent(`
 setInterval(() => globalThis.gc(), 50).unref();
 const RealDate = Date;
 globalThis.Date = class extends RealDate {
@@ -242,102 +442,9 @@ globalThis.Date = class extends RealDate {
     return RealDate.now() + ${ahead};
   }
 };
-const stream = (model, text) => {
-  const id = 'resp_09bbfa0984043937016ae822d27cf08191a424371743d31def';
-  const item = { type: 'message', id: 'msg_09bbfa0984043937016ae822d2ead48191aafda124fab9deca', role: 'assistant', phase: 'final_answer' };
-  const part = { type: 'output_text', text, annotations: [], logprobs: [] };
-  const done = { ...item, status: 'completed', content: [part] };
-  const response = (status, output) => ({ id, object: 'response', created_at: 1793598162, status, model, output, error: null, incomplete_details: null, service_tier: 'default' });
-  const position = { item_id: item.id, output_index: 0, content_index: 0 };
-  const events = [
-    { type: 'response.created', response: response('in_progress', []) },
-    { type: 'response.in_progress', response: response('in_progress', []) },
-    { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } },
-    { type: 'response.content_part.added', ...position, part: { ...part, text: '' } },
-    { type: 'response.output_text.delta', ...position, delta: text, logprobs: [] },
-    { type: 'response.output_text.done', ...position, text },
-    { type: 'response.content_part.done', ...position, part },
-    { type: 'response.output_item.done', output_index: 0, item: done },
-    { type: 'response.completed', response: { ...response('completed', [done]), usage: { input_tokens: 633, input_tokens_details: { cached_tokens: 0 }, output_tokens: 65, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 698 } } },
-  ];
-  return new HttpResponse(
-    events.map((event, sequence_number) => 'event: ' + event.type + '\\ndata: ' + JSON.stringify({ ...event, sequence_number }) + '\\n\\n').join(''),
-    { headers: { 'content-type': 'text/event-stream; charset=utf-8' } },
-  );
-};
-const planned = (answer) =>
-  'status' in answer
-    ? HttpResponse.json(answer.body, { status: answer.status, headers: { 'retry-after': '0' } })
-    : undefined;
-const { server } = new Msw().intercept(
-  ...Object.entries(pages).map(([url, page]) =>
-    http.get(url, () =>
-      'hold' in page
-        ? new Promise(() => {})
-        : new HttpResponse(page.body, { status: page.status, headers: { 'content-type': page.type } }),
-    ),
-  ),
-  http.get('*/robots.txt', () => new HttpResponse(null, { status: 404 })),
-  http.get('*/sitemap.xml', () => new HttpResponse(null, { status: 404 })),
-  http.post('https://chatgpt.com/backend-api/codex/responses', async ({ request }) => {
-    const body = await request.json();
-    const prompt = body.input
-      .filter(({ role }) => role === 'user')
-      .flatMap(({ content }) => typeof content === 'string' ? [content] : content.map(({ text }) => text))
-      .join('\\n');
-    const page = /^URL: (\\S+)$/mu.exec(prompt)?.[1];
-    const properties = body.text?.format?.schema?.properties ?? {};
-    if ('pages' in properties) {
-      process.stderr.write('search ' + JSON.stringify({ model: body.model, tools: (body.tools ?? []).map(({ type }) => type), prompt }) + '\\n');
-      const answer = searches[searched++];
-      if (answer === undefined || !answer.for.every((text) => prompt.includes(text))) {
-        process.stderr.write('unplanned search ' + searched + '\\n');
-        return HttpResponse.error();
-      }
-      return planned(answer) ?? stream(body.model, JSON.stringify({ pages: answer.pages }));
-    }
-    if ('satisfied' in properties) {
-      const criterion = /^Criterion: (.+)$/mu.exec(prompt)?.[1];
-      process.stderr.write('evaluation ' + JSON.stringify({ page, about: criterion, model: body.model }) + '\\n');
-      const answer = evaluations[page]?.[criterion];
-      if (answer === undefined) {
-        process.stderr.write('unplanned evaluation on ' + criterion + ' for ' + page + '\\n');
-        return HttpResponse.error();
-      }
-      return planned(answer) ?? stream(body.model, JSON.stringify(answer));
-    }
-    const field = /^Field: (.+)$/mu.exec(prompt)?.[1];
-    process.stderr.write('field ' + JSON.stringify({ page, about: field, model: body.model, prompt }) + '\\n');
-    const answer = fields[page]?.[field];
-    if (answer === undefined) {
-      process.stderr.write('unplanned field ' + field + ' for ' + page + '\\n');
-      return HttpResponse.error();
-    }
-    return stream(body.model, JSON.stringify(answer));
-  }),
-);
-server.events.on('request:start', ({ request }) => process.stderr.write('request ' + request.url + '\\n'));
-`;
+`)}`;
 
-// One request to a model, as the internet writes it to stderr: an
-// evaluation or a field names its page and what it asks about.
-const askedSchema = z.object({
-  page: z.string(),
-  about: z.string(),
-  model: z.string(),
-});
-type Asked = z.infer<typeof askedSchema>;
-// A field request names its prompt too, which holds what the field asks.
-const readSchema = askedSchema.extend({ prompt: z.string() });
-type Read = z.infer<typeof readSchema>;
-const searchedSchema = z.object({
-  model: z.string(),
-  tools: z.array(z.string()),
-  prompt: z.string(),
-});
-type Searched = z.infer<typeof searchedSchema>;
-
-// Checked on each line that the app writes.
+// Checked on each line that the app writes and each request that it sends.
 type Holds = (seen: {
   readonly lines: readonly string[];
   readonly requests: readonly string[];
@@ -385,14 +492,52 @@ async function running(
     readonly during: (app: Serving) => Promise<void>;
   },
 ) {
-  await using folder = await new TemporaryFiles().directory('internet-');
-  const setup = join(folder.path, 'internet.mjs');
-  await writeFile(setup, internet(planned));
+  const seen: {
+    lines: string[];
+    requests: string[];
+    evaluated: Asked[];
+    read: Read[];
+    searched: Searched[];
+  } = { lines: [], requests: [], evaluated: [], read: [], searched: [] };
+  const unplanned: string[] = [];
+  const errors: string[] = [];
+  const waits: { holds: Holds; resolve: () => void; timer?: NodeJS.Timeout }[] =
+    [];
+  const check = () => {
+    for (const wait of waits)
+      if (wait.holds(seen)) {
+        clearTimeout(wait.timer);
+        wait.timer = setTimeout(() => {
+          waits.splice(waits.indexOf(wait), 1);
+          wait.resolve();
+        }, 2_000);
+      }
+  };
+  // The app's address once it says where its API is: the test's calls to it
+  // pass through, and they are none of the app's requests.
+  let api: string | undefined;
+  await using interception = new Msw().intercept(
+    ...internet(planned, { ...seen, unplanned }),
+  );
+  interception.server.events.on('request:start', ({ request }) => {
+    if (api !== undefined && request.url.startsWith(api)) return;
+    seen.requests.push(request.url);
+    check();
+  });
+  interception.server.events.on('request:end', check);
+  await using folder = await new TemporaryFiles().directory('codex-');
   await writeFile(join(folder.path, 'auth.json'), codexLogin, { mode: 0o600 });
   const ended = new AbortController();
   await using app = await new Command(
     process.execPath,
-    ['--expose-gc', '--import', setup, join(import.meta.dirname, 'main.ts')],
+    [
+      '--expose-gc',
+      '--import',
+      interception.preload.href,
+      '--import',
+      clock(planned.ahead),
+      join(import.meta.dirname, 'main.ts'),
+    ],
     {
       // Only what the app needs, and none of the developer's logins:
       // XDG_DATA_HOME, the test's own folder, holds the app's files,
@@ -421,27 +566,6 @@ async function running(
   ended.signal.addEventListener('abort', () => app.signal('SIGINT'), {
     once: true,
   });
-  const seen: {
-    lines: string[];
-    requests: string[];
-    evaluated: Asked[];
-    read: Read[];
-    searched: Searched[];
-  } = { lines: [], requests: [], evaluated: [], read: [], searched: [] };
-  const unplanned: string[] = [];
-  const errors: string[] = [];
-  const waits: { holds: Holds; resolve: () => void; timer?: NodeJS.Timeout }[] =
-    [];
-  const check = () => {
-    for (const wait of waits)
-      if (wait.holds(seen)) {
-        clearTimeout(wait.timer);
-        wait.timer = setTimeout(() => {
-          waits.splice(waits.indexOf(wait), 1);
-          wait.resolve();
-        }, 2_000);
-      }
-  };
   // How the test's calls to the API ended.
   const calls: { state: 'waiting' | 'done' | { readonly error: Error } } = {
     state: 'waiting',
@@ -490,27 +614,19 @@ async function running(
   const stdout = (async () => {
     for await (const line of app.lines()) {
       // The API's address is not one of the app's lines.
-      const api = apiLine.exec(line)?.[1];
-      if (api === undefined) seen.lines.push(line);
-      else void serve(api);
+      const base = apiLine.exec(line)?.[1];
+      if (base === undefined) seen.lines.push(line);
+      else {
+        api = base;
+        interception.server.use(http.all(`${base}/*`, () => passthrough()));
+        void serve(base);
+      }
       check();
     }
   })();
   const stderr = (async () => {
-    for await (const line of createInterface({ input: app.stderr })) {
-      const [kind] = line.split(' ', 1);
-      const rest = line.slice(`${kind} `.length);
-      if (kind === 'request') seen.requests.push(rest);
-      else if (kind === 'evaluation')
-        seen.evaluated.push(askedSchema.parse(JSON.parse(rest)));
-      else if (kind === 'field')
-        seen.read.push(readSchema.parse(JSON.parse(rest)));
-      else if (kind === 'search')
-        seen.searched.push(searchedSchema.parse(JSON.parse(rest)));
-      else if (kind === 'unplanned') unplanned.push(line);
-      else errors.push(line);
-      check();
-    }
+    for await (const line of createInterface({ input: app.stderr }))
+      errors.push(line);
   })();
   const [end] = await Promise.all([app.ended, stdout, stderr]);
   for (const wait of waits) clearTimeout(wait.timer);
