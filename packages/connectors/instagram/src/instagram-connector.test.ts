@@ -384,10 +384,10 @@ test('an everything import keeps each followed profile once across overlapping p
     connections: [connection],
   } = wiring;
   const catalog = await connection.source.discover({ signal: t.signal });
-  const { missing } = connection.configure(catalog);
+  const { unconfigured } = connection.configure(catalog);
   const [profiles] = await instagramConnector.listChoices(t.signal);
 
-  assert.deepEqual(missing, []);
+  assert.deepEqual(unconfigured, []);
   assert.deepEqual(
     connection.source.coverage(catalog.get('profiles')).selection,
     { profileIds: ['6720734023', '44555906095'] },
