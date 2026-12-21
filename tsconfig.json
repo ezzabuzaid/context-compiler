@@ -114,7 +114,7 @@
       "path": "./packages/websets-client"
     },
     {
-      "path": "./tsconfig.scripts.json"
+      "path": "./.husky"
     },
     {
       "path": "./apps/product-search"
