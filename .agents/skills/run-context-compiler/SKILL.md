@@ -107,7 +107,7 @@ Two ways, and only one process may own an import at a time:
 - **In a terminal:** `sync watch`, or `sync watch --connector mail`. It runs a pass now, then one per change, until Ctrl-C. Use it while the user is watching, or under a supervisor the user already has.
 - **In the background:** `sync watch start` installs a launchd job for this store that runs the same command at each login and restarts it if it dies. This is the one to leave behind.
 
-macOS charges the background job's reads to the program the job runs, not to the terminal: connectors that worked in the terminal fail there until that program has Full Disk Access. Started from Context Compiler.app (`npx nx run cli:install-app`, then `context-compiler sync watch start`), the job runs the app, and the user grants the app once; the grant stays after a rebuild or a Node upgrade. Started from a checkout, it runs `node`. `start` prints the program to grant, `sync watch restart` restarts the job once the grant is given, and `sync watch stop` removes it. The job's own errors go to `sync-watch.log` in the store root; the passes show in `status`.
+macOS charges the background job's reads to the program the job runs, not to the terminal: connectors that worked in the terminal fail there until that program has Full Disk Access. Started from Context Compiler.app (`npx nx run cli:install-app`, then `context-compiler sync watch start`), the job runs the app, and the user grants the app once; the grant stays after a rebuild or a Node upgrade. Started from a checkout, it runs `node`. `start` prints the program to grant, `sync watch restart` restarts the job once the grant is given, and `sync watch stop` removes it. The job's own errors, and one timed line for each step of each stop (the cause, each connector's watch ending, the helpers and pools closed, the exit; read it when `launchctl list` shows a last exit of -9), go to `sync-watch.log` in the store root; the passes show in `status`.
 
 A watch follows the selection: a connector a later `setup` adds starts being watched within a second, and one removed or narrowed ends its watch.
 
@@ -136,7 +136,7 @@ The local store defaults to `~/Library/Application Support/Context Compiler/Impo
 ```text
 Imports/
   settings.sqlite                 the CLI's own selection
-  sync-watch.log                  the background job's errors
+  sync-watch.log                  the background job's errors and its stop timeline
   <connector>/<16 hex>/           the locks of one import, folded from its scope
 ```
 
