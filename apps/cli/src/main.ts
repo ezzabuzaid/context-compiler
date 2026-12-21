@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events';
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +23,7 @@ import { StatusCommand } from './commands/status.ts';
 import { SyncCommand } from './commands/sync.ts';
 import { Imports } from './imports.ts';
 import { Parsing } from './parsing.ts';
+import { stopBegan, stopStep } from './stop-timeline.ts';
 import { TerminalHost } from './terminal-host.ts';
 
 if (process.platform !== 'darwin')
@@ -31,6 +33,23 @@ if (process.platform !== 'darwin')
 // command stops and its cleanup runs, then the process dies by that signal,
 // or exits 1 after a crash. A second signal ends it at once.
 using shutdown = new Shutdown();
+
+// The stop's first and last steps: its cause, the end of the cleanup with the
+// handles that still keep the process alive, and the exit, which shows only
+// once none is left. Shutdown dies by the signal in its own exit listener, so
+// this one goes before it.
+using stop = new DisposableStack();
+stop.use(
+  addAbortListener(shutdown.signal, () => {
+    stopBegan(shutdown.signal.reason);
+    process.prependOnceListener('exit', () => stopStep('the process exits'));
+  }),
+);
+stop.defer(() =>
+  stopStep(
+    `the cleanup finished; still open: ${process.getActiveResourcesInfo().join(', ') || 'nothing'}`,
+  ),
+);
 
 // The app's single executable ignores NODE_OPTIONS, so --trace-warnings cannot
 // reach the background watch. This is the in-process equivalent: it adds the

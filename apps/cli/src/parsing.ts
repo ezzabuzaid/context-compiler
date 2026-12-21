@@ -21,6 +21,7 @@ import {
 import { Transcription } from '@workspace/connector/transcription';
 
 import type { Installation } from './installation.ts';
+import { stopStep } from './stop-timeline.ts';
 
 // The OCR workers and the speech engine that read the files an import
 // stores. The CLI starts them only for a command that reads files, so status
@@ -116,7 +117,10 @@ class Started implements AsyncDisposable {
 
   async [Symbol.asyncDispose](): Promise<void> {
     await this.transcription[Symbol.asyncDispose]();
+    stopStep('the speech engine closed');
     await this.#ocr[Symbol.asyncDispose]();
+    stopStep('the OCR pool closed');
     await this.#visionWorkers[Symbol.asyncDispose]();
+    stopStep('the Vision workers closed');
   }
 }

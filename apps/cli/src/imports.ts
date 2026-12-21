@@ -41,6 +41,7 @@ import {
 import type { BackgroundWatch } from './background-watch.ts';
 import { FullWakes } from './full-wakes.ts';
 import type { Parsing } from './parsing.ts';
+import { describe, stopBegan, stopStep } from './stop-timeline.ts';
 import {
   type PassReport,
   type PassSummary,
@@ -358,6 +359,15 @@ export class Imports {
     // helper: the whole watch ends with it.
     const broken = new AbortController();
     const ended = AbortSignal.any([broken.signal, signal]);
+    // The steps of its stop (#9491).
+    using stopping = new DisposableStack();
+    stopping.use(
+      addAbortListener(ended, () => {
+        if (broken.signal.aborted) stopBegan(ended.reason);
+        else stopStep('the watch stops its imports');
+      }),
+    );
+    stopping.defer(() => stopStep('the power helper closed'));
     const watches: Promise<void>[] = [];
     await using power = await this.#power.start();
     power.on('error', (error) => broken.abort(error));
@@ -392,9 +402,18 @@ export class Imports {
               ended,
             ).then(
               (removed) => {
-                if (removed) watched.delete(directory);
+                if (removed) {
+                  stopStep(`${connector.title}'s watch ended: removed`);
+                  watched.delete(directory);
+                } else stopStep(`${connector.title}'s watch ended: returned`);
               },
               (error: unknown) => {
+                if (error === ended.reason)
+                  stopStep(`${connector.title}'s watch ended: stopped`);
+                else
+                  stopStep(
+                    `${connector.title}'s watch ended: failed, ${describe(error)}`,
+                  );
                 if (error instanceof EscalatedFailure) broken.abort(error);
                 else if (error !== ended.reason)
                   show(failed(connector, error, 0));
@@ -413,6 +432,7 @@ export class Imports {
     // The settings, the power helper and the full wakes outlive every
     // import's watch.
     await Promise.all(watches);
+    stopStep("every import's watch ended");
     throw ended.reason;
   }
 
