@@ -7,7 +7,7 @@ npx nx run cli:install-app        # builds Context Compiler.app into ~/Applicati
 context-compiler [--directory <path>] <command>
 ```
 
-`install-app` signs the app with the team's Developer ID, links `context-compiler` in `~/.local/bin` and, when the background watch of the default folder runs, restarts it on the new version. From a checkout, `npx nx run cli:start -- <command>` runs the same commands with `node`.
+`install-app` first refuses to deploy while this repository's or `../elt`'s sources or manifests have uncommitted or untracked changes (`cli:deploy-check`), since the app bundles both shared checkouts. It then signs the app with the team's Developer ID, links `context-compiler` in `~/.local/bin` and, when the background watch of the default folder runs, restarts it on the new version. From a checkout, `npx nx run cli:start -- <command>` runs the same commands with `node`.
 
 | Command                               | What it does                                                                        |
 | ------------------------------------- | ----------------------------------------------------------------------------------- |
