@@ -6,7 +6,7 @@ import { isSea } from 'node:sea';
 
 import { PowerHelper } from '@zukhruf/powerd';
 import { Shutdown } from '@zukhruf/shutdown';
-import { Command as Program } from 'commander';
+import { CommanderError, Command as Program } from 'commander';
 
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
@@ -139,6 +139,11 @@ const imports = new Imports(
   new PowerHelper(installation.helper('power-events')),
 );
 
+// Commander throws where it would call process.exit, here and in each command
+// attached below, which copies the setting: a failed command and a usage
+// error reject the parse, so the disposals above run before the process
+// exits with commander's exit code (#9521).
+program.exitOverride();
 for (const command of [
   new SetupCommand(imports, shutdown.signal),
   new OptionsCommand(imports, shutdown.signal),
@@ -150,4 +155,9 @@ for (const command of [
     : []),
 ])
   command.attach(program);
-await program.parseAsync([...operands, ...unknown], { from: 'user' });
+await program
+  .parseAsync([...operands, ...unknown], { from: 'user' })
+  .catch((error: unknown) => {
+    if (!(error instanceof CommanderError)) throw error;
+    process.exitCode = error.exitCode;
+  });
