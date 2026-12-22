@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "out-tsc/main",
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": false,
+    "tsBuildInfoFile": "out-tsc/main/tsconfig.main.tsbuildinfo"
+  },
+  "include": ["src/main/**/*.ts", "src/preload/**/*.ts", "src/desktop-api.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}

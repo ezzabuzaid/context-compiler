@@ -4,6 +4,20 @@ import modernNode from '@zukhruf/eslint/modern-node';
 import island, { manifest, moduleBoundaries } from '@zukhruf/eslint/nx';
 import { defineConfig } from 'eslint/config';
 
+// Every child process starts through @zukhruf/process, so it ends with its
+// parent (process ADR 0004), runs with the environment it is given (ADR 0003)
+// and reports its end as a value (ADR 0002). A type import of ChildProcess
+// stays allowed.
+const childProcessImports = (message) =>
+  ['node:child_process', 'child_process'].map((name) => ({
+    name,
+    allowTypeImports: true,
+    message,
+  }));
+
+const electronExecPath =
+  'In Electron, process.execPath is the app: a child started from it opens the app again, a fork bomb once the RunAsNode fuse is off. Start the CLI with Command of @zukhruf/process.';
+
 export default defineConfig(
   nx.configs['flat/base'],
   nx.configs['flat/typescript'],
@@ -82,10 +96,6 @@ export default defineConfig(
       ],
     },
   },
-  // Every child process starts through @zukhruf/process, so it ends with its
-  // parent (process ADR 0004), runs with the environment it is given (ADR
-  // 0003) and reports its end as a value (ADR 0002). A type import of
-  // ChildProcess stays allowed.
   {
     files: ['**/*.{ts,tsx,cts,mts,js,jsx,cjs,mjs}'],
     ignores: [
@@ -96,14 +106,59 @@ export default defineConfig(
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
-          paths: ['node:child_process', 'child_process'].map((name) => ({
-            name,
-            allowTypeImports: true,
-            message:
-              'Start a child process with Command or NodeCommand of @zukhruf/process (process ADR 0001).',
-          })),
+          paths: childProcessImports(
+            'Start a child process with Command or NodeCommand of @zukhruf/process (process ADR 0001).',
+          ),
         },
       ],
     },
+  },
+  // In Electron's main process, process.execPath is the app, not Node.js.
+  // With the RunAsNode fuse off, a child started from it opens the app again,
+  // and that copy does the same: text2sql's packaged app fork-bombed this way.
+  // NodeCommand runs process.execPath. The main process starts only the CLI,
+  // with Command. execPath is banned by its property name, so every route to
+  // it is caught: process.execPath, globalThis.process.execPath, a computed
+  // ['execPath'] and a destructured { execPath }.
+  {
+    files: ['apps/desktop/src/main/**/*.ts'],
+    ignores: ['apps/desktop/src/main/**/*.test.ts'],
+    plugins: { zukhruf },
+    extends: ['zukhruf/packaged-app'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            ...childProcessImports(
+              'Start the CLI with Command of @zukhruf/process (process ADR 0001).',
+            ),
+            {
+              name: '@zukhruf/process',
+              importNames: ['NodeCommand'],
+              message: electronExecPath,
+            },
+            {
+              name: 'node:process',
+              importNames: ['execPath'],
+              message: electronExecPath,
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          "MemberExpression[property.name='execPath']",
+          "MemberExpression[property.value='execPath']",
+          "ObjectPattern > Property[key.name='execPath']",
+        ].map((selector) => ({ selector, message: electronExecPath })),
+      ],
+    },
+  },
+  {
+    files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
+    plugins: { zukhruf },
+    extends: ['zukhruf/shadcn'],
   },
 );

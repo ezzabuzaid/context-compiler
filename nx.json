@@ -21,6 +21,12 @@
       },
       "exclude": ["packages/connectors/manifest/src/fixtures/**"]
     },
+    {
+      "plugin": "@nx/vite/plugin",
+      "options": {
+        "typecheckTargetName": false
+      }
+    },
     "@zukhruf/nx/lint",
     "@zukhruf/nx/test",
     "@zukhruf/nx/format",

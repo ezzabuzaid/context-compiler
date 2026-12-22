@@ -1,0 +1,29 @@
+{
+  "name": "@workspace/desktop",
+  "private": true,
+  "type": "module",
+  "productName": "Context Compiler",
+  "main": "dist/main/main.mjs",
+  "dependencies": {
+    "@zukhruf/async": "^0.8.695",
+    "@zukhruf/process": "^0.8.695",
+    "@zukhruf/shadcn": "^0.8.695",
+    "@zukhruf/shutdown": "^0.8.695",
+    "electron": "45.8.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "21.0.4",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "@workspace/settings": "0.0.1",
+    "@zukhruf/fs": "^0.8.695",
+    "playwright": "1.66.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.5"
+  }
+}

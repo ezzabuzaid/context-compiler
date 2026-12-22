@@ -1,0 +1,34 @@
+{
+  "name": "desktop",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/desktop/src",
+  "projectType": "application",
+  "implicitDependencies": ["cli"],
+  "targets": {
+    "build": {
+      "options": {
+        "args": ""
+      }
+    },
+    "test": {
+      "options": {
+        "args": "\"src/**/!(*.e2e).test.ts\""
+      }
+    },
+    "start": {
+      "continuous": true,
+      "dependsOn": ["build", "dev"],
+      "command": "electron apps/desktop",
+      "options": {
+        "env": {
+          "ELECTRON_RENDERER_URL": "http://localhost:5737",
+          "CONTEXT_COMPILER_CLI": "[\"node\",\"apps/cli/dist/main.js\"]"
+        }
+      }
+    },
+    "e2e": {
+      "dependsOn": ["build"],
+      "command": "node --test --test-timeout=180000 apps/desktop/e2e/desktop.e2e.test.ts"
+    }
+  }
+}
