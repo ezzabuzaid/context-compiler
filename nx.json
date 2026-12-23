@@ -69,6 +69,7 @@
       "dependsOn": ["generate", "^sdk", "^build", "..."],
       "inputs": [
         "...",
+        "{workspaceRoot}/tsconfig.base.json",
         {
           "dependentTasksOutputFiles": "**/*.ts"
         }
