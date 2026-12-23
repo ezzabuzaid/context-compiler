@@ -54,7 +54,7 @@ async function withApp(
   home: string,
   body: (app: App) => Promise<void>,
 ): Promise<void> {
-  const executablePath = join(import.meta.dirname, 'hidden-electron.sh');
+  const executablePath = join(appFolder, 'scripts/hidden-electron.sh');
   const args = [appFolder, `--user-data-dir=${join(home, 'user-data')}`];
   const env = {
     HOME: home,

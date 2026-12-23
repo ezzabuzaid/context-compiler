@@ -99,6 +99,17 @@ Judge an app's signals, exit status, environment and working directory as if a s
 
 Test against the real dependency: a real `Pipeline`, real SQLite, a synthetic app database on disk. A test that needs data in a live store writes it there and deletes it, as the EventKit tests do with a temporary calendar. Fake a boundary only when the real one cannot produce the case, say why beside the fake, and make the fake a real stand-in outside the code under test, never a mock of a module: `StubEventKitHelper` (from elt's `@eltjs/sdk-apple-eventkit/testing`) is an executable the EventKit stores run instead of the compiled helper, because EventKit cannot create attendees and a test cannot deny access or remove the ICS export. A package that owns such a boundary exports its fake as a class under a `./testing` subpath. Every other test helper lives in the test file that uses it; packages export no shared testing modules.
 
+## Look at the desktop app while you change it
+
+A test reads text; it does not see a page that is white on white. While you change `apps/desktop`:
+
+1. Run `npx nx run desktop:start:hidden` in the background. It starts the real app with no window on screen, and stopping it ends the app. It runs beside a `desktop:start` that the user has open, and shares its dev server.
+2. Attach with `agent-browser --session <name> connect 5738`, then look with `snapshot` and `screenshot <path>`. The page reloads when you save a file of `src/renderer`. After a change in `src/main` or `src/preload`, start the command again.
+3. Read `apps/desktop/dev.log`: the page's errors with their file and line, Vite's errors and the main process's stderr. It starts empty with each dev server.
+4. Then run `npx nx run-many -t test e2e typecheck -p desktop`, and `npx nx run cli:verify-app` after a change to the packaging.
+
+The hidden app shows the user's real connectors. Look at them, and do not use a control that changes them.
+
 ## Read every changed file before reporting done
 
 Before calling a change finished, read each file it touched in full, not from memory, and remove what has no single concept or real consumer: forwarding wrappers, conversions of values whose types are known, defaults nobody overrides, exports nobody imports, and files left over from a split. Probe any claim that something cannot work before relying on it. Do this unprompted; the user should not have to audit file by file.

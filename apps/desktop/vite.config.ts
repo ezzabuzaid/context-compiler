@@ -11,8 +11,9 @@ export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
   resolve: { dedupe: ['react', 'react-dom'] },
-  // desktop:start loads the page from this server.
-  server: { port: 5737, strictPort: true },
+  // desktop:start loads the page from this server. The page's errors and
+  // warnings reach its terminal, whoever started it.
+  server: { port: 5737, strictPort: true, forwardConsole: true },
   build: { outDir: 'dist' },
   environments: {
     client: {

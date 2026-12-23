@@ -10,14 +10,26 @@
         "args": ""
       }
     },
+    "dev": {
+      "continuous": true,
+      "command": "set -o pipefail; : > dev.log; vite 2>&1 | tee -ai dev.log",
+      "options": {
+        "cwd": "apps/desktop"
+      }
+    },
     "start": {
       "continuous": true,
       "dependsOn": ["build", "dev"],
-      "command": "electron apps/desktop",
+      "command": "set -o pipefail; electron apps/desktop 2>&1 | tee -ai apps/desktop/dev.log",
       "options": {
         "env": {
           "ELECTRON_RENDERER_URL": "http://localhost:5737",
           "CONTEXT_COMPILER_CLI": "[\"node\",\"apps/cli/dist/main.js\"]"
+        }
+      },
+      "configurations": {
+        "hidden": {
+          "command": "set -o pipefail; ELECTRON_APP=\"$PWD/node_modules/electron/dist/Electron.app\" CONTEXT_COMPILER_CLI=\"[\\\"node\\\",\\\"$PWD/apps/cli/dist/main.js\\\"]\" apps/desktop/scripts/hidden-electron.sh \"$PWD/apps/desktop\" --user-data-dir=/tmp/context-compiler-hidden --remote-debugging-port=5738 2>&1 | tee -ai apps/desktop/dev.log"
         }
       }
     },

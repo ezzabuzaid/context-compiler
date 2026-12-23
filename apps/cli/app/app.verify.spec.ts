@@ -106,7 +106,7 @@ async function designatedRequirement(path: string): Promise<string> {
 }
 
 // The hidden launch, windowsOnScreen and launchdEnd are copies of the ones in
-// apps/desktop/e2e (apps/desktop/docs/copied-code.md).
+// apps/desktop (apps/desktop/docs/copied-code.md).
 //
 // The windows of the app that are on screen, as the window server lists
 // them, without the menu bar's status item, which sits on a higher layer.
