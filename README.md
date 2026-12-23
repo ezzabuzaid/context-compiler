@@ -70,7 +70,7 @@ The root `package.json` links every elt package from `../elt` as an npm workspac
 Run each app through its Nx target. `start` builds the app first and loads the `.env` file of the workspace.
 
 ```sh
-npx nx run-many -t typecheck   # format, lint, then type-check
+npx nx run-many -t typecheck   # format, lint, then type-check; desktop also runs knip
 npx nx run-many -t test
 ```
 
