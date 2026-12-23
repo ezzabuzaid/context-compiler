@@ -7,7 +7,7 @@
     "@deepagents/experimental": "7.7.0",
     "@eltjs/elt": "*",
     "@eltjs/elt-sqlite": "*",
-    "@eltjs/sdk-web-crawler": "0.0.1",
+    "@eltjs/sdk-web-crawler": "*",
     "@eltjs/source-web-pages": "0.0.1",
     "@workspace/data-folder": "0.0.1",
     "@workspace/model-calls": "0.0.1",
