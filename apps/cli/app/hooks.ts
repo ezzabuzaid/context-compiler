@@ -1,7 +1,8 @@
-// Serves the app's JavaScript from the assets of its signed executable, at
-// file URLs under Contents/Resources/app/ where no file exists. Code that a
-// program of the user could edit never runs with the app's privacy access:
-// the executable's signature covers every module it loads from here.
+// Serves the CLI's JavaScript from the assets of its signed single executable,
+// Contents/MacOS/context-compiler, at file URLs under Contents/Resources/app/
+// where no file exists. Code that a program of the user could edit never runs
+// with the app's privacy access: the executable's signature covers every
+// module it loads from here.
 //
 // The same text runs as the executable's CommonJS main and, through the
 // --import of its execArgv, as an ES module in each worker thread, which does

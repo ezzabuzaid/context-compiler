@@ -25,7 +25,8 @@ export type Job = {
 };
 
 // Where this CLI's parts are and what runs it: a checkout, whose built files
-// node runs, or Context Compiler.app, whose signed executable embeds them.
+// node runs, or Context Compiler.app, whose signed CLI single executable
+// embeds them.
 export abstract class Installation {
   // The program macOS charges a launchd job's reads to, which the user gives
   // Full Disk Access.

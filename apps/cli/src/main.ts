@@ -51,9 +51,10 @@ stop.defer(() =>
   ),
 );
 
-// The app's single executable ignores NODE_OPTIONS, so --trace-warnings cannot
-// reach the background watch. This is the in-process equivalent: it adds the
-// stack to each warning, such as a TimeoutNegativeWarning (#9188).
+// The CLI's single executable in the app ignores NODE_OPTIONS, so
+// --trace-warnings cannot reach the background watch. This is the in-process
+// equivalent: it adds the stack to each warning, such as a
+// TimeoutNegativeWarning (#9188).
 process.traceProcessWarnings = true;
 
 // Node gives each address of a host 250 ms to connect, then drops it for the

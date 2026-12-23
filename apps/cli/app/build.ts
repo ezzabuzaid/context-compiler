@@ -1,14 +1,27 @@
-// Builds Context Compiler.app: the CLI as a Node single executable application
-// whose JavaScript is embedded in the signed executable (see hooks.ts), with
-// the helper programs and native libraries it starts or loads, each signed
-// with the same Developer ID. macOS charges what a job started by launchd
-// reads to the program launchd starts, so this app, not node, holds the
-// privacy access of the background watch, and a grant stays with the app
-// across rebuilds while no other program can use it.
-import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+// Builds Context Compiler.app: the Electron app of apps/desktop, whose
+// executable shows the window and the tray, and beside it the CLI as a Node
+// single executable application whose JavaScript is embedded in the signed
+// executable (see hooks.ts), with the helper programs and native libraries it
+// starts or loads, each signed with the same Developer ID. macOS charges what
+// a job started by launchd reads to the bundle of the program launchd starts,
+// so this app, not node, holds the privacy access of the background watch.
+// The CLI is signed with the app's identifier, so one grant to the app covers
+// both programs, stays across rebuilds, and reaches no other program.
+import {
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { FuseV1Options, FuseVersion, flipFuses } from '@electron/fuses';
+import { sign } from '@electron/osx-sign';
+import { packager } from '@electron/packager';
 import { Command, type Completed, ExitError } from '@zukhruf/process';
 import { type BuildOptions, type Plugin, build, transform } from 'esbuild';
 
@@ -17,22 +30,27 @@ import { hostModules } from '@workspace/connector-manifest/host-modules';
 import { appBundle } from '../src/app-bundle.ts';
 import { bundledHelpers } from '../src/installation.ts';
 
-async function run(file: string, args: readonly string[]): Promise<Completed> {
+async function run(
+  file: string,
+  args: readonly string[],
+  input?: string,
+): Promise<Completed> {
   const completed = await new Command(file, args, {
     env: process.env,
     clock: globalThis,
-  }).run();
+  }).run({ input });
   if (completed.exitCode !== 0) throw new ExitError(basename(file), completed);
   return completed;
 }
 
-const { identifier, executable, team } = appBundle;
+const { identifier, team } = appBundle;
 
 const project = fileURLToPath(new URL('..', import.meta.url));
 const out = join(project, 'dist/macos');
 const bundle = join(out, 'bundle');
 const app = join(out, `${appBundle.name}.app`);
 const contents = join(app, 'Contents');
+const cli = join(contents, 'MacOS', appBundle.cli);
 
 // The helper programs the CLI starts, by the specifier it resolves each with
 // in a checkout and the name each has in Contents/Helpers.
@@ -67,6 +85,50 @@ const threads = [
 ];
 
 await rm(out, { recursive: true, force: true });
+
+// The bundle starts as the Electron app that desktop:build builds. Its
+// archive holds that build alone, an allowlist so that no source, test or
+// node_modules ships: main and preload bundle every import but electron.
+// Packager writes Info.plist, with the hash of the archive that Electron
+// checks, so the CLI's keys join it there. Electron's Info.plist would raise
+// the minimum macOS with each Electron major, so the app names its own.
+const [packaged] = await packager({
+  dir: join(project, '../desktop'),
+  out: join(out, 'packager'),
+  name: appBundle.name,
+  appBundleId: identifier,
+  appVersion: '0.0.1',
+  buildVersion: '1',
+  asar: true,
+  ignore: (path) =>
+    !/^(?:|\/package\.json|\/dist|\/dist\/(?:main|preload|renderer)(?:\/.*)?)$/.test(
+      path,
+    ),
+  extendInfo: {
+    // Electron's own says developer tools.
+    LSApplicationCategoryType: 'public.app-category.productivity',
+    LSMinimumSystemVersion: '26.0',
+    LSUIElement: true,
+    NSCalendarsFullAccessUsageDescription:
+      'Context Compiler imports your calendars.',
+    NSRemindersFullAccessUsageDescription:
+      'Context Compiler imports your reminders.',
+  },
+});
+await rename(join(packaged ?? '', `${appBundle.name}.app`), app);
+await rm(join(out, 'packager'), { recursive: true });
+
+// Electron's own Info.plist asks for devices and a network exception this app
+// never uses; extendInfo can only add keys, so they go before signing.
+for (const key of [
+  'NSCameraUsageDescription',
+  'NSMicrophoneUsageDescription',
+  'NSAudioCaptureUsageDescription',
+  'NSBluetoothAlwaysUsageDescription',
+  'NSBluetoothPeripheralUsageDescription',
+  'NSAppTransportSecurity',
+])
+  await run('/usr/bin/plutil', ['-remove', key, join(contents, 'Info.plist')]);
 
 // The package a resolved file belongs to: its folder and its manifest.
 type Owner = { root: string; name: string; version: string; type?: string };
@@ -262,12 +324,11 @@ await writeFile(
 const assets = Object.fromEntries(
   (await readdir(bundle)).map((file) => [file, join(bundle, file)]),
 );
-await mkdir(join(contents, 'MacOS'), { recursive: true });
 await writeFile(
   join(sea, 'sea-config.json'),
   JSON.stringify({
     main: join(sea, 'main.cjs'),
-    output: join(contents, 'MacOS', executable),
+    output: cli,
     disableExperimentalSEAWarning: true,
     // NODE_OPTIONS would run any file in the app's process.
     execArgvExtension: 'none',
@@ -301,8 +362,7 @@ await cp(libraries[0] ?? '', lib, { recursive: true });
 // The approvals helper keeps the user's approvals of connectors in a keychain
 // access group. macOS lets a program use that entitlement only with a
 // provisioning profile, so xcodebuild gets the profile and signs the helper
-// with it. The build does not sign the helper again: codesign without --deep
-// keeps the signature of a nested app.
+// with it. The build does not sign the helper again, so its signature stays.
 const approvals = join(project, 'app/approvals');
 const archive = join(out, 'approvals/Approvals.xcarchive');
 const exported = join(out, 'approvals/export');
@@ -334,75 +394,127 @@ await run('xcodebuild', [
   '-allowProvisioningUpdates',
 ]);
 const approvalsApp = 'Context Compiler Approvals.app';
-await cp(
-  join(exported, approvalsApp),
-  join(contents, 'Helpers', approvalsApp),
-  {
-    recursive: true,
-  },
-);
+const approvalsHelper = join(contents, 'Helpers', approvalsApp);
+await cp(join(exported, approvalsApp), approvalsHelper, { recursive: true });
 
-await writeFile(
-  join(contents, 'Info.plist'),
-  plist({
-    CFBundleIdentifier: identifier,
-    CFBundleName: appBundle.name,
-    CFBundleExecutable: executable,
-    CFBundlePackageType: 'APPL',
-    CFBundleShortVersionString: '0.0.1',
-    CFBundleVersion: '1',
-    LSMinimumSystemVersion: '26.0',
-    LSUIElement: true,
-    NSCalendarsFullAccessUsageDescription:
-      'Context Compiler imports your calendars.',
-    NSRemindersFullAccessUsageDescription:
-      'Context Compiler imports your reminders.',
-  }),
-);
+// The app's Electron runs the app's archive alone, as the app: no
+// ELECTRON_RUN_AS_NODE, NODE_OPTIONS or --inspect makes it a Node.js that runs
+// other code with the app's privacy access, and it refuses an archive whose
+// hash differs from Info.plist's. The fuses change the framework, so they
+// come before the signature. Every fuse is named, so a fuse that a new
+// Electron adds fails the build until the app decides it.
+await flipFuses(app, {
+  version: FuseVersion.V1,
+  strictlyRequireAllFuses: true,
+  [FuseV1Options.RunAsNode]: false,
+  [FuseV1Options.EnableCookieEncryption]: true,
+  [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+  [FuseV1Options.EnableNodeCliInspectArguments]: false,
+  [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+  [FuseV1Options.OnlyLoadAppFromAsar]: true,
+  [FuseV1Options.LoadBrowserProcessSpecificV8Snapshot]: false,
+  [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
+  [FuseV1Options.WasmTrapHandlers]: true,
+});
 
-// V8 compiles JavaScript to machine code at run time.
-const jitEntitlements = [
-  'com.apple.security.cs.allow-jit',
-  'com.apple.security.cs.allow-unsigned-executable-memory',
-];
-
-// Inside out: each nested program and library first, the app last.
 const signer = await identity();
-async function sign(
-  path: string,
-  entitlements: readonly string[],
-  id?: string,
-) {
-  const file = join(sea, `${basename(path)}.entitlements`);
-  await writeFile(
-    file,
-    plist(Object.fromEntries(entitlements.map((key) => [key, true]))),
-  );
-  await run('codesign', [
-    '--force',
-    '--options',
-    'runtime',
-    '--timestamp',
-    '--entitlements',
-    file,
-    ...(id === undefined ? [] : ['--identifier', id]),
-    '--sign',
-    signer,
-    path,
-  ]);
-}
-for (const { name, entitlements } of helpers) {
-  await sign(
-    join(contents, 'Helpers', name),
-    entitlements,
-    `${identifier}.${name}`,
-  );
-}
-for (const file of await readdir(lib)) await sign(join(lib, file), []);
-await sign(join(contents, 'MacOS', executable), jitEntitlements);
-await sign(app, jitEntitlements);
-await run('codesign', ['--verify', '--deep', '--strict', app]);
+
+// osx-sign takes every file in Contents/MacOS for the app's executable and
+// signs them in the order it lists them, but codesign refuses the app's
+// executable while the CLI beside it is unsigned. So the CLI is signed here
+// first. V8 compiles JavaScript to machine code at run time, and the CLI's
+// Node.js also needs memory that is writable and executable. The user grants
+// the app, and launchd runs the CLI, so the CLI takes the app's identifier:
+// with the same team, it meets the app's designated requirement.
+const cliEntitlements = join(sea, 'cli.entitlements');
+await writeFile(
+  cliEntitlements,
+  entitlements([
+    'com.apple.security.cs.allow-jit',
+    'com.apple.security.cs.allow-unsigned-executable-memory',
+  ]),
+);
+await run('codesign', [
+  '--force',
+  '--options',
+  'runtime',
+  '--timestamp',
+  '--identifier',
+  identifier,
+  '--entitlements',
+  cliEntitlements,
+  '--sign',
+  signer,
+  cli,
+]);
+
+// osx-sign signs the rest inside out, each nested program and library first
+// and the app last, with the hardened runtime and a timestamp, and then
+// verifies the app with codesign --verify --deep --strict. It picks the files
+// to sign by a sniff of their bytes, which takes Electron's data files for
+// code: one signature, and one request to Apple's timestamp service, for
+// each. So only Mach-O files are signed; the app's signature seals every
+// other file (see docs/copied-from-text2sql-mac-signing.md).
+const unsigned = await notMachO(contents);
+await sign({
+  app,
+  identity: signer,
+  ignore: (file) =>
+    file === cli ||
+    file === approvalsHelper ||
+    file.startsWith(`${approvalsHelper}/`) ||
+    unsigned.has(file),
+  optionsForFile: (file) => {
+    const helper = helpers.find(
+      ({ name }) => file === join(contents, 'Helpers', name),
+    );
+    if (helper !== undefined)
+      return {
+        entitlements: [...helper.entitlements],
+        additionalArguments: ['--identifier', `${identifier}.${helper.name}`],
+      };
+    if (file.startsWith(join(contents, 'Resources/')))
+      return { entitlements: [] };
+    // Chromium's own sets for its renderer, GPU and plugin helpers.
+    if (/\((?:GPU|Plugin|Renderer)\)\.app/.test(file)) return {};
+    // The window and the tray use no camera, microphone, location or photos,
+    // which osx-sign's default for the rest of Electron allows.
+    return { entitlements: ['com.apple.security.cs.allow-jit'] };
+  },
+});
 process.stdout.write(`${relative(process.cwd(), app)}\n`);
+
+function entitlements(keys: readonly string[]): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n${keys.map((key) => `<key>${key}</key><true/>`).join('\n')}\n</dict></plist>\n`;
+}
+
+// The symbolic links and the files that are not Mach-O under folder, as macOS
+// file(1) tells them by their magic numbers.
+async function notMachO(folder: string): Promise<Set<string>> {
+  const entries = (
+    await readdir(folder, { recursive: true, withFileTypes: true })
+  )
+    .map((entry) => ({ entry, path: join(entry.parentPath, entry.name) }))
+    .filter(({ entry }) => !entry.isDirectory());
+  const files = entries
+    .filter(({ entry }) => entry.isFile())
+    .map(({ path }) => path);
+  const { stdout } = await run(
+    '/usr/bin/file',
+    ['--no-pad', '--print0', '--files-from', '-'],
+    files.join('\n'),
+  );
+  const machO = new Set(
+    stdout
+      .split('\n')
+      .map((line) => line.split('\0'))
+      .filter(([, type]) => /^:\s*Mach-O /.test(type ?? ''))
+      .map(([path]) => path),
+  );
+  return new Set(
+    entries.map(({ path }) => path).filter((path) => !machO.has(path)),
+  );
+}
 
 // A Developer ID certificate of the team in the login keychain, by its hash:
 // the keychain may hold several of the same name, which codesign refuses as
@@ -422,12 +534,4 @@ async function identity(): Promise<string> {
       `No Developer ID Application certificate of team ${team} in the keychain.`,
     );
   return found[1];
-}
-
-function plist(values: Record<string, string | boolean>): string {
-  const entries = Object.entries(values).map(
-    ([key, value]) =>
-      `<key>${key}</key>${typeof value === 'boolean' ? `<${value}/>` : `<string>${value}</string>`}`,
-  );
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n${entries.join('\n')}\n</dict></plist>\n`;
 }

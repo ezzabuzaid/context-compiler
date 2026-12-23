@@ -23,11 +23,13 @@ import {
   bundledHelpers,
 } from './installation.ts';
 
-// This CLI as Context Compiler.app: its executable embeds every module, so
-// launchd runs the executable itself and macOS charges the job's reads to the
-// app, which keeps its grant across rebuilds signed by the same team.
+// This CLI inside Context Compiler.app, at Contents/MacOS/context-compiler
+// beside the app's Electron executable. Its single executable embeds every
+// module, so launchd runs it directly, and macOS charges the job's reads to
+// the app. The CLI is signed with the app's identifier and team, so the app's
+// one grant covers it and stays across rebuilds.
 export class AppInstallation extends Installation {
-  // Contents of the bundle, beside MacOS where the executable is.
+  // Contents of the bundle, beside MacOS where this CLI is.
   readonly #contents = dirname(dirname(process.execPath));
 
   readonly grantee = Client.bundle(dirname(this.#contents));

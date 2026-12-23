@@ -10,11 +10,6 @@
         "args": ""
       }
     },
-    "test": {
-      "options": {
-        "args": "\"src/**/!(*.e2e).test.ts\""
-      }
-    },
     "start": {
       "continuous": true,
       "dependsOn": ["build", "dev"],
@@ -28,7 +23,7 @@
     },
     "e2e": {
       "dependsOn": ["build"],
-      "command": "node --test --test-timeout=180000 apps/desktop/e2e/desktop.e2e.test.ts"
+      "command": "node --test --test-timeout=180000 apps/desktop/e2e/desktop.e2e.spec.ts"
     }
   }
 }
