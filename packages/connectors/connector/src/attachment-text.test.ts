@@ -900,7 +900,7 @@ test('enabling or changing an audio model processes stored audio; disabling keep
         language: undefined,
         durationInSeconds: undefined,
         warnings: [],
-        response: { timestamp: new Date(), modelId: id },
+        response: { timestamp: new Date(0), modelId: id },
       }),
     });
   await store.sync(new MacOSDocumentParser([new AudioFormat(model('first'))]));

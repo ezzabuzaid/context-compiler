@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
 
 import { SemaphoreSlim, poll, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -96,9 +95,10 @@ async function attemptsOnce(
 }
 
 // An app's notes: a version its writes raise, which the watch reads as the
-// store's change signal.
+// store's change signal, and how often the watch read it.
 class Notes {
   version = 0;
+  reads = 0;
   readonly titles: string[];
 
   constructor(titles: readonly string[]) {
@@ -120,6 +120,7 @@ class NotesVersion extends Gauge<number> {
   }
 
   protected async read(): Promise<number> {
+    this.#notes.reads += 1;
     return this.#notes.version;
   }
 }
@@ -229,8 +230,9 @@ class NotesConnector extends Connector {
 }
 
 // The connector's import watched in each full wake that the fake helper
-// reports, from a Mac in state, into a warehouse of its own. Disposal stops
-// the watch, waits for it, and drops the warehouse.
+// reports, from a Mac in state, into a warehouse of its own. wakes has the
+// signal of each wake the watch was given, oldest first. Disposal stops the
+// watch, waits for it, and drops the warehouse.
 async function watchedInFullWakes(
   source: Source,
   state: PowerState,
@@ -264,9 +266,11 @@ async function watchedInFullWakes(
       stop.abort();
       await Promise.allSettled(watches);
     });
-    const wakes = stack.use(new FullWakes(power));
+    const fullWakes = stack.use(new FullWakes(power));
+    const wakes: AbortSignal[] = [];
     watches.push(
-      wakes.keep((wake) => {
+      fullWakes.keep((wake) => {
+        wakes.push(wake);
         const watch = connector.watch(settings, selection, wake);
         watches.push(watch);
         return watch;
@@ -275,6 +279,7 @@ async function watchedInFullWakes(
     return {
       url: database.connectionString,
       fake,
+      wakes,
       [Symbol.asyncDispose]: () => stack.disposeAsync(),
     };
   } catch (error) {
@@ -284,23 +289,40 @@ async function watchedInFullWakes(
 }
 
 test('a watch that starts in a dark wake records no pass until the Mac is in a full wake, then one first pass', async (t) => {
+  const notes = new Notes(['groceries']);
   await using watched = await watchedInFullWakes(
-    new ReadNotes(new Notes(['groceries'])),
+    new ReadNotes(notes),
     darkWake,
     t.signal,
   );
 
-  await sleep(20 * checkMs);
+  // An acknowledged sleep: every power event before it was handled.
+  await watched.fake.sleep();
+  const wakesInDarkWake = watched.wakes.length;
   const inDarkWake = await attempts(watched.url);
   await watched.fake.change(fullWake);
   const inFullWake = await attemptsOnce(
     watched.url,
     (statuses) => statuses.length > 0 && !statuses.includes('running'),
   );
-  await sleep(20 * checkMs);
+  // The watch reads the change signal again after the pass, and the sleep is
+  // acknowledged once a pass that a read started is recorded.
+  const readsAtPass = notes.reads;
+  const readAgain = await poll(
+    async () => (notes.reads >= readsAtPass + 5 ? true : undefined),
+    {
+      interval: checkMs,
+      signal: undefined,
+      clock: globalThis,
+      deadline: performance.now() + 20_000,
+    },
+  );
+  await watched.fake.sleep();
 
+  assert.equal(wakesInDarkWake, 0);
   assert.deepEqual(inDarkWake, []);
   assert.deepEqual(inFullWake, ['succeeded']);
+  assert.equal(readAgain, true);
   assert.deepEqual(await attempts(watched.url), ['succeeded']);
 });
 
@@ -332,7 +354,9 @@ test('after a sleep, a dark wake runs no pass for a change, and the next full wa
 
   await watched.fake.change(darkWake);
   notes.write('rent');
-  await sleep(20 * checkMs);
+  // An acknowledged sleep: every power event before it was handled.
+  await watched.fake.sleep();
+  const wakesInDarkWake = watched.wakes.map(({ aborted }) => aborted);
   const inDarkWake = await attempts(watched.url);
   await watched.fake.change(fullWake);
   const inFullWake = await attemptsOnce(
@@ -340,6 +364,7 @@ test('after a sleep, a dark wake runs no pass for a change, and the next full wa
     (statuses) => statuses.length > 1 && !statuses.includes('running'),
   );
 
+  assert.deepEqual(wakesInDarkWake, [true]);
   assert.deepEqual(inDarkWake, ['succeeded']);
   assert.deepEqual(inFullWake, ['succeeded', 'succeeded']);
   assert.deepEqual(

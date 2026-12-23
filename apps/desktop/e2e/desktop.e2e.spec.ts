@@ -197,15 +197,22 @@ describe('the desktop app', { concurrency: true }, () => {
         () =>
           new Promise<string>((done) => {
             // A page task avoids DevTools' CSP exemption during evaluate().
-            setTimeout(() => {
-              try {
-                done(
-                  String(Reflect.apply(globalThis.eval, undefined, ['1 + 1'])),
-                );
-              } catch {
-                done('blocked');
-              }
-            }, 0);
+            window.addEventListener(
+              'message',
+              () => {
+                try {
+                  done(
+                    String(
+                      Reflect.apply(globalThis.eval, undefined, ['1 + 1']),
+                    ),
+                  );
+                } catch {
+                  done('blocked');
+                }
+              },
+              { once: true },
+            );
+            window.postMessage(null);
           }),
       );
       const popup = await page.evaluate(

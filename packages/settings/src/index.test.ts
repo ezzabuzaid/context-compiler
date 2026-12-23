@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { open } from '@zukhruf/sqlite-open';
+import { TestClock } from '@zukhruf/testing/clock';
 
 import {
   type ConnectorFacts,
@@ -238,17 +239,18 @@ test('removing a connector stops its running import', async () => {
   assert.equal(reason.message, 'notes was removed from the selection');
 });
 
-test('a selection that keeps a connector never stops its import', async () => {
+test('a selection that keeps a connector never stops its import', async (t) => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   const books = { connector: 'books', scope: {}, includeAttachments: true };
   using store = new Settings(scratch.path);
   store.select([notes], options);
-  using removal = store.removal(notes, globalThis);
+  await using clock = new TestClock(t, 0);
+  using removal = store.removal(notes, clock);
 
   store.select([notes, books], options);
-  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  await clock.tick(1_500);
 
   assert.equal(removal.signal.aborted, false);
 });
@@ -290,17 +292,18 @@ test('a selection that cannot be read stops the import with its error and leaves
   assert.match(reason.message, /no such table: selections/);
 });
 
-test('a disposed removal checks no more', async () => {
+test('a disposed removal checks no more', async (t) => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   using store = new Settings(scratch.path);
   store.select([notes], options);
-  const removal = store.removal(notes, globalThis);
+  await using clock = new TestClock(t, 0);
+  const removal = store.removal(notes, clock);
 
   removal[Symbol.dispose]();
   store.select([], options);
-  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  await clock.tick(1_500);
 
   assert.equal(removal.signal.aborted, false);
 });

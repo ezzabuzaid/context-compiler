@@ -100,7 +100,9 @@ async function signedInMac() {
       value,
       days: 300,
     })),
-    new Date(),
+    // The connector checks the expiry against the real clock, so the cookies
+    // are of a year that clock does not reach.
+    new Date('2999-01-01T00:00:00Z'),
   );
   return mac;
 }
