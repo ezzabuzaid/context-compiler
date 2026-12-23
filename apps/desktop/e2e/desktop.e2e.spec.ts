@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -41,7 +42,7 @@ type App = {
   readonly page: Page;
   readonly main: ElectronApplication;
   // A second launch, as the user's, that ends once it handed off.
-  launchAgain(): Promise<void>;
+  readonly launchAgain: () => Promise<void>;
 };
 
 // Runs body against the app started in its own HOME and profile, so it never
@@ -65,7 +66,9 @@ async function withApp(
   };
   await using main = await _electron.launch({ executablePath, args, env });
   let stderr = '';
-  main.process().stderr?.on('data', (chunk) => (stderr += String(chunk)));
+  main.process().stderr?.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
   const pid = await main.evaluate(() => process.pid);
   const kill = () => {
     try {
@@ -175,9 +178,9 @@ describe('the desktop app', { concurrency: true }, () => {
       requests.push(String(request.url));
       response.end();
     });
-    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-    const address = server.address();
-    assert.ok(address !== null && typeof address === 'object');
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = z.object({ port: z.number() }).parse(server.address());
     await withApp(t, home.path, async ({ page, main, pid }) => {
       // Act
       const response = await page.reload();
@@ -237,7 +240,7 @@ describe('the desktop app', { concurrency: true }, () => {
             (response) => `status ${response.status}`,
             (error: unknown) => String(error),
           ),
-        `http://127.0.0.1:${address.port}/probe`,
+        `http://127.0.0.1:${port}/probe`,
       );
       const traversal = await main.evaluate(async ({ net }) => {
         const response = await net.fetch(

@@ -2,7 +2,13 @@ import nx from '@nx/eslint-plugin';
 import zukhruf from '@zukhruf/eslint';
 import modernNode from '@zukhruf/eslint/modern-node';
 import island, { manifest, moduleBoundaries } from '@zukhruf/eslint/nx';
+import react from '@zukhruf/eslint/react';
+import shadcnStrict from '@zukhruf/eslint/shadcn-strict';
+import tailwind from '@zukhruf/eslint/tailwind';
+import nodeTest from 'eslint-node-test';
+import regexp from 'eslint-plugin-regexp';
 import { defineConfig } from 'eslint/config';
+import tseslint from 'typescript-eslint';
 
 // Every child process starts through @zukhruf/process, so it ends with its
 // parent (process ADR 0004), runs with the environment it is given (ADR 0003)
@@ -17,6 +23,20 @@ const childProcessImports = (message) =>
 
 const electronExecPath =
   'In Electron, process.execPath is the app: a child started from it opens the app again, a fork bomb once the RunAsNode fuse is off. Start the CLI with Command of @zukhruf/process.';
+
+// The preset without ban-ts-comment, which zukhruf's base sets with no options.
+// ESLint keeps an earlier block's options, so the preset's would stay, and
+// lint:overrides reports every option that differs from zukhruf's.
+const strictTypeChecked = tseslint.configs.strictTypeChecked.map(
+  ({ rules = {}, ...config }) => ({
+    ...config,
+    rules: Object.fromEntries(
+      Object.entries(rules).filter(
+        ([name]) => name !== '@typescript-eslint/ban-ts-comment',
+      ),
+    ),
+  }),
+);
 
 export default defineConfig(
   nx.configs['flat/base'],
@@ -33,6 +53,13 @@ export default defineConfig(
       // private or name a repository.
       'packages/connectors/manifest/src/fixtures',
     ],
+  },
+  // The strictest checks start with one project, because the rest of the
+  // repository still has findings. These presets come before zukhruf's configs,
+  // which then set their own options for the rules that both configure.
+  {
+    files: ['apps/desktop/**/*.{ts,tsx}'],
+    extends: [strictTypeChecked, regexp.configs.recommended],
   },
   {
     plugins: { zukhruf, island, manifest },
@@ -159,6 +186,60 @@ export default defineConfig(
   {
     files: ['apps/desktop/src/renderer/**/*.{ts,tsx}'],
     plugins: { zukhruf },
-    extends: ['zukhruf/shadcn'],
+    // The strict rules keep a look the kit lacks out of className, and the
+    // Tailwind rules keep a class that breaks right-to-left or is deprecated
+    // out of the page.
+    extends: ['zukhruf/shadcn', react, shadcnStrict, tailwind],
+  },
+  // After zukhruf's configs, because base turns the first two rules off. An
+  // agent silences the compiler with `any` and `!`, and reads a missing value
+  // as a false one; each of these rules makes it handle the real type instead.
+  {
+    files: ['apps/desktop/**/*.{ts,tsx}'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-non-null-assertion': 'error',
+      // An async function without an await keeps a synchronous throw a rejection.
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/no-confusing-void-expression': [
+        'error',
+        { ignoreArrowShorthand: true },
+      ],
+      // An option left out falls back to the rule's own default, which allows
+      // it, so the strict preset's refusals are repeated beside allowNumber.
+      '@typescript-eslint/restrict-template-expressions': [
+        'error',
+        {
+          allowAny: false,
+          allowBoolean: false,
+          allowNever: false,
+          allowNullish: false,
+          allowNumber: true,
+          allowRegExp: false,
+        },
+      ],
+      '@typescript-eslint/strict-void-return': 'error',
+      '@typescript-eslint/strict-boolean-expressions': [
+        'error',
+        { allowNullableBoolean: true },
+      ],
+      '@typescript-eslint/require-array-sort-compare': 'error',
+      '@typescript-eslint/prefer-nullish-coalescing': 'error',
+      '@typescript-eslint/prefer-optional-chain': 'error',
+    },
+  },
+  // The isolation test in e2e calls eval to prove that the page refuses it.
+  {
+    files: ['apps/desktop/**/*.{ts,tsx}'],
+    ignores: ['apps/desktop/e2e/**'],
+    rules: { 'no-eval': 'error' },
+  },
+  // A test can pass without checking anything, such as one with an assertion in
+  // a branch that never runs.
+  {
+    files: ['apps/desktop/**/*.{test,spec}.ts'],
+    extends: [nodeTest.configs.recommended],
+    // The repository's tests assert with node:assert, not with t.assert.
+    rules: { 'node-test/prefer-test-context-assert': 'off' },
   },
 );

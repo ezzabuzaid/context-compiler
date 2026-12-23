@@ -36,7 +36,7 @@ export type ConnectorStatus = DisabledConnector | EnabledConnector;
 
 export interface DesktopApi {
   // context-compiler status --json
-  status(): Promise<readonly ConnectorStatus[]>;
+  readonly status: () => Promise<readonly ConnectorStatus[]>;
 }
 
 declare global {

@@ -38,10 +38,11 @@ if (!app.commandLine.hasSwitch('user-data-dir'))
     ),
   );
 
-// Read only in development: a packaged app never loads a page from a server.
-const devServer = app.isPackaged
-  ? undefined
-  : process.env.ELECTRON_RENDERER_URL || undefined;
+// Read only in development: a packaged app never loads a page from a server. An
+// empty variable names no server.
+const { ELECTRON_RENDERER_URL: rendererUrl } = process.env;
+const devServer =
+  app.isPackaged || rendererUrl === '' ? undefined : rendererUrl;
 const devOrigin =
   devServer === undefined ? undefined : new URL(devServer).origin;
 // The origins the page may load from and call main from.
