@@ -8,7 +8,7 @@ import { UnavailableError, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { z } from 'zod';
 
-import { type ConfiguredCopy, DerivedDataset } from '@eltjs/elt';
+import { type ConnectionCopy, DerivedDataset } from '@eltjs/elt';
 import {
   SQLiteDestination,
   type SQLiteTable,
@@ -98,7 +98,7 @@ export class Reports extends DerivedDataset<SQLiteTable> {
     copies,
     signal,
   }: {
-    readonly copies: readonly ConfiguredCopy<SQLiteTable>[];
+    readonly copies: readonly ConnectionCopy<SQLiteTable>[];
     readonly signal?: AbortSignal;
   }) {
     const sources = new Map(
@@ -223,7 +223,7 @@ export class Reports extends DerivedDataset<SQLiteTable> {
 
 // The article pages that the copies loaded; list pages and pages without a
 // title are not reports.
-function articles(copies: readonly ConfiguredCopy<SQLiteTable>[]) {
+function articles(copies: readonly ConnectionCopy<SQLiteTable>[]) {
   return copies.flatMap(
     ({
       connection: { destination },

@@ -121,11 +121,7 @@ async function windowsOnScreen(
 // How the app ended, as launchd, which started it for LaunchServices and
 // reaps it, records it, such as "exited due to SIGTERM | sent by
 // Electron[123], ran for 4000ms".
-async function launchdEnd(
-  pid: number,
-  since: Date,
-  signal: AbortSignal,
-): Promise<string> {
+async function launchdEnd(pid: number, signal: AbortSignal): Promise<string> {
   const entry = z.object({ eventMessage: z.string() });
   return poll(
     async () => {
@@ -133,8 +129,8 @@ async function launchdEnd(
         '/usr/bin/log',
         [
           'show',
-          '--start',
-          since.toLocaleString('sv'),
+          '--last',
+          '1m',
           '--style',
           'ndjson',
           '--predicate',
@@ -464,7 +460,6 @@ await new Promise(() => setInterval(() => {}, 60_000));
     await withApp(t, home.path, async ({ page, pid }) => {
       const cliPid = Number(await appears('pid'));
       const onScreen = await windowsOnScreen(pid, t.signal);
-      const since = new Date();
 
       // Act: a shell's or launchd's stop, while the CLI runs, and a call that
       // the page starts during the drain.
@@ -478,7 +473,7 @@ await new Promise(() => setInterval(() => {}, 60_000));
           ),
         )
         .catch((error: unknown) => String(error));
-      const end = await launchdEnd(pid, since, t.signal);
+      const end = await launchdEnd(pid, t.signal);
 
       // Assert
       assert.equal(onScreen, 0);

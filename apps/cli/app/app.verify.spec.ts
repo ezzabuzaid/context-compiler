@@ -124,19 +124,15 @@ async function windowsOnScreen(pid: number): Promise<number> {
 // How the app ended, as launchd, which started it for LaunchServices and
 // reaps it, records it, such as "exited due to SIGTERM | sent by Context
 // Compiler[123], ran for 4000ms".
-async function launchdEnd(
-  pid: number,
-  since: Date,
-  signal: AbortSignal,
-): Promise<string> {
+async function launchdEnd(pid: number, signal: AbortSignal): Promise<string> {
   const entry = z.object({ eventMessage: z.string() });
   return poll(
     async () =>
       (
         await run('/usr/bin/log', [
           'show',
-          '--start',
-          since.toLocaleString('sv'),
+          '--last',
+          '1m',
           '--style',
           'ndjson',
           '--predicate',
@@ -497,9 +493,8 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       await page.getByRole('listitem').first().waitFor();
       const listed = await page.getByRole('listitem').allTextContents();
       const onScreen = await windowsOnScreen(pid);
-      const since = new Date();
       process.kill(pid, 'SIGTERM');
-      const end = await launchdEnd(pid, since, t.signal);
+      const end = await launchdEnd(pid, t.signal);
 
       // Assert
       assert.equal(page.url(), 'cc-host://app/index.html');
