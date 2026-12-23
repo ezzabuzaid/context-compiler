@@ -14,10 +14,7 @@ import { type Page, chromium } from 'playwright';
 import { z } from 'zod';
 
 // The app that cli:verify-app builds first.
-const built = resolve(
-  import.meta.dirname,
-  '../dist/macos/Context Compiler.app',
-);
+const built = resolve(import.meta.dirname, '../out/macos/Context Compiler.app');
 // The PATH a Mac app gets from launchd, so the app finds nothing that only a
 // developer's shell has.
 const launchdPath = '/usr/bin:/bin:/usr/sbin:/sbin';

@@ -57,6 +57,10 @@ export class BackgroundWatch {
         }),
       ),
       KeepAlive: true,
+      // macOS gives a job 5 s to end, and then kills it. A stop records each
+      // pass in flight as cancelled, which took up to 7 s with Mail and
+      // Calendar; a killed one stays recorded as running.
+      ExitTimeOut: 30,
       StandardErrorPath: this.log,
     });
   }

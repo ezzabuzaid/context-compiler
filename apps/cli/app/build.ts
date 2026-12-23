@@ -47,7 +47,9 @@ async function run(
 const { identifier, team } = appBundle;
 
 const project = fileURLToPath(new URL('..', import.meta.url));
-const out = join(project, 'dist/macos');
+// Not in dist: cli:build's cached outputs are the scripts in it, and a restore
+// of them would write into the bundle (#9851).
+const out = join(project, 'out/macos');
 const bundle = join(out, 'bundle');
 const app = join(out, `${appBundle.name}.app`);
 const contents = join(app, 'Contents');

@@ -46,6 +46,8 @@ export default defineConfig(
     // Flat config never reads .gitignore, so build output is listed here.
     ignores: [
       '**/dist',
+      // cli:app builds the app bundle there.
+      'apps/cli/out',
       '**/out-tsc',
       // sdk-it generates it from apps/websets/openapi.ts.
       'packages/websets-client/src',
