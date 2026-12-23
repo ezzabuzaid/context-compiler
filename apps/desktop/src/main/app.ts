@@ -10,6 +10,7 @@ import {
   protocol,
   session,
 } from 'electron';
+import log from 'electron-log/node';
 import { z } from 'zod';
 
 import { Cli } from './cli.ts';
@@ -23,20 +24,6 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true },
   },
 ]);
-
-// An unpackaged app has a name and a profile of its own, so it runs beside the
-// installed Context Compiler instead of handing off to its single instance.
-// A --user-data-dir, as each test gives, wins. The packaged profile stays out
-// of the CLI's folders in Context Compiler.
-if (!app.isPackaged) app.setName('Context Compiler Development');
-if (!app.commandLine.hasSwitch('user-data-dir'))
-  app.setPath(
-    'userData',
-    join(
-      app.getPath('appData'),
-      app.isPackaged ? 'Context Compiler/Desktop' : app.getName(),
-    ),
-  );
 
 // Read only in development: a packaged app never loads a page from a server. An
 // empty variable names no server.
@@ -196,6 +183,14 @@ function openWindow(closed: () => void): BrowserWindow {
   webContents.on('will-navigate', leave);
   webContents.on('will-frame-navigate', leave);
   webContents.on('will-attach-webview', (event) => event.preventDefault());
+  webContents.on(
+    'console-message',
+    ({ level, message, sourceId, lineNumber }) => {
+      const line = `${message} (${sourceId}:${lineNumber})`;
+      if (level === 'error') log.error(line);
+      else if (level === 'warning') log.warn(line);
+    },
+  );
   window.on('closed', closed);
   void window.loadURL(devServer ?? `${hostOrigin}/index.html`);
   return window;

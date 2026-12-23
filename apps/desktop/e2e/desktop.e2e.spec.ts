@@ -391,6 +391,39 @@ describe('the desktop app', { concurrency: true }, () => {
     });
   });
 
+  test("a failed start is on stderr and in the profile's log, and the app exits 1", async (t) => {
+    // Arrange
+    await using home = await new TemporaryFiles().directory('cc-e2e-', {
+      parent: '/tmp',
+    });
+
+    // Act: the app ends before it is ready, so it shows no window, and the
+    // test starts Electron itself to read its exit code.
+    const { exitCode, stderr } = await new Command(
+      join(electronApp, 'Contents/MacOS/Electron'),
+      [appFolder, `--user-data-dir=${join(home.path, 'user-data')}`],
+      {
+        env: {
+          HOME: home.path,
+          PATH: launchdPath,
+          CONTEXT_COMPILER_CLI: 'not JSON',
+        },
+        clock: globalThis,
+      },
+    ).run({ signal: t.signal });
+    const log = await readFile(
+      join(home.path, 'user-data/logs/main.log'),
+      'utf8',
+    );
+
+    // Assert
+    const failure =
+      /Error: CONTEXT_COMPILER_CLI must name the CLI as a JSON argv array/;
+    assert.equal(exitCode, 1);
+    assert.match(stderr, failure);
+    assert.match(log, failure);
+  });
+
   test('SIGTERM stops the CLI, refuses new calls and then ends the app by the signal', async (t) => {
     // Arrange: a connector of the user that never finishes loading holds the
     // page's status call. It notes its pid and the SIGTERM of the CLI, which

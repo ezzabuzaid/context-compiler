@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
-import { describe, test } from 'node:test';
+import { type TestContext, describe, test } from 'node:test';
 
 import { extractFile, getRawHeader, listPackage } from '@electron/asar';
 import { FuseState, getCurrentFuseWire } from '@electron/fuses';
@@ -10,7 +10,7 @@ import { poll } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Command, type Completed, ExitError } from '@zukhruf/process';
 import { init, parse } from 'es-module-lexer';
-import { chromium } from 'playwright';
+import { type Page, chromium } from 'playwright';
 import { z } from 'zod';
 
 // The app that cli:verify-app builds first.
@@ -40,10 +40,10 @@ async function run(
 // a home folder beside it. An app inside the repository finds the
 // repository's node_modules, so a module that the app lacks would not fail,
 // and a binary started there finds the npm electron package.
-async function copyApp() {
+async function copyApp(files: Record<string, string> = {}) {
   const folder = await new TemporaryFiles().directory('cc-verify-', {
     parent: '/tmp',
-    files: { 'home/.keep': '' },
+    files: { 'home/.keep': '', ...files },
   });
   const app = join(folder.path, 'Context Compiler.app');
   await run('/usr/bin/ditto', ['--clone', built, app]);
@@ -152,6 +152,83 @@ async function launchdEnd(
         .at(0),
     { interval: 250, signal, clock: globalThis },
   );
+}
+
+type App = {
+  readonly pid: number;
+  readonly page: Page;
+};
+
+// Runs body against the copy, started with its own home and profile. The
+// shipped fuses turn Node.js's inspector off, so the test drives the page
+// through Chromium's debugging protocol. The app's own profile keeps it from
+// handing off to an installed Context Compiler. LaunchServices starts the copy
+// hidden (open -j), so it puts no window on screen and takes no focus, and it
+// is no child of the test: the test stops it by its pid.
+async function withApp(
+  t: TestContext,
+  copy: { readonly app: string; readonly home: string },
+  body: (app: App) => Promise<void>,
+): Promise<void> {
+  const stderr = join(copy.home, 'electron.log');
+  await run('/usr/bin/open', [
+    '-j',
+    '-n',
+    '-a',
+    copy.app,
+    '--stderr',
+    stderr,
+    '--env',
+    `HOME=${copy.home}`,
+    '--env',
+    `PATH=${launchdPath}`,
+    '--args',
+    '--remote-debugging-port=0',
+    `--user-data-dir=${join(copy.home, 'user-data')}`,
+  ]);
+  const endpoint = await poll(
+    async () =>
+      /DevTools listening on (\S+)/.exec((await written(stderr)) ?? '')?.[1],
+    { interval: 50, signal: t.signal, clock: globalThis },
+  );
+  await using browser = await chromium.connectOverCDP(endpoint);
+  const { processInfo } = await (
+    await browser.newBrowserCDPSession()
+  ).send('SystemInfo.getProcessInfo');
+  const pid = processInfo.find(({ type }) => type === 'browser')?.id;
+  assert.ok(pid !== undefined);
+  const kill = () => {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch (error) {
+      if (!isErrno(error, 'ESRCH')) throw error;
+    }
+  };
+  t.signal.addEventListener('abort', kill, { once: true });
+  try {
+    const [context] = browser.contexts();
+    assert.ok(context);
+    await body({
+      pid,
+      page: context.pages()[0] ?? (await context.waitForEvent('page')),
+    });
+  } catch (error) {
+    t.diagnostic(`The app's stderr:\n${await readFile(stderr, 'utf8')}`);
+    throw error;
+  } finally {
+    t.signal.removeEventListener('abort', kill);
+    kill();
+  }
+}
+
+// The text of a file that the app writes, or undefined before it exists.
+async function written(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if (isErrno(error, 'ENOENT')) return undefined;
+    throw error;
+  }
 }
 
 // Each test checks its own copy of the app with its own home.
@@ -415,57 +492,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       .array(z.object({ title: z.string() }))
       .parse(JSON.parse(stdout))
       .map(({ title }) => title);
-    // The shipped fuses turn Node.js's inspector off, so the test drives the
-    // page through Chromium's debugging protocol. The app's own profile keeps
-    // it from handing off to an installed Context Compiler. LaunchServices
-    // starts the copy hidden (open -j), so it puts no window on screen and
-    // takes no focus, and it is no child of the test: the test stops it by
-    // its pid and reads its end from launchd.
-    const stderr = join(copy.home, 'electron.log');
-    await run('/usr/bin/open', [
-      '-j',
-      '-n',
-      '-a',
-      copy.app,
-      '--stderr',
-      stderr,
-      ...Object.entries(env).flatMap(([key, value]) => [
-        '--env',
-        `${key}=${value}`,
-      ]),
-      '--args',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${join(copy.home, 'user-data')}`,
-    ]);
-    const endpoint = await poll(
-      async () =>
-        /DevTools listening on (\S+)/.exec(
-          await readFile(stderr, 'utf8').catch((error: unknown) => {
-            if (isErrno(error, 'ENOENT')) return '';
-            throw error;
-          }),
-        )?.[1],
-      { interval: 50, signal: t.signal, clock: globalThis },
-    );
-    await using browser = await chromium.connectOverCDP(endpoint);
-    const { processInfo } = await (
-      await browser.newBrowserCDPSession()
-    ).send('SystemInfo.getProcessInfo');
-    const pid = processInfo.find(({ type }) => type === 'browser')?.id;
-    assert.ok(pid !== undefined);
-    const kill = () => {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch (error) {
-        if (!isErrno(error, 'ESRCH')) throw error;
-      }
-    };
-    t.signal.addEventListener('abort', kill, { once: true });
-    try {
-      const [context] = browser.contexts();
-      assert.ok(context);
-      const page = context.pages()[0] ?? (await context.waitForEvent('page'));
-
+    await withApp(t, copy, async ({ pid, page }) => {
       // Act
       await page.getByRole('listitem').first().waitFor();
       const listed = await page.getByRole('listitem').allTextContents();
@@ -491,12 +518,54 @@ describe('Context Compiler.app', { concurrency: true }, () => {
           `^exited due to SIGTERM \\| sent by Context Compiler\\[${pid}\\]`,
         ),
       );
-    } catch (error) {
-      t.diagnostic(`The app's stderr:\n${await readFile(stderr, 'utf8')}`);
-      kill();
-      throw error;
-    } finally {
-      t.signal.removeEventListener('abort', kill);
-    }
+    });
+  });
+
+  test("a status call that the CLI fails is in the profile's log with the CLI's error", async (t) => {
+    // Arrange: the CLI's folder of imports is a file.
+    await using copy = await copyApp({
+      'home/Library/Application Support/Context Compiler/Imports':
+        'not a directory',
+    });
+    await withApp(t, copy, async ({ page }) => {
+      // Act: the page asks for the status as it opens.
+      await page.getByRole('alert').waitFor();
+      const log = await written(join(copy.home, 'user-data/logs/main.log'));
+
+      // Assert
+      assert.match(
+        log ?? '',
+        /\[error\] Error occurred in handler for 'status': ExitError: context-compiler status ended \(exit code 1\): [^]*EEXIST/,
+      );
+    });
+  });
+
+  test("the page's errors and warnings are in the profile's log, and its other messages are not", async (t) => {
+    // Arrange
+    await using copy = await copyApp();
+    await withApp(t, copy, async ({ page }) => {
+      // Act: the error comes last, so the log holds what came before it.
+      await page.evaluate(() => {
+        console.info('an info of the page');
+        console.warn('a warning of the page');
+        setTimeout(() => {
+          throw new Error('an error of the page');
+        });
+      });
+      const log = await poll(
+        async () => {
+          const text = await written(
+            join(copy.home, 'user-data/logs/main.log'),
+          );
+          return text?.includes('an error of the page') ? text : undefined;
+        },
+        { interval: 50, signal: t.signal, clock: globalThis },
+      );
+
+      // Assert
+      assert.match(log, /\[warn\]\s+a warning of the page/);
+      assert.match(log, /\[error\] .*an error of the page/);
+      assert.doesNotMatch(log, /an info of the page/);
+    });
   });
 });
