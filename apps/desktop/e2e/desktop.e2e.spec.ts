@@ -7,10 +7,9 @@ import { join, resolve } from 'node:path';
 import { type TestContext, describe, test } from 'node:test';
 
 import { poll } from '@zukhruf/async';
-import { TemporaryFiles } from '@zukhruf/fs';
+import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
-import type * as electron from 'electron';
-import { type Page, chromium } from 'playwright';
+import { type ElectronApplication, type Page, _electron } from 'playwright';
 import { z } from 'zod';
 
 // The built, unpackaged app, the Electron that runs it and the built CLI it
@@ -25,10 +24,6 @@ const cliEntry = resolve(import.meta.dirname, '../../cli/dist/main.js');
 // developer's shell has.
 const launchdPath = '/usr/bin:/bin:/usr/sbin:/sbin';
 
-function errorCode(error: unknown): unknown {
-  return Error.isError(error) && 'code' in error ? error.code : undefined;
-}
-
 async function command(
   file: string,
   args: readonly string[],
@@ -41,210 +36,63 @@ async function command(
   return stdout;
 }
 
-const reply = z.object({
-  id: z.number().optional(),
-  error: z.object({ message: z.string() }).optional(),
-  result: z
-    .object({
-      result: z.object({ value: z.unknown().optional() }).optional(),
-      exceptionDetails: z
-        .object({
-          text: z.string(),
-          exception: z
-            .object({ description: z.string().optional() })
-            .optional(),
-        })
-        .optional(),
-    })
-    .optional(),
-});
-
-// The main process over the Node.js inspector protocol, which the inspect
-// fuse of the npm Electron leaves on. A call runs in the main process with
-// Electron's modules, as Playwright's electron.evaluate does. Each call opens
-// its own session and closes it: a process that ends while a session is open
-// waits for the debugger to disconnect, so no session outlives a call.
-class Main {
-  readonly #url: string;
-
-  constructor(url: string) {
-    this.#url = url;
-  }
-
-  async send(method: string, params: object = {}): Promise<unknown> {
-    const socket = new WebSocket(this.#url);
-    try {
-      await new Promise((open, fail) => {
-        socket.addEventListener('open', open, { once: true });
-        socket.addEventListener('error', fail, { once: true });
-      });
-      const answered = Promise.withResolvers<unknown>();
-      socket.addEventListener('message', ({ data }) => {
-        const message = reply.parse(JSON.parse(String(data)));
-        if (message.id !== 1) return;
-        const failure =
-          message.error?.message ??
-          message.result?.exceptionDetails?.exception?.description ??
-          message.result?.exceptionDetails?.text;
-        if (failure === undefined)
-          answered.resolve(message.result?.result?.value);
-        else answered.reject(new Error(failure));
-      });
-      socket.addEventListener('close', () =>
-        answered.reject(new Error('The main process closed its inspector.')),
-      );
-      socket.send(JSON.stringify({ id: 1, method, params }));
-      return await answered.promise;
-    } finally {
-      socket.close();
-    }
-  }
-
-  async call<T, A>(
-    schema: z.ZodType<T>,
-    body: (modules: typeof electron, arg: A) => unknown,
-    arg: A,
-  ): Promise<T> {
-    return schema.parse(
-      await this.send('Runtime.evaluate', {
-        expression: `(${body.toString()})(require('electron'), ${JSON.stringify(arg)})`,
-        awaitPromise: true,
-        returnByValue: true,
-        includeCommandLineAPI: true,
-      }),
-    );
-  }
-}
-
 type App = {
   readonly pid: number;
   readonly page: Page;
-  readonly main: Main;
+  readonly main: ElectronApplication;
   // A second launch, as the user's, that ends once it handed off.
   launchAgain(): Promise<void>;
 };
 
 // Runs body against the app started in its own HOME and profile, so it never
 // meets the installed Context Compiler's single-instance lock or the user's
-// stores. LaunchServices starts it hidden (open -j), so no launch puts a
-// window on screen or takes the focus, and the app is no child of the test:
-// the test drives it over its inspector and its DevTools port, and stops it
-// by its pid. The test's deadline kills it, and a failure shows its stderr,
-// which a boot crash leaves as its only trace.
+// stores. hidden-electron.sh starts it, so no launch puts a window on screen or
+// takes the focus. The app is no child of the test: the test's deadline kills
+// it by its pid, and a failure shows its stderr.
 async function withApp(
   t: TestContext,
   home: string,
   body: (app: App) => Promise<void>,
 ): Promise<void> {
-  const env = Object.entries({
+  const executablePath = join(import.meta.dirname, 'hidden-electron.sh');
+  const args = [appFolder, `--user-data-dir=${join(home, 'user-data')}`];
+  const env = {
     HOME: home,
     PATH: launchdPath,
+    ELECTRON_APP: electronApp,
     ELECTRON_RENDERER_URL: '',
     CONTEXT_COMPILER_CLI: JSON.stringify([process.execPath, cliEntry]),
-  }).flatMap(([key, value]) => ['--env', `${key}=${value}`]);
-  const args = [appFolder, `--user-data-dir=${join(home, 'user-data')}`];
-  const stderr = join(home, 'electron.log');
-  const logged = (pattern: RegExp) =>
-    poll(
-      async () =>
-        pattern.exec(
-          await readFile(stderr, 'utf8').catch((error: unknown) => {
-            if (errorCode(error) === 'ENOENT') return '';
-            throw error;
-          }),
-        )?.[1],
-      { interval: 50, signal: t.signal, clock: globalThis },
-    );
-  await command(
-    '/usr/bin/open',
-    [
-      '-j',
-      '-n',
-      '-a',
-      electronApp,
-      '--stderr',
-      stderr,
-      ...env,
-      '--args',
-      ...args,
-      '--inspect=0',
-      '--remote-debugging-port=0',
-    ],
-    t.signal,
-  );
-  const main = new Main(await logged(/Debugger listening on (\S+)/));
-  // Electron waits for the inspector's client before it runs the main module.
-  await main.send('Runtime.runIfWaitingForDebugger');
-  const pid = await main.call(z.number(), () => process.pid, undefined);
+  };
+  await using main = await _electron.launch({ executablePath, args, env });
+  let stderr = '';
+  main.process().stderr?.on('data', (chunk) => (stderr += String(chunk)));
+  const pid = await main.evaluate(() => process.pid);
   const kill = () => {
     try {
       process.kill(pid, 'SIGKILL');
     } catch (error) {
-      if (errorCode(error) !== 'ESRCH') throw error;
+      if (!isErrno(error, 'ESRCH')) throw error;
     }
   };
   t.signal.addEventListener('abort', kill, { once: true });
   try {
-    await using browser = await chromium.connectOverCDP(
-      await logged(/DevTools listening on (\S+)/),
-    );
-    const [context] = browser.contexts();
-    assert.ok(context);
-    const page = context.pages()[0] ?? (await context.waitForEvent('page'));
     await body({
       pid,
-      page,
+      page: await main.firstWindow(),
       main,
       launchAgain: async () => {
-        await command(
-          '/usr/bin/open',
-          [
-            '-W',
-            '-j',
-            '-n',
-            '-a',
-            electronApp,
-            '--stderr',
-            join(home, 'second.log'),
-            ...env,
-            '--args',
-            ...args,
-          ],
-          t.signal,
-        );
+        await new Command(executablePath, args, {
+          env,
+          clock: globalThis,
+        }).run({ signal: t.signal });
       },
     });
   } catch (error) {
-    t.diagnostic(`Electron's stderr:\n${await readFile(stderr, 'utf8')}`);
+    t.diagnostic(`Electron's stderr:\n${stderr}`);
     throw error;
   } finally {
     t.signal.removeEventListener('abort', kill);
-    await stop(pid, t.signal);
   }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    if (errorCode(error) === 'ESRCH') return false;
-    throw error;
-  }
-}
-
-async function stop(pid: number, signal: AbortSignal): Promise<void> {
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch (error) {
-    if (errorCode(error) === 'ESRCH') return;
-    throw error;
-  }
-  await poll(async () => (alive(pid) ? undefined : true), {
-    interval: 50,
-    signal,
-    clock: globalThis,
-  });
 }
 
 // The windows of the app that are on screen, as the window server lists
@@ -323,18 +171,10 @@ describe('the desktop app', { concurrency: true }, () => {
       parent: '/tmp',
     });
     const requests: string[] = [];
-    await using server = Object.assign(
-      createServer((request, response) => {
-        requests.push(String(request.url));
-        response.end();
-      }),
-      {
-        async [Symbol.asyncDispose](this: ReturnType<typeof createServer>) {
-          this.closeAllConnections();
-          await new Promise((done) => this.close(done));
-        },
-      },
-    );
+    await using server = createServer((request, response) => {
+      requests.push(String(request.url));
+      response.end();
+    });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     const address = server.address();
     assert.ok(address !== null && typeof address === 'object');
@@ -391,8 +231,7 @@ describe('the desktop app', { concurrency: true }, () => {
           .state,
         requested: await Notification.requestPermission(),
       }));
-      const outside = await main.call(
-        z.string(),
+      const outside = await main.evaluate(
         async ({ session }, url) =>
           session.defaultSession.fetch(url).then(
             (response) => `status ${response.status}`,
@@ -400,20 +239,14 @@ describe('the desktop app', { concurrency: true }, () => {
           ),
         `http://127.0.0.1:${address.port}/probe`,
       );
-      const traversal = await main.call(
-        z.number(),
-        async ({ net }) => {
-          const response = await net.fetch(
-            'cc-host://app/%2e%2e%2fmain/main.mjs',
-          );
-          return response.status;
-        },
-        undefined,
-      );
-      const windows = await main.call(
-        z.number(),
+      const traversal = await main.evaluate(async ({ net }) => {
+        const response = await net.fetch(
+          'cc-host://app/%2e%2e%2fmain/main.mjs',
+        );
+        return response.status;
+      });
+      const windows = await main.evaluate(
         ({ BrowserWindow }) => BrowserWindow.getAllWindows().length,
-        undefined,
       );
       const onScreen = await windowsOnScreen(pid, t.signal);
 
@@ -465,52 +298,39 @@ describe('the desktop app', { concurrency: true }, () => {
       },
     });
     await withApp(t, home.path, async ({ page, main, pid, launchAgain }) => {
-      const state = z.object({ windows: z.number(), focused: z.boolean() });
-      const windowState = ({ BrowserWindow }: typeof electron) => {
-        const all = BrowserWindow.getAllWindows();
-        return {
-          windows: all.length,
-          focused: all.some((window) => window.isFocused()),
-        };
-      };
-
       // Act
       await page.getByRole('listitem').filter({ hasText: 'Photos' }).waitFor();
       const titles = await page.getByRole('listitem').allTextContents();
       const launched = {
         front: await frontPid(t.signal),
         onScreen: await windowsOnScreen(pid, t.signal),
-        window: await main.call(state, windowState, undefined),
+        window: await main.evaluate(({ BrowserWindow }) => {
+          const all = BrowserWindow.getAllWindows();
+          return {
+            windows: all.length,
+            focused: all.some((window) => window.isFocused()),
+          };
+        }),
       };
       await launchAgain();
       await poll(
         () =>
-          main.call(
-            z.literal(true).optional(),
-            ({ BrowserWindow }) => {
-              const [window] = BrowserWindow.getAllWindows();
-              return window?.isVisible() && window.isFocused()
-                ? true
-                : undefined;
-            },
-            undefined,
-          ),
+          main.evaluate(({ BrowserWindow }) => {
+            const [window] = BrowserWindow.getAllWindows();
+            return window?.isVisible() && window.isFocused() ? true : undefined;
+          }),
         { interval: 50, signal: t.signal, clock: globalThis },
       );
       // Forward only as long as the check takes: hiding gives the focus back.
-      const forward = await main.call(
-        state,
-        ({ app, BrowserWindow }) => {
-          const all = BrowserWindow.getAllWindows();
-          const found = {
-            windows: all.length,
-            focused: all.some((window) => window.isFocused()),
-          };
-          app.hide();
-          return found;
-        },
-        undefined,
-      );
+      const forward = await main.evaluate(({ app, BrowserWindow }) => {
+        const all = BrowserWindow.getAllWindows();
+        const found = {
+          windows: all.length,
+          focused: all.some((window) => window.isFocused()),
+        };
+        app.hide();
+        return found;
+      });
 
       // Assert
       assert.ok(titles.some((title) => title.startsWith('Photos')));
@@ -531,23 +351,19 @@ describe('the desktop app', { concurrency: true }, () => {
       // A load that main starts skips will-navigate. The session blocks it, and
       // the window commits Chromium's error page, whose main frame the preload
       // still gives the bridge.
-      await main.call(
-        z.undefined(),
-        async ({ BrowserWindow }) => {
-          const [window] = BrowserWindow.getAllWindows();
-          await window?.webContents
-            .loadURL('https://example.invalid/')
-            .catch((error: unknown) => {
-              if (!(
-                Error.isError(error) &&
-                'code' in error &&
-                error.code === 'ERR_BLOCKED_BY_CLIENT'
-              ))
-                throw error;
-            });
-        },
-        undefined,
-      );
+      await main.evaluate(async ({ BrowserWindow }) => {
+        const [window] = BrowserWindow.getAllWindows();
+        await window?.webContents
+          .loadURL('https://example.invalid/')
+          .catch((error: unknown) => {
+            if (!(
+              Error.isError(error) &&
+              'code' in error &&
+              error.code === 'ERR_BLOCKED_BY_CLIENT'
+            ))
+              throw error;
+          });
+      });
       // loadURL rejects at the block, before the error page commits. Only the
       // commit is awaited: waiting on the blocked navigation itself throws its
       // ERR_BLOCKED_BY_CLIENT whenever that event comes first.
@@ -599,7 +415,7 @@ await new Promise(() => setInterval(() => {}, 60_000));
       poll(
         () =>
           readFile(join(home.path, name), 'utf8').catch((error: unknown) => {
-            if (errorCode(error) === 'ENOENT') return undefined;
+            if (isErrno(error, 'ENOENT')) return undefined;
             throw error;
           }),
         { interval: 50, signal: t.signal, clock: globalThis },

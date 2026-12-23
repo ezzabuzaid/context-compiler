@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { FuseV1Options, FuseVersion, flipFuses } from '@electron/fuses';
 import { sign } from '@electron/osx-sign';
 import { packager } from '@electron/packager';
+import { isErrno } from '@zukhruf/fs';
 import { Command, type Completed, ExitError } from '@zukhruf/process';
 import { type BuildOptions, type Plugin, build, transform } from 'esbuild';
 
@@ -137,8 +138,7 @@ async function owner(file: string): Promise<Owner> {
     const manifest: unknown = await readFile(join(root, 'package.json'), 'utf8')
       .then((text) => JSON.parse(text))
       .catch((error: unknown) => {
-        if (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
-          return undefined;
+        if (isErrno(error, 'ENOENT')) return undefined;
         throw error;
       });
     if (

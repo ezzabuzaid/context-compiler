@@ -22,7 +22,6 @@ export default defineConfig({
       },
     },
     main: {
-      consumer: 'server',
       resolve: { noExternal: true },
       build: {
         outDir: 'dist/main',
@@ -36,7 +35,6 @@ export default defineConfig({
       },
     },
     preload: {
-      consumer: 'server',
       resolve: { noExternal: true },
       build: {
         outDir: 'dist/preload',
@@ -50,13 +48,6 @@ export default defineConfig({
       },
     },
   },
-  builder: {
-    async buildApp(builder) {
-      await Promise.all(
-        Object.values(builder.environments).map((environment) =>
-          builder.build(environment),
-        ),
-      );
-    },
-  },
+  // Turns on Vite's app build, which builds every environment.
+  builder: {},
 });

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { poll } from '@zukhruf/async';
-import { TemporaryFiles } from '@zukhruf/fs';
+import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 
 import { Settings } from '@workspace/settings';
 
@@ -132,12 +132,7 @@ await new Promise(() => setInterval(() => {}, 60_000));
       readFile(join(home.path, 'pid'), 'utf8').then(
         Number,
         (error: unknown) => {
-          if (
-            Error.isError(error) &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-            return undefined;
+          if (isErrno(error, 'ENOENT')) return undefined;
           throw error;
         },
       ),

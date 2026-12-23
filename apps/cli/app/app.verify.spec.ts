@@ -7,7 +7,7 @@ import { describe, test } from 'node:test';
 import { extractFile, getRawHeader, listPackage } from '@electron/asar';
 import { FuseState, getCurrentFuseWire } from '@electron/fuses';
 import { poll } from '@zukhruf/async';
-import { TemporaryFiles } from '@zukhruf/fs';
+import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Command, type Completed, ExitError } from '@zukhruf/process';
 import { init, parse } from 'es-module-lexer';
 import { chromium } from 'playwright';
@@ -105,8 +105,8 @@ async function designatedRequirement(path: string): Promise<string> {
   return found;
 }
 
-// The hidden launch, windowsOnScreen and launchdEnd are copies of
-// apps/desktop/e2e/desktop.e2e.spec.ts (apps/desktop/docs/copied-code.md).
+// The hidden launch, windowsOnScreen and launchdEnd are copies of the ones in
+// apps/desktop/e2e (apps/desktop/docs/copied-code.md).
 //
 // The windows of the app that are on screen, as the window server lists
 // them, without the menu bar's status item, which sits on a higher layer.
@@ -441,12 +441,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       async () =>
         /DevTools listening on (\S+)/.exec(
           await readFile(stderr, 'utf8').catch((error: unknown) => {
-            if (
-              Error.isError(error) &&
-              'code' in error &&
-              error.code === 'ENOENT'
-            )
-              return '';
+            if (isErrno(error, 'ENOENT')) return '';
             throw error;
           }),
         )?.[1],
@@ -462,12 +457,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       try {
         process.kill(pid, 'SIGKILL');
       } catch (error) {
-        if (!(
-          Error.isError(error) &&
-          'code' in error &&
-          error.code === 'ESRCH'
-        ))
-          throw error;
+        if (!isErrno(error, 'ESRCH')) throw error;
       }
     };
     t.signal.addEventListener('abort', kill, { once: true });
