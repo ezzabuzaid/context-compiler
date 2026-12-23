@@ -11,6 +11,9 @@ import { logFile } from './profile.ts';
 // terminal, which has its own report of each. electron-log/node, because
 // electron-log/main opens IPC channels of its own.
 log.transports.file.resolvePathFn = () => logFile;
+// The log needs a name for the app, and finds none for an unpackaged app that
+// LaunchServices starts.
+log.transports.file.setAppName(app.getName());
 log.transports.console.level = false;
 // A listener replaces Electron's report of a crash before the Shutdown of
 // app.ts, so development, whose terminal shows it, has none.

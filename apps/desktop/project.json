@@ -60,13 +60,19 @@
       },
       "configurations": {
         "hidden": {
-          "command": "set -o pipefail; ELECTRON_APP=\"$PWD/../../node_modules/electron/dist/Electron.app\" CONTEXT_COMPILER_CLI=\"[\\\"node\\\",\\\"$PWD/../cli/dist/main.js\\\"]\" scripts/hidden-electron.sh \"$PWD\" --user-data-dir=/tmp/context-compiler-hidden --remote-debugging-port=5738 2>&1 | tee -ai dev.log"
+          "command": "set -o pipefail; printf all-good > /tmp/context-compiler-hidden-state; ELECTRON_APP=\"$PWD/../../node_modules/electron/dist/Electron.app\" CONTEXT_COMPILER_CLI=\"[\\\"node\\\",\\\"$PWD/states/cli.ts\\\",\\\"--state-file\\\",\\\"/tmp/context-compiler-hidden-state\\\"]\" scripts/hidden-electron.sh \"$PWD\" --user-data-dir=/tmp/context-compiler-hidden --remote-debugging-port=5738 2>&1 | tee -ai dev.log"
         }
       }
     },
+    "state": {
+      "command": "node apps/desktop/e2e/show-state.ts /tmp/context-compiler-hidden-state http://127.0.0.1:5738"
+    },
     "e2e": {
       "dependsOn": ["build"],
-      "command": "node --test --test-timeout=180000 apps/desktop/e2e/desktop.e2e.spec.ts"
+      "command": "node --test --test-timeout=180000 apps/desktop/e2e/*.e2e.spec.ts"
+    },
+    "approve": {
+      "command": "cp apps/desktop/outputs/states/actual/{args.name}.png apps/desktop/e2e/baselines/darwin/"
     }
   }
 }

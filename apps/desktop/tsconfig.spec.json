@@ -9,7 +9,12 @@
     "jsx": "react-jsx",
     "lib": ["ESNext", "DOM", "DOM.Iterable"]
   },
-  "include": ["src/**/*.test.ts", "e2e/**/*.ts", "vite.config.ts"],
+  "include": [
+    "src/**/*.test.ts",
+    "e2e/**/*.ts",
+    "states/**/*.ts",
+    "vite.config.ts"
+  ],
   "references": [
     { "path": "./tsconfig.main.json" },
     { "path": "./tsconfig.renderer.json" }

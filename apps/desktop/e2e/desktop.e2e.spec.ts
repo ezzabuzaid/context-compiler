@@ -345,7 +345,7 @@ describe('the desktop app', { concurrency: true }, () => {
     });
   });
 
-  test('the bridge refuses a page of another origin', async (t) => {
+  test('the bridge refuses a page of another origin, and the log says so', async (t) => {
     // Arrange
     await using home = await new TemporaryFiles().directory('cc-e2e-', {
       parent: '/tmp',
@@ -384,9 +384,14 @@ describe('the desktop app', { concurrency: true }, () => {
         ),
       );
       const onScreen = await windowsOnScreen(pid, t.signal);
+      const log = await readFile(
+        join(home.path, 'user-data/logs/main.log'),
+        'utf8',
+      );
 
       // Assert
       assert.match(call, /status refused a call from null\./);
+      assert.match(log, /status refused a call from null\./);
       assert.equal(onScreen, 0);
     });
   });

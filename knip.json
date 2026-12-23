@@ -2,7 +2,7 @@
   "$schema": "./node_modules/knip/schema.json",
   "workspaces": {
     "apps/desktop": {
-      "entry": ["src/**/*.test.ts"]
+      "entry": ["src/**/*.test.ts", "states/cli.ts"]
     }
   }
 }
