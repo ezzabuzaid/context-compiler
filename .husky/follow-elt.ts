@@ -1,10 +1,11 @@
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { type Push, Step, type Tree } from '@zukhruf/git-hooks';
-import { Command } from '@zukhruf/process';
+import { isErrno } from '@zukhruf/fs';
+import type { Tree } from '@zukhruf/git-hooks';
 
-const LOCKFILE = 'package-lock.json';
+import { CheckoutBump, LOCKFILE } from './checkout-bump.ts';
+
 const COMMITTED = 'chore(deps): @zukhruf follows elt to';
 
 // A @zukhruf package that a lockfile installs: at the root of node_modules,
@@ -53,67 +54,15 @@ interface Pinning {
 // installs. The @eltjs packages are workspaces linked from ../elt, and Node
 // resolves their imports from ../elt/node_modules, so when the two installs
 // differ, two copies of a @zukhruf class with #private fields meet and the
-// build breaks (#7030). NewestRelease cannot keep this repo level: it bumps
-// in a snapshot, where the ../elt links do not resolve, so it skips this
-// repo (#7024). This step bumps in the checkout itself, which sees ../elt.
-// A push that sends no commit counts as a push of HEAD's branch when that
-// branch is level with its remote-tracking ref, so an up-to-date push
-// follows elt too. When the pushed commit installs an older @zukhruf than
-// elt, the step moves each pin to elt's version, runs npm install, commits
-// the manifests and the lockfile as a commit of their own, and stops the
-// push one time, as NewestRelease does.
-export class FollowElt extends Step<Push> {
+// build breaks (#7030). When the pushed commit installs an older @zukhruf than
+// elt, the step moves each pin to elt's version, installs and commits.
+export class FollowElt extends CheckoutBump {
   readonly name = 'elt';
-  readonly #root: string;
 
-  constructor({ root }: { readonly root: string }) {
-    super();
-    this.#root = root;
-  }
-
-  async run(push: Push) {
-    const branch = await push.checkedOut();
-    if (branch === undefined) return this.skip('skipped: HEAD is on no branch');
-    const branchName = branch.ref.replace(/^refs\/heads\//, '');
-    // An up-to-date `git push` gives the hook no line, and the pushes after
-    // elt moves its @zukhruf often send nothing new (#9020). The rule and its
-    // messages are NewestRelease's (zukhruf ADR 0007, #8381).
-    if (push.updates.length === 0) {
-      if (push.remote.name === push.remote.url)
-        return this.skip(
-          `skipped: the push sends no commit and names a URL, not a remote, so there is no remote-tracking ref of ${branchName}`,
-        );
-      const upstream = `${push.remote.name}/${branchName}`;
-      const distance = await push.distanceFromUpstream(branch);
-      if (distance === undefined)
-        return this.skip(
-          `skipped: the push sends no commit, and there is no ${upstream} to compare ${branchName} with`,
-        );
-      const commits = (count: number) =>
-        `${count} ${count === 1 ? 'commit' : 'commits'}`;
-      const sides = [
-        ...(distance.ahead > 0 ? [`${commits(distance.ahead)} ahead of`] : []),
-        ...(distance.behind > 0 ? [`${commits(distance.behind)} behind`] : []),
-      ];
-      if (sides.length > 0)
-        return this.skip(
-          `skipped: the push sends no commit, and ${branchName} is ${sides.join(' and ')} ${upstream}`,
-        );
-    } else if (
-      !push.updates.some(
-        (update) =>
-          update.kind !== 'delete' &&
-          update.localRef === branch.ref &&
-          update.head === branch.sha,
-      )
-    )
-      return this.skip(
-        `skipped: the push does not send ${branchName} at HEAD (${branch.sha.slice(0, 7)})`,
-      );
-    const tree = await push.tree(branch.sha);
+  protected async bump(tree: Tree, branch: string) {
     const lockfile = await tree.read(LOCKFILE);
     if (lockfile === undefined)
-      return this.skip(`skipped: ${branchName} has no ${LOCKFILE}`);
+      return this.skip(`skipped: ${branch} has no ${LOCKFILE}`);
     const ours = topLevel(lockfile);
     const elt = await this.#eltVersions([...ours.keys()]);
     if (elt === undefined)
@@ -158,12 +107,12 @@ export class FollowElt extends Step<Push> {
   // ../elt has no node_modules/@zukhruf. A name that elt does not install is
   // left out.
   async #eltVersions(names: readonly string[]) {
-    const folder = join(this.#root, '..', 'elt', 'node_modules', '@zukhruf');
+    const folder = join(this.root, '..', 'elt', 'node_modules', '@zukhruf');
     let installed: Set<string>;
     try {
       installed = new Set(await readdir(folder));
     } catch (error) {
-      if (isMissing(error)) return undefined;
+      if (isErrno(error, 'ENOENT')) return undefined;
       throw error;
     }
     const found = new Map<string, string>();
@@ -191,12 +140,12 @@ export class FollowElt extends Step<Push> {
   ) {
     const pinning = await pinnings(tree, target);
     const paths = [...pinning.map(({ path }) => path), LOCKFILE];
-    const status = await this.#git(['status', '--porcelain', '--', ...paths]);
-    if (status !== '')
+    const uncommitted = await this.uncommitted(paths);
+    if (uncommitted.length > 0)
       return this.fail(
         [
           `@zukhruf is behind ${target}, the version ../elt installs, but these files have changes that are not committed, so nothing moved:`,
-          ...status.split('\n').map((line) => `  ${line}`),
+          ...uncommitted.map((line) => `  ${line}`),
           'when their owner commits them, push again',
         ].join('\n'),
       );
@@ -211,25 +160,21 @@ export class FollowElt extends Step<Push> {
       );
     const moved = pinning.filter(({ text, movedText }) => text !== movedText);
     for (const { path, movedText } of moved)
-      await writeFile(join(this.#root, path), movedText);
-    const install = await run(
-      'npm',
-      [
-        'install',
-        '--no-audit',
-        '--no-fund',
-        ...(later.kind === 'newer'
-          ? [`--before=${new Date(later.first - 1).toISOString()}`]
-          : []),
-      ],
-      this.#root,
-    );
+      await writeFile(join(this.root, path), movedText);
+    const install = await this.command('npm', [
+      'install',
+      '--no-audit',
+      '--no-fund',
+      ...(later.kind === 'newer'
+        ? [`--before=${new Date(later.first - 1).toISOString()}`]
+        : []),
+    ]);
     if (install.exitCode !== 0) {
       // npm writes no lockfile when it fails, so the manifests go back to
       // the commit and the checkout is as it was.
       for (const { path, text } of moved)
-        await writeFile(join(this.#root, path), text);
-      await writeFile(join(this.#root, LOCKFILE), lockfile);
+        await writeFile(join(this.root, path), text);
+      await writeFile(join(this.root, LOCKFILE), lockfile);
       return this.fail(
         `npm install failed while @zukhruf moved to ${target}, so nothing moved:\n${install.stderr.trim()}`,
       );
@@ -237,8 +182,7 @@ export class FollowElt extends Step<Push> {
     const changed = [...moved.map(({ path }) => path), LOCKFILE];
     const before = topLevel(lockfile);
     const stale = Object.entries(
-      parseLockfile(await readFile(join(this.#root, LOCKFILE), 'utf8'))
-        .packages,
+      parseLockfile(await readFile(join(this.root, LOCKFILE), 'utf8')).packages,
     ).filter(([path, { version }]) => {
       const name = ANY_LEVEL.exec(path)?.groups?.['name'];
       return (
@@ -256,28 +200,11 @@ export class FollowElt extends Step<Push> {
           `these files changed and are not committed: ${changed.join(', ')}`,
         ].join('\n'),
       );
-    const commit = await run(
-      'git',
-      [
-        'commit',
-        '--quiet',
-        '--message',
-        `${COMMITTED} ${target}`,
-        '--',
-        ...changed,
-      ],
-      this.#root,
+    return this.commit(
+      { name: '@zukhruf', version: target },
+      `${COMMITTED} ${target}`,
+      changed,
     );
-    if (commit.exitCode !== 0)
-      return this.fail(
-        [
-          `git commit failed after @zukhruf moved to ${target}:`,
-          `${commit.stdout}${commit.stderr}`.trim(),
-          `these files changed and are not committed: ${changed.join(', ')}`,
-        ].join('\n'),
-      );
-    const sha = await this.#git(['rev-parse', '--short', 'HEAD']);
-    return this.fail(`moved @zukhruf to ${target} in ${sha}; push again`);
   }
 
   // The first publish time, in ms, of a release after `target` of any of
@@ -293,7 +220,7 @@ export class FollowElt extends Step<Push> {
     const views = await Promise.all(
       names.map(async (name) => ({
         name,
-        view: await run('npm', ['view', name, 'time', '--json'], this.#root),
+        view: await this.command('npm', ['view', name, 'time', '--json']),
       })),
     );
     const published: number[] = [];
@@ -314,14 +241,6 @@ export class FollowElt extends Step<Push> {
     return published.length === 0
       ? { kind: 'none' }
       : { kind: 'newer', first: Math.min(...published) };
-  }
-
-  // Runs git in the checkout, and gives its output without the last newline.
-  async #git(args: readonly string[]) {
-    const result = await run('git', args, this.#root);
-    if (result.exitCode !== 0)
-      throw new Error(`git ${args.join(' ')} failed: ${result.stderr.trim()}`);
-    return result.stdout.trimEnd();
   }
 }
 
@@ -383,18 +302,4 @@ function movedPins(text: string, target: string) {
   const indent = /^\{\r?\n(?<indent>[ \t]+)/.exec(text)?.groups?.['indent'];
   const newline = text.endsWith('\n') ? '\n' : '';
   return `${JSON.stringify(manifest, null, indent ?? 2)}${newline}`;
-}
-
-function isMissing(error: unknown) {
-  return Error.isError(error) && 'code' in error && error.code === 'ENOENT';
-}
-
-// Runs a command in `cwd`, and gives its end and output. An end other than
-// exit code 0 is a result; a command that cannot start throws.
-function run(command: string, args: readonly string[], cwd: string) {
-  return new Command(command, args, {
-    cwd,
-    env: process.env,
-    clock: globalThis,
-  }).run();
 }

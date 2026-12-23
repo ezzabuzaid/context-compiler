@@ -10,6 +10,7 @@ import { prePush } from '@zukhruf/git-hooks/testing';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { FollowElt } from './follow-elt.ts';
+import { NewestElectron } from './newest-electron.ts';
 
 const absent = '0'.repeat(40);
 
@@ -97,7 +98,11 @@ async function commitAll(root: string) {
   await git(root, 'commit', '--quiet', '--message', 'initial');
 }
 
-function push(root: string, input: string) {
+function push(
+  root: string,
+  input: string,
+  step: FollowElt | NewestElectron = new FollowElt({ root }),
+) {
   return prePush(
     {
       root,
@@ -105,7 +110,7 @@ function push(root: string, input: string) {
       remote: { name: 'origin', url: join(root, '..', 'remote.git') },
       input,
     },
-    [new FollowElt({ root })],
+    [step],
   );
 }
 
@@ -114,8 +119,8 @@ function sendingMain(head: string) {
 }
 
 // npm cannot install a version that no registry serves, and the public
-// registry cannot serve made-up @zukhruf releases, so the bump test runs npm
-// against this stand-in: an HTTP registry that serves the packuments and the
+// registry cannot serve made-up releases, so the bump tests run npm against
+// this stand-in: an HTTP registry that serves the packuments and the
 // tarballs (made by npm pack) of the versions the test publishes, each with
 // the time it was published, as npm's `time` field gives it.
 async function registry(folder: string) {
@@ -144,7 +149,9 @@ async function registry(folder: string) {
       response.end(
         JSON.stringify({
           name: path,
-          'dist-tags': { latest: [...versions.keys()].at(-1) },
+          'dist-tags': {
+            latest: [...versions.keys()].findLast((key) => !key.includes('-')),
+          },
           versions: Object.fromEntries(
             [...versions].map(([version, { manifest }]) => [version, manifest]),
           ),
@@ -170,13 +177,22 @@ async function registry(folder: string) {
   const url = `http://127.0.0.1:${address.port}/`;
   return {
     url,
-    async publish(name: string, version: string) {
+    async publish(
+      name: string,
+      version: string,
+      {
+        fields = {},
+        files = {},
+      }: {
+        readonly fields?: object;
+        readonly files?: Readonly<Record<string, string>>;
+      } = {},
+    ) {
       const source = join(folder, 'packages', name, version);
-      await write(join(source, 'package.json'), {
-        name,
-        version,
-        license: 'MIT',
-      });
+      const manifest = { name, version, license: 'MIT', ...fields };
+      await write(join(source, 'package.json'), manifest);
+      for (const [path, text] of Object.entries(files))
+        await write(join(source, path), text);
       // npm 12 prints the pack of each package under its name.
       const packed: Record<
         string,
@@ -197,8 +213,7 @@ async function registry(folder: string) {
         name,
         (packuments.get(name) ?? new Map()).set(version, {
           manifest: {
-            name,
-            version,
+            ...manifest,
             dist: { tarball: `${url}${file}`, shasum, integrity },
           },
           published: new Date().toISOString(),
@@ -546,4 +561,195 @@ test('the step installs the version of elt, not a newer release that the registr
     ],
     ['0.8.2', '0.8.2'],
   );
+});
+
+// A repo whose apps/desktop pins electron 45.0.0, installed from `npm` and
+// committed on main. Its nx is a stand-in, because the real one would need
+// this whole workspace: it writes its arguments and the electron it finds
+// installed to checked.log, and fails on an electron whose manifest says that
+// it breaks the app.
+async function desktopApp(
+  folder: string,
+  npm: Awaited<ReturnType<typeof registry>>,
+) {
+  await npm.publish('electron', '45.0.0');
+  await npm.publish('nx', '1.0.0', {
+    fields: { bin: { nx: 'nx.js' } },
+    files: {
+      'nx.js': `#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require('node:fs');
+const electron = JSON.parse(readFileSync('node_modules/electron/package.json', 'utf8'));
+appendFileSync('checked.log', process.argv.slice(2).join(' ') + ' on ' + electron.version + '\\n');
+if (electron.breaksTheApp) {
+  console.error('desktop:e2e failed');
+  process.exit(1);
+}
+`,
+    },
+  });
+  const root = join(folder, 'cc');
+  await write(join(root, 'package.json'), {
+    name: 'cc',
+    private: true,
+    workspaces: ['apps/*'],
+    devDependencies: { nx: '1.0.0' },
+  });
+  await write(join(root, 'apps', 'desktop', 'package.json'), {
+    name: '@workspace/desktop',
+    version: '0.0.0',
+    dependencies: { electron: '45.0.0' },
+  });
+  await write(
+    join(root, '.npmrc'),
+    `registry=${npm.url}\ncache=${join(folder, 'npm-cache')}\nupdate-notifier=false\nfetch-retries=0\n`,
+  );
+  await write(join(root, '.gitignore'), 'node_modules\nchecked.log\n');
+  await run('npm', ['install', '--no-audit', '--no-fund'], root);
+  await commitAll(root);
+  return { root, head: await git(root, 'rev-parse', 'HEAD') };
+}
+
+async function installedElectron(root: string): Promise<string> {
+  return JSON.parse(
+    await readFile(join(root, 'node_modules/electron/package.json'), 'utf8'),
+  ).version;
+}
+
+test('a newer stable electron moves the pin and the lockfile, is checked on the app, and stops the push once', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('electron-');
+  await using npm = await registry(folder.path);
+  const { root, head } = await desktopApp(folder.path, npm);
+  await npm.publish('electron', '46.0.0');
+  const step = new NewestElectron({ root });
+
+  // Act
+  const [outcome] = await push(root, sendingMain(head), step);
+
+  // Assert
+  const moved = await git(root, 'rev-parse', 'HEAD');
+  assert.deepEqual(outcome, {
+    kind: 'fail',
+    message: `moved electron to 46.0.0 in ${moved.slice(0, 7)}; push again`,
+  });
+  assert.equal(
+    await readFile(join(root, 'checked.log'), 'utf8'),
+    'run-many --targets=test,e2e,typecheck --projects=desktop on 46.0.0\n',
+  );
+  assert.equal(
+    await git(root, 'log', '-1', '--format=%s'),
+    'chore(deps, desktop): electron moves to 46.0.0',
+  );
+  assert.deepEqual(
+    (await git(root, 'show', '--name-only', '--format=', 'HEAD')).split('\n'),
+    ['apps/desktop/package.json', 'package-lock.json'],
+  );
+  assert.equal(await git(root, 'status', '--porcelain'), '');
+  assert.equal(
+    JSON.parse(await git(root, 'show', 'HEAD:apps/desktop/package.json'))
+      .dependencies.electron,
+    '46.0.0',
+  );
+  assert.deepEqual(await push(root, sendingMain(moved), step), [
+    { kind: 'pass', message: 'electron is at 46.0.0' },
+  ]);
+});
+
+test('an electron that breaks the app is undone and named, and the push goes on', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('electron-');
+  await using npm = await registry(folder.path);
+  const { root, head } = await desktopApp(folder.path, npm);
+  await npm.publish('electron', '46.0.0', { fields: { breaksTheApp: true } });
+
+  // Act
+  const [outcome] = await push(
+    root,
+    sendingMain(head),
+    new NewestElectron({ root }),
+  );
+
+  // Assert
+  assert.equal(outcome?.kind, 'skip');
+  assert.match(
+    outcome.message,
+    /stays on electron 45\.0\.0, because 46\.0\.0 fails/,
+  );
+  assert.match(outcome.message, /desktop:e2e failed/);
+  assert.equal(await git(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(await git(root, 'status', '--porcelain'), '');
+  assert.equal(await installedElectron(root), '45.0.0');
+});
+
+test('a prerelease of electron moves nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('electron-');
+  await using npm = await registry(folder.path);
+  const { root, head } = await desktopApp(folder.path, npm);
+  await npm.publish('electron', '46.0.0-beta.1');
+
+  // Act
+  const outcomes = await push(
+    root,
+    sendingMain(head),
+    new NewestElectron({ root }),
+  );
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    { kind: 'pass', message: 'electron is at 45.0.0' },
+  ]);
+  assert.equal(await git(root, 'rev-parse', 'HEAD'), head);
+});
+
+test('a newer electron waits, and touches no file, while a peer edits the manifest it would move', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('electron-');
+  await using npm = await registry(folder.path);
+  const { root, head } = await desktopApp(folder.path, npm);
+  await npm.publish('electron', '46.0.0');
+  const manifest = join(root, 'apps', 'desktop', 'package.json');
+  const edited = (await readFile(manifest, 'utf8')).replace(
+    '"version": "0.0.0"',
+    '"version": "0.0.0",\n  "description": "a peer is editing this"',
+  );
+  await writeFile(manifest, edited);
+
+  // Act
+  const [outcome] = await push(
+    root,
+    sendingMain(head),
+    new NewestElectron({ root }),
+  );
+
+  // Assert
+  assert.equal(outcome?.kind, 'skip');
+  assert.match(outcome.message, /electron 46\.0\.0 is out/);
+  assert.match(outcome.message, / M apps\/desktop\/package\.json/);
+  assert.equal(await readFile(manifest, 'utf8'), edited);
+  assert.equal(await installedElectron(root), '45.0.0');
+});
+
+test('the push goes on when npm does not answer', async () => {
+  // Arrange: a registry address that nothing listens on, and an empty cache,
+  // from which npm would answer.
+  await using folder = await new TemporaryFiles().directory('electron-');
+  await using npm = await registry(folder.path);
+  const { root, head } = await desktopApp(folder.path, npm);
+  await write(
+    join(root, '.npmrc'),
+    `registry=http://127.0.0.1:9/\ncache=${join(folder.path, 'empty-cache')}\nupdate-notifier=false\nfetch-retries=0\n`,
+  );
+
+  // Act
+  const [outcome] = await push(
+    root,
+    sendingMain(head),
+    new NewestElectron({ root }),
+  );
+
+  // Assert
+  assert.equal(outcome?.kind, 'skip');
+  assert.match(outcome.message, /npm did not name the latest electron/);
+  assert.equal(await git(root, 'rev-parse', 'HEAD'), head);
 });
