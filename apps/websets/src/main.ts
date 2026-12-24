@@ -35,8 +35,14 @@ recordEvents();
 // 4340, beside the elt web app's 4310, What is going on's 4320 and the OTLP
 // collector's 4318; 0 takes any free port.
 const server = serve(
-  { fetch: app.fetch, port: Number(process.env.PORT ?? 4340) },
-  ({ port }) => console.log(`API on http://localhost:${port}`),
+  {
+    fetch: app.fetch,
+    port: Number(process.env.PORT ?? 4340),
+    // On every address, macOS also gives a port that another program holds on
+    // 127.0.0.1, and that program then gets the calls (#9976).
+    hostname: '127.0.0.1',
+  },
+  ({ address, port }) => console.log(`API on http://${address}:${port}`),
 );
 await Promise.all([
   (async () => {

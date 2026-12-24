@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
@@ -454,7 +456,7 @@ const apiKey = 'sk_websets_test';
 const secondKey = 'sk_websets_second';
 
 // The line in which the app says where its API is.
-const apiLine = /^API on (http:\/\/localhost:\d+)$/u;
+const apiLine = /^API on (http:\/\/127\.0\.0\.1:\d+)$/u;
 
 // The running app as a test calls it: its API, with a consumer's key unless
 // the call gives another or none, and a wait that ends two seconds after the
@@ -2095,4 +2097,28 @@ test("after the event log starts again, a monitor's cursor of the old log is gon
       );
     },
   });
+});
+
+test('a port that another program holds on 127.0.0.1 stops the start, so no caller reaches that program as the API', async (t) => {
+  await using data = await new TemporaryFiles().directory('websets-');
+  await using holder = createServer().listen(0, '127.0.0.1');
+  await once(holder, 'listening');
+  const { port } = z.object({ port: z.number() }).parse(holder.address());
+
+  const run = await new Command(
+    process.execPath,
+    [join(import.meta.dirname, 'main.ts')],
+    {
+      env: {
+        XDG_DATA_HOME: data.path,
+        CODEX_HOME: data.path,
+        WEBSETS_API_KEYS: apiKey,
+        PORT: String(port),
+      },
+      clock: globalThis,
+    },
+  ).run({ signal: t.signal });
+
+  assert.notEqual(run.exitCode, 0);
+  assert.match(run.stderr, /EADDRINUSE/u);
 });
