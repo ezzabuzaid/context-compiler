@@ -49,7 +49,7 @@
     "@zukhruf/tcc": "^0.8.734",
     "commander": "15.0.0",
     "postgres": "^4.2.0",
-    "zod": "4.6.5"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@electron/asar": "4.3.4",

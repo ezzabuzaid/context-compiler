@@ -12,7 +12,7 @@
   "dependencies": {
     "@workspace/connector": "0.0.1",
     "@eltjs/elt": "*",
-    "zod": "4.6.5",
+    "zod": "4.6.7",
     "@workspace/connector-apple-accounts": "0.0.1",
     "@workspace/connector-apple-activity": "0.0.1",
     "@workspace/connector-apple-books": "0.0.1",
