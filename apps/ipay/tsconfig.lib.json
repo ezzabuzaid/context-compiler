@@ -9,16 +9,13 @@
   "exclude": ["src/**/*.test.ts"],
   "references": [
     {
-      "path": "../../packages/model-calls/tsconfig.lib.json"
-    },
-    {
       "path": "../../packages/quote-grounding/tsconfig.lib.json"
     },
     {
-      "path": "../../packages/connectors/mail/tsconfig.lib.json"
+      "path": "../../packages/model-calls/tsconfig.lib.json"
     },
     {
-      "path": "../../packages/connectors/messages/tsconfig.lib.json"
+      "path": "../../packages/connectors/mail/tsconfig.lib.json"
     }
   ]
 }
