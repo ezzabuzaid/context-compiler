@@ -40,31 +40,45 @@
     ]
   },
   "targetDefaults": {
-    "typecheck": {
-      "dependsOn": ["format:check", "lint", "...", "generate", "^sdk"],
-      "options": { "args": "--force" },
-      "inputs": [
-        "...",
-        "eltLockfile",
-        {
-          "dependentTasksOutputFiles": "**/*.ts"
+    "typecheck": [
+      {
+        "dependsOn": ["format:check", "lint", "...", "generate", "^sdk"],
+        "inputs": [
+          "...",
+          "eltLockfile",
+          {
+            "dependentTasksOutputFiles": "**/*.ts"
+          }
+        ]
+      },
+      {
+        "filter": { "plugin": "@nx/js/typescript" },
+        "options": {
+          "command": "rm -f dist/*/*.tsbuildinfo out-tsc/*.tsbuildinfo out-tsc/*/*.tsbuildinfo && tsc --build --emitDeclarationOnly"
         }
-      ]
-    },
+      }
+    ],
     "test": {
       "dependsOn": ["...", "build", "generate", "^sdk"]
     },
-    "build": {
-      "dependsOn": ["generate", "^sdk", "..."],
-      "options": { "args": "--force" },
-      "inputs": [
-        "...",
-        "eltLockfile",
-        {
-          "dependentTasksOutputFiles": "**/*.ts"
+    "build": [
+      {
+        "dependsOn": ["generate", "^sdk", "..."],
+        "inputs": [
+          "...",
+          "eltLockfile",
+          {
+            "dependentTasksOutputFiles": "**/*.ts"
+          }
+        ]
+      },
+      {
+        "filter": { "plugin": "@nx/js/typescript" },
+        "options": {
+          "command": "rm -f dist/tsconfig.lib.tsbuildinfo && tsc --build tsconfig.lib.json"
         }
-      ]
-    },
+      }
+    ],
     "lint": [
       {
         "dependsOn": ["generate", "^sdk", "^build", "..."],

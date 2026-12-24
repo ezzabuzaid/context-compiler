@@ -26,11 +26,6 @@
       ],
       "command": "knip --workspace apps/desktop --treat-config-hints-as-errors"
     },
-    "build": {
-      "options": {
-        "args": ""
-      }
-    },
     "dev": {
       "continuous": true,
       "command": "set -o pipefail; : > dev.log; vite 2>&1 | tee -ai dev.log",
