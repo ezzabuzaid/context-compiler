@@ -4,12 +4,12 @@ The apps on a Mac keep your mail, chats, notes and calendar in their own stores,
 
 A connector is the CLI's use of one [elt](https://github.com/ezzabuzaid/elt) source. elt is the ELT (extract, load, transform) library that reads each app and loads Postgres.
 
-| Group  | Connectors                                                                                                                                    |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Apple  | Mail, Messages, Notes, Calendar, Reminders, Contacts, Safari, Books, Clock, Wallet, Accounts, Call History, Notification Center, Mac activity |
-| Chat   | Slack, Microsoft Teams, WhatsApp                                                                                                              |
-| Browse | Dia, Google Chrome, Arc, Microsoft Edge                                                                                                       |
-| Web    | Instagram profiles, OpenSooq listings                                                                                                         |
+| Group      | Connectors                                                                                       |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| Apple apps | Mail, Messages, Notes, Calendar, Reminders, Contacts, Safari, Books, Clock, Wallet, Call History |
+| macOS      | Accounts, Notification Center, Mac activity                                                      |
+| Other apps | Slack, Microsoft Teams, WhatsApp, Dia, Google Chrome, Arc, Microsoft Edge                        |
+| Web        | Instagram profiles, OpenSooq listings                                                            |
 
 The README of each [elt source](https://github.com/ezzabuzaid/elt/tree/main/packages/sources) lists its streams, fields and limits.
 
