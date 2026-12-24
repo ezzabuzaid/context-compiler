@@ -5,7 +5,7 @@ description: Answer questions about Mac app content that the Context Compiler CL
 
 # Query your Mac apps
 
-The Context Compiler CLI (`apps/cli` in this checkout) loads each selected connector into one Postgres warehouse, the database `context_compiler` on devbox, when the user runs `sync`, and loads each change while `sync watch` runs. Readers connect as `agent_reader`: its sessions are read-only, stop a statement after 60 seconds, and look in the `marts` schema, so names need no schema prefix.
+The Context Compiler CLI (`apps/cli` in this checkout) loads each enabled connector into one Postgres warehouse, the database `context_compiler` on devbox, when the user runs `sync`, and loads each change while `sync watch` runs. Readers connect as `agent_reader`: its sessions are read-only, stop a statement after 60 seconds, and look in the `marts` schema, so names need no schema prefix.
 
 - Each stream is a view named `<connector>_<stream>`, with hyphens and capital letters turned into underscores: Mail's `messages` is `mail_messages`, its `inlineAttachments` is `mail_inline_attachments`, and Notification Center's `notifications` is `notification_center_notifications`.
 - Columns keep their case. Quote every column that has a capital letter: `"dateReceived"`, `"attachmentRef"`.
@@ -30,7 +30,7 @@ Connect with `psql`:
      -c 'SELECT connector, status, error, failure_type, last_successful_sync_at, current_as_of FROM sync_status ORDER BY connector'
    ```
 
-   A connector with no row whose `connector` starts with its name and `:` has loaded nothing: it is not selected, or its first pass has not committed yet. Say so, and leave the selection to the `run-context-compiler` skill. A `failed` status means the connector is inaccessible: give its `error`, which carries what the user does to fix it when `failure_type` is `config`. A `running` pass may be one a killed sync left unfinished. Otherwise read right away, even while a pass runs: a pass commits rows as it goes, and `stream_status` says how current each stream is. Failures the sync history cannot record, such as missing macOS access, are not in the warehouse; the CLI's `status` on the Mac that imports shows them.
+   A connector with no row whose `connector` starts with its name and `:` has loaded nothing: it was never turned on, or its first pass has not committed yet. Say so, and leave the selection to the `run-context-compiler` skill. A connector that is off keeps its rows and its last status, so an old `current_as_of` can belong to one that no longer loads; only `enabled` in the CLI's `status` says so. A `failed` status means the connector is inaccessible: give its `error`, which carries what the user does to fix it when `failure_type` is `config`. A pass whose process died reads `failed` at once, so `running` means that a sync runs now. Otherwise read right away, even while a pass runs: a pass commits rows as it goes, and `stream_status` says how current each stream is. Failures the sync history cannot record, such as missing macOS access, are not in the warehouse; the CLI's `status` on the Mac that imports shows them.
 
 2. Read the catalog of each connector you need, and the header comments of its presets:
 
