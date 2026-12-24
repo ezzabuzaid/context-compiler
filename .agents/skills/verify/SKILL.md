@@ -17,7 +17,7 @@ store=$(mktemp -d)
 node apps/cli/dist/main.js --directory "$store" status --json
 ```
 
-`status`, `options`, `enable` and `disable` are safe: they change only the settings in `$store`, where every connector starts off. Run the command that changed, then run it in a way that must fail, such as with an unknown connector. Read the text and the exit code of both. Delete `$store`.
+`status`, `options`, `enable` and `disable` are safe: they change only the settings in `$store`, where every connector starts off. Never leave `--directory` out: the default is the user's own settings. Run the command that changed, then run it in a way that must fail, such as with an unknown connector. Read the text and the exit code of both. Delete `$store`.
 
 ## Desktop app
 
