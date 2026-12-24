@@ -118,19 +118,19 @@ A watch follows the selections: a connector that `enable` or `setup` turns on st
 
 `status --json` returns an array, one object per connector, enabled ones first. The fields that matter:
 
-| Field                | Meaning                                                                                   |
-| -------------------- | ----------------------------------------------------------------------------------------- |
-| `enabled`            | Whether it is imported.                                                                   |
-| `selection`          | The saved selection in words, on or off; null when it was never set up.                   |
-| `scope`              | The same as data: `accountIds`, `collectionIds`, `startAt`, `endAt`; `{}` is everything.  |
-| `includeAttachments` | Whether it imports attachment files; null when it was never set up.                       |
-| `state`              | `never`, `running`, `succeeded`, `partial`, `failed` or `cancelled`; null when it is off. |
-| `lastSuccessAt`      | When its last pass loaded.                                                                |
-| `currentAsOf`        | When what it loaded last matched the app's store: the freshness to quote.                 |
-| `error`              | The failure and its remedy, or null when the connector is fine.                           |
-| `streams`            | Each stream's state and freshness, for when only some of them failed.                     |
+| Field                | Meaning                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| `enabled`            | Whether it is imported.                                                                  |
+| `selection`          | The saved selection in words, on or off; null when it was never set up.                  |
+| `scope`              | The same as data: `accountIds`, `collectionIds`, `startAt`, `endAt`; `{}` is everything. |
+| `includeAttachments` | Whether it imports attachment files; null when it was never set up.                      |
+| `state`              | `never`, `running`, `succeeded`, `partial` or `failed`; null when it is off.             |
+| `lastSuccessAt`      | When its last pass loaded.                                                               |
+| `currentAsOf`        | When what it loaded last matched the app's store: the freshness to quote.                |
+| `error`              | The failure and its remedy, or null when the connector is fine.                          |
+| `streams`            | Each stream's state and freshness, for when only some of them failed.                    |
 
-`status` exits 0 even when a connector failed, so treat `error` and `state` as the answer, not the exit status. A `running` state can be a pass a killed sync left behind: compare `lastSuccessAt` before saying it is importing now.
+`status` exits 0 even when a connector failed, so treat `error` and `state` as the answer, not the exit status. A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `never` when there is none. `running` means a live process runs the pass now; the pass of a killed sync reads `failed`. A failed connector keeps `lastSuccessAt`, `currentAsOf` and `streams`, so its older rows are still usable: quote `currentAsOf`.
 
 ## Where everything lives
 

@@ -2,11 +2,12 @@
 // calls it. Each function is one command of the CLI; the page never names a
 // channel.
 
-type PassState = 'succeeded' | 'partial' | 'failed' | 'cancelled' | 'running';
+// The state of the newest pass that was not stopped; never: no such pass yet.
+type ShownState = 'never' | 'succeeded' | 'partial' | 'failed' | 'running';
 
 type StreamStatus = {
   readonly stream: string;
-  readonly state: PassState;
+  readonly state: ShownState;
   readonly lastSuccessAt: string | null;
   readonly currentAsOf: string | null;
 };
@@ -19,13 +20,13 @@ type DisabledConnector = {
   readonly enabled: false;
 };
 
-// An enabled connector and the state of its last pass; never: not synced yet.
+// An enabled connector and what its passes loaded.
 type EnabledConnector = {
   readonly connector: string;
   readonly title: string;
   readonly enabled: true;
   readonly selection: string;
-  readonly state: PassState | 'never';
+  readonly state: ShownState;
   readonly completedAt: string | null;
   readonly lastSuccessAt: string | null;
   readonly currentAsOf: string | null;

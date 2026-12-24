@@ -4,11 +4,11 @@ import { z } from 'zod';
 import type { ConnectorStatus } from '../desktop-api.ts';
 
 const instant = z.iso.datetime({ offset: true }).nullable();
-const passState = z.enum([
+const shownState = z.enum([
+  'never',
   'succeeded',
   'partial',
   'failed',
-  'cancelled',
   'running',
 ]);
 
@@ -24,7 +24,7 @@ const statuses: z.ZodType<readonly ConnectorStatus[]> = z.array(
       title: z.string(),
       enabled: z.literal(true),
       selection: z.string(),
-      state: z.union([passState, z.literal('never')]),
+      state: shownState,
       completedAt: instant,
       lastSuccessAt: instant,
       currentAsOf: instant,
@@ -32,7 +32,7 @@ const statuses: z.ZodType<readonly ConnectorStatus[]> = z.array(
       streams: z.array(
         z.object({
           stream: z.string(),
-          state: passState,
+          state: shownState,
           lastSuccessAt: instant,
           currentAsOf: instant,
         }),

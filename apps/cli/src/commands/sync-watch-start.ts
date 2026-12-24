@@ -5,7 +5,7 @@ import { Command, type Output } from './command.ts';
 export class SyncWatchStartCommand extends Command {
   readonly name = 'start';
   readonly summary =
-    'Keep every selected connector current in the background, from each login on';
+    'Keep every enabled connector current in the background, from each login on';
 
   protected configure(): void {}
 

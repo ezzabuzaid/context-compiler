@@ -93,6 +93,12 @@ type ImportRun = {
 
 export type { Selection };
 
+// What status says of a connector or a stream: how its newest pass ended that
+// was not stopped, or that it runs. A stop, such as a restart, a sleep or
+// Ctrl-C, says nothing about either, so never also means that each pass was
+// stopped.
+type ShownState = 'never' | Exclude<PassState, 'cancelled'>;
+
 export type ConnectorStatus = {
   readonly connector: string;
   readonly title: string;
@@ -101,8 +107,8 @@ export type ConnectorStatus = {
   readonly selection: string | null;
   readonly scope: ImportScope | null;
   readonly includeAttachments: boolean | null;
-  // null: disabled. never: enabled, not synced yet.
-  readonly state: 'never' | PassState | null;
+  // null: disabled.
+  readonly state: ShownState | null;
   readonly completedAt: string | null;
   readonly lastSuccessAt: string | null;
   // When what it loaded last matched the app's store, as a watch keeps it,
@@ -111,7 +117,7 @@ export type ConnectorStatus = {
   readonly error: string | null;
   readonly streams: readonly {
     readonly stream: string;
-    readonly state: PassState;
+    readonly state: ShownState;
     readonly lastSuccessAt: string | null;
     readonly currentAsOf: string | null;
   }[];
@@ -580,50 +586,56 @@ export class Imports {
   // Every connector, enabled ones first: disabled connectors have no sync
   // state, only the selection they kept, if any; enabled ones show their
   // connection failure, each stream whose latest attempt failed, or else their
-  // import's latest pass.
+  // import's latest pass, none of them one that was stopped. Whatever failed,
+  // the history still says what loaded before, and when.
   async status(): Promise<ConnectorStatus[]> {
     using settings = new Settings(this.root);
     const { enabled, disabled } = settings.saved();
     const recorded = await recordedPasses(this.#warehouse);
     const statuses: ConnectorStatus[] = enabled.map((selection) => {
       const connector = this.#loaded(selection.connector);
+      const { pass, lastSucceededAt, currentAsOf, streams } = recorded.get(
+        selection.connector,
+      ) ?? {
+        pass: null,
+        lastSucceededAt: null,
+        currentAsOf: null,
+        streams: [],
+      };
       const base = {
         ...this.#described(selection),
         enabled: true,
-      };
-      const never = {
-        ...base,
-        state: 'never' as const,
-        completedAt: null,
-        lastSuccessAt: null,
-        currentAsOf: null,
-        error: null,
-        streams: [],
+        lastSuccessAt: lastSucceededAt,
+        currentAsOf,
+        streams: streams.map(
+          ({ stream, state, lastSucceededAt, currentAsOf }) => ({
+            stream,
+            state: shownState(state),
+            lastSuccessAt: lastSucceededAt,
+            currentAsOf,
+          }),
+        ),
       };
       if (connector === undefined)
         return {
-          ...never,
+          ...base,
           state: 'failed' as const,
+          completedAt: null,
           error: unloaded(selection.connector),
         };
       const failure = settings.connectionFailure(selection);
       if (failure !== undefined)
         return {
-          ...never,
+          ...base,
           state: 'failed' as const,
           completedAt: failure.failedAt,
           error: failure.error,
         };
-      const { pass, streams } = recorded.get(connector.name) ?? {
-        pass: null,
-        streams: [],
-      };
-      // Not synced yet, or no pass began.
-      if (pass === null) return never;
       // A pass reads only the streams whose change signal changed, so a
-      // stream's latest attempt can be older than the latest pass.
+      // stream's latest attempt can be older than the latest pass. It can also
+      // have failed in a pass that was stopped while it read other streams.
       const failures = streams.filter((stream) => stream.error !== null);
-      let state = pass.state;
+      let state = pass === null ? 'never' : shownState(pass.state);
       if (failures.length > 0) {
         const everyStreamFailed =
           failures.length === streams.length &&
@@ -633,18 +645,11 @@ export class Imports {
       return {
         ...base,
         state,
-        completedAt: pass.completedAt,
-        lastSuccessAt: pass.lastSucceededAt,
-        currentAsOf: pass.currentAsOf,
-        error: failures.length === 0 ? pass.error : streamFailures(failures),
-        streams: streams.map(
-          ({ stream, state, lastSucceededAt, currentAsOf }) => ({
-            stream,
-            state,
-            lastSuccessAt: lastSucceededAt,
-            currentAsOf,
-          }),
-        ),
+        completedAt: pass?.completedAt ?? null,
+        error:
+          failures.length === 0
+            ? (pass?.error ?? null)
+            : streamFailures(failures),
       };
     });
     const off = {
@@ -710,42 +715,82 @@ function streamFailures(
   ).join('; ');
 }
 
+function shownState(state: PassState): ShownState {
+  return state === 'cancelled' ? 'never' : state;
+}
+
+// pass: null when each pass was stopped. The times are those of every
+// connection, also of one whose passes were all stopped: a connector is only
+// as current as its least current connection.
 type Recorded = {
   readonly pass: PassStatus | null;
+  readonly lastSucceededAt: string | null;
+  readonly currentAsOf: string | null;
   readonly streams: readonly StreamPassStatus[];
 };
 
 // Each connector's latest pass and each of its streams' latest outcome, with
 // the errors of its failures in that attempt, from the sync history views of
-// the warehouse, read in one snapshot. A connection is named
-// `<connector>:<source identity>`, so the part before the colon tells whose
-// it is, and the latest passes of a connector's connections read as one. The
-// queries and their mapping are those of elt-postgresql's readPassStatus
-// (src/postgres-passes.ts), which reads every connection of a database as
-// one pass.
+// the warehouse, read in one snapshot. The latest is the newest one that was
+// not cancelled, and the cancelled one only when there is no other. A
+// connection is named `<connector>:<source identity>`, so the part before the
+// colon tells whose it is, and the latest passes of a connector's connections
+// read as one. The queries and their mapping are those of elt-postgresql's
+// readPassStatus (src/postgres-passes.ts), which reads every connection of a
+// database as one pass, and the newest attempt also when it was cancelled.
 async function recordedPasses(url: string): Promise<Map<string, Recorded>> {
   await using sql = postgres(url, { max: 1, onnotice: () => {} });
   return await sql.begin(
     'ISOLATION LEVEL REPEATABLE READ READ ONLY',
     async (tx) => {
+      // sync_attempts says running of an attempt whose session ended, and
+      // extraction_coverage says that it failed, and why. Such an attempt is
+      // older than a cancelled one when the server noticed the loss of its
+      // session only after the next pass began.
       const passes = await tx<Record<string, unknown>[]>`
-      SELECT split_part(connector, ':', 1) AS name, status, started_at,
-        completed_at, error, failure_type, last_successful_sync_at,
-        current_as_of
-      FROM marts.sync_status`;
+      SELECT split_part(s.connector, ':', 1) AS name, latest.status,
+        latest.started_at, latest.completed_at, latest.error,
+        latest.failure_type, s.last_successful_sync_at, s.current_as_of
+      FROM marts.sync_status s CROSS JOIN LATERAL (
+        (SELECT 1 AS choice, COALESCE(ended.status, a.status) AS status,
+            a.started_at, COALESCE(ended.completed_at, a.completed_at) AS completed_at,
+            COALESCE(ended.error, a.error) AS error,
+            COALESCE(ended.failure_type, a.failure_type) AS failure_type
+          FROM marts.sync_attempts a LEFT JOIN LATERAL (
+            SELECT c.status, c.completed_at, c.failures->0->>'error' AS error,
+              c.failures->0->>'failure_type' AS failure_type
+            FROM marts.extraction_coverage c
+            WHERE a.status = 'running' AND c.attempt_id = a.attempt_id
+              AND c.status = 'failed'
+            LIMIT 1
+          ) ended ON true
+          WHERE s.status = 'cancelled' AND a.connector = s.connector
+            AND a.status <> 'cancelled'
+          ORDER BY a.attempt_id DESC LIMIT 1)
+        UNION ALL
+        SELECT 2, s.status, s.started_at, s.completed_at, s.error, s.failure_type
+        ORDER BY choice LIMIT 1
+      ) latest`;
       const streams = await tx<Record<string, unknown>[]>`
-      SELECT split_part(s.connector, ':', 1) AS name, s.stream, s.status,
+      SELECT split_part(s.connector, ':', 1) AS name, s.stream, c.status,
         s.last_successful_sync_at, s.current_as_of,
         (SELECT string_agg(f.value->>'error', E'\n' ORDER BY f.ordinality)
-          FROM marts.extraction_coverage c,
-            jsonb_array_elements(c.failures) WITH ORDINALITY f
-          WHERE c.attempt_id = s.latest_attempt_id AND c.stream = s.stream) AS error
-      FROM marts.stream_status s ORDER BY s.stream COLLATE "C"`;
+          FROM jsonb_array_elements(c.failures) WITH ORDINALITY f) AS error
+      FROM marts.stream_status s
+      JOIN marts.extraction_coverage c ON c.stream = s.stream
+        AND c.attempt_id = COALESCE(
+          CASE WHEN s.status = 'cancelled' THEN (
+            SELECT o.attempt_id FROM marts.extraction_coverage o
+            WHERE o.connector = s.connector AND o.stream = s.stream
+              AND o.status <> 'cancelled'
+            ORDER BY o.attempt_id DESC LIMIT 1
+          ) END, s.latest_attempt_id)
+      ORDER BY s.stream COLLATE "C"`;
       const recorded = new Map<string, Recorded>();
       for (const [name, rows] of Map.groupBy(passes, (row) =>
         String(row.name),
       )) {
-        const [first, ...others] = rows.map((row) =>
+        const latest = rows.map((row) =>
           recordedPassStatus({
             status: row.status,
             startedAt: instant(row.started_at),
@@ -756,8 +801,11 @@ async function recordedPasses(url: string): Promise<Map<string, Recorded>> {
             currentAsOf: optionalInstant(row.current_as_of),
           }),
         );
+        const every = combined(latest);
         recorded.set(name, {
-          pass: first === undefined ? null : combinedPass([first, ...others]),
+          pass: combined(latest.filter(({ state }) => state !== 'cancelled')),
+          lastSucceededAt: every?.lastSucceededAt ?? null,
+          currentAsOf: every?.currentAsOf ?? null,
           streams: streams
             .filter((row) => row.name === name)
             .map((row) =>
@@ -774,6 +822,11 @@ async function recordedPasses(url: string): Promise<Map<string, Recorded>> {
       return recorded;
     },
   );
+}
+
+function combined(passes: readonly PassStatus[]): PassStatus | null {
+  const [first, ...others] = passes;
+  return first === undefined ? null : combinedPass([first, ...others]);
 }
 
 function instant(value: unknown): string {

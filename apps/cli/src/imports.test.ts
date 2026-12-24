@@ -68,6 +68,8 @@ class App {
   // While endless, a read waits for its stop once it gave its notes, as a long
   // scan of a big store does.
   endless = false;
+  // The streams whose reads fail, each with this error.
+  broken: readonly string[] = [];
   // What a discovery of the app's streams waits for.
   discovery: () => Promise<void> = async () => {};
   discoveries = 0;
@@ -153,6 +155,8 @@ class NotesSource extends Source {
     _context: AsyncDisposable,
     signal: AbortSignal | undefined,
   ): AsyncGenerator<SourceMessage> {
+    if (this.#app.broken.includes(name))
+      throw new Error(`${name} is unreadable`);
     const read = this.#scope.accountIds ?? Object.keys(this.#app.notes);
     if (name === 'accounts') {
       for (const id of read) yield { stream: name, data: { id } };
@@ -613,4 +617,323 @@ test('a sync or a watch of a connector that is off is refused, and so is a name 
     enabled: [everything('tasks')],
     disabled: [everything('notes')],
   });
+});
+
+// What status says of the notes connector's passes.
+async function notesStatus(imports: Imports) {
+  const notes = (await imports.status()).find(
+    ({ connector }) => connector === 'notes',
+  );
+  assert.ok(notes);
+  const { state, completedAt, lastSuccessAt, currentAsOf, error, streams } =
+    notes;
+  return { state, completedAt, lastSuccessAt, currentAsOf, error, streams };
+}
+
+// Syncs every connector that is on, some of which fail: a sync that failed
+// sets the exit status of its process, here the test's.
+async function syncFailing(
+  imports: Imports,
+  signal: AbortSignal,
+): Promise<void> {
+  await imports.sync(undefined, new Quiet(), signal);
+  process.exitCode = undefined;
+}
+
+// Starts a sync that reads app until during ended, and then stops it, as
+// Ctrl-C does.
+async function syncStopped(
+  imports: Imports,
+  app: App,
+  during: () => Promise<void> = async () => {},
+): Promise<void> {
+  const reads = app.reads.length;
+  const stop = new AbortController();
+  app.endless = true;
+  const sync = imports.sync(undefined, new Quiet(), stop.signal);
+  const ended = assert.rejects(sync, (error) => error === stop.signal.reason);
+  try {
+    assert.ok(await eventually(() => app.reads.length > reads));
+    await during();
+  } finally {
+    stop.abort();
+    await ended;
+    app.endless = false;
+  }
+}
+
+// The stored status of each pass, oldest first.
+async function storedPasses(url: string): Promise<unknown[]> {
+  const rows = await query(
+    url,
+    'SELECT status FROM _warehouse.sync_attempts ORDER BY id',
+  );
+  return rows.map(({ status }) => status);
+}
+
+const january = (day: number, hour = 0) =>
+  new Date(Date.UTC(2026, 0, day, hour)).toISOString();
+
+// Records a pass of a connection that began on that day of January 2026 and,
+// unless it is left running with no session, ended an hour later, and what it
+// did to each of its streams.
+async function record(
+  url: string,
+  connection: string,
+  day: number,
+  status: 'succeeded' | 'failed' | 'cancelled' | 'running',
+  streams: Readonly<Record<string, string>> = { notes: status },
+): Promise<void> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  const [attempt] = await sql`
+    INSERT INTO _warehouse.sync_attempts
+      (connector, source, started_at, completed_at, status, error, failure_type)
+    VALUES (${connection}, 'notes', ${january(day)},
+      ${status === 'running' ? null : january(day, 1)}, ${status},
+      ${status === 'failed' || status === 'cancelled' ? status : null},
+      ${status === 'failed' ? 'system' : null})
+    RETURNING id`;
+  for (const [stream, outcome] of Object.entries(streams))
+    await sql`
+      INSERT INTO _warehouse.extraction_coverage
+        (attempt_id, stream, target_table, sync_mode, destination_sync_mode,
+         status, failures)
+      VALUES (${attempt?.id}, ${stream}, ${stream}, 'full_refresh',
+        'overwrite', ${outcome},
+        ${sql.json(outcome === 'failed' ? [{ error: `${stream} is unreadable` }] : [])})`;
+}
+
+test('status after a stopped pass is that of the pass before it, for the connector and each stream', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  await imports.sync(undefined, new Quiet(), t.signal);
+  const succeeded = await notesStatus(imports);
+
+  await syncStopped(imports, notes);
+  await syncStopped(imports, notes);
+  const stopped = await notesStatus(imports);
+
+  assert.deepEqual(await storedPasses(url), [
+    'succeeded',
+    'cancelled',
+    'cancelled',
+  ]);
+  assert.equal(succeeded.state, 'succeeded');
+  assert.notEqual(succeeded.completedAt, null);
+  assert.deepEqual(
+    succeeded.streams.map(({ stream, state }) => ({ stream, state })),
+    [
+      { stream: 'accounts', state: 'succeeded' },
+      { stream: 'notes', state: 'succeeded' },
+    ],
+  );
+  assert.deepEqual(stopped, succeeded);
+});
+
+test('status after a failed pass and a stopped one is failed, with the error and the times of the failed one', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  notes.broken = ['accounts', 'notes'];
+  await syncFailing(imports, t.signal);
+  const failed = await notesStatus(imports);
+  notes.broken = [];
+
+  await syncStopped(imports, notes);
+  const stopped = await notesStatus(imports);
+
+  assert.deepEqual(await storedPasses(url), ['failed', 'cancelled']);
+  assert.equal(failed.state, 'failed');
+  assert.match(String(failed.error), /notes is unreadable/);
+  assert.deepEqual(stopped, failed);
+});
+
+test('status of a connector whose passes were all stopped is never, and so is each of its streams', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  const none = { lastSuccessAt: null, currentAsOf: null };
+
+  await syncStopped(imports, notes);
+
+  assert.deepEqual(await storedPasses(url), ['cancelled']);
+  assert.deepEqual(await notesStatus(imports), {
+    state: 'never',
+    completedAt: null,
+    ...none,
+    error: null,
+    streams: [
+      { stream: 'accounts', state: 'never', ...none },
+      { stream: 'notes', state: 'never', ...none },
+    ],
+  });
+});
+
+test('status counts what a stopped pass did to a stream before the stop: a load moves its last success, a failure shows', async (t) => {
+  const notes = new App({ home: [] });
+  const tasks = new App({ home: [] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  const both = { accounts: 'succeeded', notes: 'succeeded' };
+  const stopped = { ...both, notes: 'cancelled' };
+  await record(url, 'notes:notes', 1, 'succeeded', both);
+  await record(url, 'notes:notes', 2, 'cancelled', stopped);
+  const loaded = await notesStatus(imports);
+  await record(url, 'notes:notes', 3, 'cancelled', {
+    ...stopped,
+    accounts: 'failed',
+  });
+
+  const failed = await notesStatus(imports);
+
+  const times = {
+    completedAt: january(1, 1),
+    lastSuccessAt: january(1, 1),
+    currentAsOf: january(1),
+  };
+  const accounts = {
+    stream: 'accounts',
+    state: 'succeeded',
+    lastSuccessAt: january(2, 1),
+    currentAsOf: january(2),
+  };
+  const first = {
+    stream: 'notes',
+    state: 'succeeded',
+    lastSuccessAt: january(1, 1),
+    currentAsOf: january(1),
+  };
+  assert.deepEqual(loaded, {
+    state: 'succeeded',
+    ...times,
+    error: null,
+    streams: [accounts, first],
+  });
+  assert.deepEqual(failed, {
+    state: 'partial',
+    ...times,
+    error: 'accounts: accounts is unreadable',
+    streams: [{ ...accounts, state: 'failed' }, first],
+  });
+});
+
+test('status takes the newest pass that was not stopped of each connection of a connector, and has no last success while one of them never loaded', async (t) => {
+  const notes = new App({ home: [] });
+  const tasks = new App({ home: [] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  await record(url, 'notes:first', 1, 'failed');
+  await record(url, 'notes:first', 2, 'cancelled');
+  await record(url, 'notes:second', 3, 'succeeded');
+  const oneStopped = await notesStatus(imports);
+  await record(url, 'notes:first', 4, 'succeeded');
+  await record(url, 'notes:third', 5, 'cancelled');
+
+  const oneNeverLoaded = await notesStatus(imports);
+
+  assert.equal(oneStopped.state, 'partial');
+  assert.equal(oneStopped.completedAt, january(3, 1));
+  assert.equal(oneNeverLoaded.state, 'succeeded');
+  assert.equal(oneNeverLoaded.completedAt, january(4, 1));
+  assert.equal(oneNeverLoaded.lastSuccessAt, null);
+  assert.equal(oneNeverLoaded.currentAsOf, null);
+});
+
+test('status of a pass whose session ended is failed at once, also when a newer pass was stopped, and of a pass that lives is running', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  const seen: Awaited<ReturnType<typeof notesStatus>>[] = [];
+  const stored: unknown[][] = [];
+  const look = async () => {
+    seen.push(await notesStatus(imports));
+    stored.push(await storedPasses(url));
+  };
+
+  await syncStopped(imports, notes, async () => {
+    await look();
+    await query(
+      url,
+      `SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
+        WHERE datname = current_database() AND application_name = 'elt-sync-history'`,
+    );
+    await look();
+    await record(url, 'notes:notes', 1, 'cancelled');
+    await look();
+  });
+  await syncStopped(imports, notes, async () => {
+    await record(url, 'notes:notes', 2, 'cancelled');
+    await look();
+  });
+
+  assert.deepEqual(stored.slice(0, 3), [
+    ['running'],
+    ['running'],
+    ['running', 'cancelled'],
+  ]);
+  assert.deepEqual(
+    seen.map(({ state }) => state),
+    ['running', 'failed', 'failed', 'running'],
+  );
+  const [, ended, underStopped] = seen;
+  assert.match(String(ended?.error), /session running this pass ended/);
+  assert.notEqual(ended?.completedAt, null);
+  assert.deepEqual(underStopped, ended);
+});
+
+test('status of a connector that cannot connect, or whose folder is gone, is failed with why, and keeps what loaded before and when', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, root, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  await imports.sync(undefined, new Quiet(), t.signal);
+  await record(url, 'gone:gone', 1, 'succeeded');
+  const { state, ...loaded } = await notesStatus(imports);
+  {
+    using settings = new Settings(root);
+    settings.select([everything('notes'), everything('gone')], {
+      facts: () => ({ narrowsBy: () => false, datedBy: null }),
+    });
+    settings.saveConnectionFailure(everything('notes'), 'access was denied');
+  }
+
+  const refused = await notesStatus(imports);
+  const gone = (await imports.status()).find(
+    ({ connector }) => connector === 'gone',
+  );
+
+  assert.equal(state, 'succeeded');
+  assert.notEqual(loaded.lastSuccessAt, null);
+  assert.notEqual(refused.completedAt, null);
+  assert.deepEqual(refused, {
+    ...loaded,
+    state: 'failed',
+    completedAt: refused.completedAt,
+    error: 'access was denied',
+  });
+  assert.equal(gone?.state, 'failed');
+  assert.match(String(gone.error), /gone/);
+  assert.equal(gone.completedAt, null);
+  assert.equal(gone.lastSuccessAt, january(1, 1));
+  assert.equal(gone.currentAsOf, january(1));
+  assert.deepEqual(gone.streams, [
+    {
+      stream: 'notes',
+      state: 'succeeded',
+      lastSuccessAt: january(1, 1),
+      currentAsOf: january(1),
+    },
+  ]);
 });
