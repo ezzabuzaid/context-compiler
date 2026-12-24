@@ -25,16 +25,16 @@
     "@eltjs/source-apple-macos": "0.0.1",
     "@eltjs/transcription-local": "0.0.1",
     "@workspace/settings": "0.0.1",
-    "@zukhruf/async": "^0.8.731",
-    "@zukhruf/checkpoint": "^0.8.731",
-    "@zukhruf/database": "^0.8.731",
-    "@zukhruf/pool": "^0.8.731",
-    "@zukhruf/sqlite-open": "^0.8.731"
+    "@zukhruf/async": "^0.8.733",
+    "@zukhruf/checkpoint": "^0.8.733",
+    "@zukhruf/database": "^0.8.733",
+    "@zukhruf/pool": "^0.8.733",
+    "@zukhruf/sqlite-open": "^0.8.733"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.731",
-    "@zukhruf/process": "^0.8.731",
-    "@zukhruf/testing": "^0.8.731",
+    "@zukhruf/fs": "^0.8.733",
+    "@zukhruf/process": "^0.8.733",
+    "@zukhruf/testing": "^0.8.733",
     "ai": "^7.1.14",
     "postgres": "^4.2.0"
   }
