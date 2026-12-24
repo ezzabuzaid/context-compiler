@@ -126,31 +126,37 @@ const cacheOf = (pages: readonly Frozen[]) =>
     text: textOf(page),
   }));
 
-type Run = {
-  readonly evalId: string;
-  readonly results: {
-    readonly prompts: readonly {
-      readonly metrics: {
-        readonly namedScores: Readonly<Record<string, number>>;
-        readonly namedScoreWeights: Readonly<Record<string, number>>;
-      };
-    }[];
-    readonly results: readonly {
-      readonly vars: Readonly<Record<string, unknown>>;
-      readonly error?: string;
-      readonly failureReason: number;
-      readonly response?: {
-        readonly output?: unknown;
-        readonly metadata?: Readonly<Record<string, unknown>>;
-      };
-    }[];
-  };
-};
+const runSchema = z.object({
+  evalId: z.string(),
+  results: z.object({
+    prompts: z.array(
+      z.object({
+        metrics: z.object({
+          namedScores: z.record(z.string(), z.number()),
+          namedScoreWeights: z.record(z.string(), z.number()),
+        }),
+      }),
+    ),
+    results: z.array(
+      z.object({
+        vars: z.record(z.string(), z.unknown()),
+        error: z.string().optional(),
+        failureReason: z.number(),
+        response: z
+          .object({
+            output: z.unknown(),
+            metadata: z.record(z.string(), z.unknown()).optional(),
+          })
+          .optional(),
+      }),
+    ),
+  }),
+});
 
-type Summary = {
-  readonly eval_id: string;
-  readonly summaries: readonly Readonly<Record<string, unknown>>[];
-};
+const summarySchema = z.object({
+  eval_id: z.string(),
+  summaries: z.array(z.record(z.string(), z.unknown())),
+});
 
 // A folder of its own for each eval, with this answer key and cache in place
 // of the real ones, and a config that spreads the eval's page-kinds config,
@@ -224,7 +230,9 @@ async function evaluate(
     '-o',
     'out.json',
   ]);
-  const run: Run = JSON.parse(await readFile(join(folder, 'out.json'), 'utf8'));
+  const run = runSchema.parse(
+    JSON.parse(await readFile(join(folder, 'out.json'), 'utf8')),
+  );
   const [prompt] = run.results.prompts;
   assert.ok(prompt);
   const { namedScores, namedScoreWeights } = prompt.metrics;
@@ -238,16 +246,19 @@ async function evaluate(
 }
 
 // The summaries that afterAll wrote into the folder's results/.
-async function summariesIn(folder: string): Promise<Summary[]> {
+async function summariesIn(folder: string) {
   const files = await readdir(join(folder, 'results')).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return [];
+    (error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+        return [];
       throw error;
     },
   );
   return Promise.all(
     files.map(async (file) =>
-      JSON.parse(await readFile(join(folder, 'results', file), 'utf8')),
+      summarySchema.parse(
+        JSON.parse(await readFile(join(folder, 'results', file), 'utf8')),
+      ),
     ),
   );
 }
@@ -296,18 +307,17 @@ void describe('the page-kinds eval over the test pages', () => {
     );
     const failed = rows.get(list.url)?.response;
     assert.equal(failed?.output, 'null');
-    assert.match(
-      String(failed?.metadata?.['failed']),
-      /Internal server error/u,
-    );
+    assert.match(String(failed.metadata?.['failed']), /Internal server error/u);
     const decided = rows.get(home.url)?.response;
     assert.equal(decided?.output, 'program');
     assert.equal(
-      JSON.parse(String(decided?.metadata?.['answer']))['choice'],
+      z
+        .object({ choice: z.unknown() })
+        .parse(JSON.parse(String(decided.metadata?.['answer']))).choice,
       'program',
     );
     assert.match(
-      String(decided?.metadata?.['harness']),
+      String(decided.metadata?.['harness']),
       /^typesafe\/jev-1\.14:/u,
     );
   });
@@ -414,7 +424,7 @@ void describe('the page-kinds eval over the test pages', () => {
     );
     // ResultFailureReason.ERROR
     assert.equal(row?.failureReason, 2);
-    assert.match(String(row?.error), /User not found/u);
+    assert.match(String(row.error), /User not found/u);
     const retry = new RegExp(
       `^No summary: 1 rows are errors\\. Run them again with nx run startup-credits:promptfoo-retry --args=${RegExp.escape(evalId)}$`,
       'mu',
@@ -425,9 +435,9 @@ void describe('the page-kinds eval over the test pages', () => {
     const [summary, ...others] = await summariesIn(folder.path);
     assert.deepEqual(others, []);
     assert.equal(summary?.eval_id, evalId);
-    const [scores] = summary?.summaries ?? [];
+    const [scores] = summary.summaries;
     assert.equal(scores?.['pages'], three.length);
-    assert.deepEqual(scores?.['support'], {
+    assert.deepEqual(scores['support'], {
       program: 1,
       home: 1,
       list: 0,
@@ -436,6 +446,6 @@ void describe('the page-kinds eval over the test pages', () => {
       investor: 1,
       other: 0,
     });
-    assert.equal(scores?.['accuracy'], 2 / 3);
+    assert.equal(scores['accuracy'], 2 / 3);
   });
 });

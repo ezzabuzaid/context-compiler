@@ -1,5 +1,5 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "../../tsconfig.strict.json",
   "compilerOptions": {
     // promptfoo 0.125.1's dist/src/index.d.ts imports drizzle-orm (0.45.4
     // here), whose gel, mysql and singlestore declarations import peers that

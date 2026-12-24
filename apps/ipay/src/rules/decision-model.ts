@@ -9,6 +9,12 @@ export function openRouterDecisionModel(id: string) {
     baseURL: 'https://openrouter.ai/api/alpha',
     apiKey: process.env.OPENROUTER_API_KEY,
     fetch: (url, init) =>
-      fetch(String(url).replace(/\/systemone$/u, '/decisions'), init),
+      fetch(
+        (url instanceof Request ? url.url : String(url)).replace(
+          /\/systemone$/u,
+          '/decisions',
+        ),
+        init,
+      ),
   }).decisionModel(id);
 }

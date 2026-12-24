@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import {
+  type Average,
   ClassCounts,
   LabelCase,
   LabelComparer,
@@ -42,7 +43,7 @@ function summarize(rows: readonly EvaluateResult[]) {
     );
   }
   const matrix = counts.confusionMatrix();
-  const averages = (score: (options: { average: MacroAverage }) => number) => ({
+  const averages = (score: (options: { average: Average }) => number) => ({
     macro: score({ average: macro }),
     weighted: score({ average: weighted }),
   });

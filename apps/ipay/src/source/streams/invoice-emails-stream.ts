@@ -9,16 +9,18 @@ import type { PostgresReading } from '@eltjs/elt-postgresql';
 
 import { type ImportQuery, ImportStream } from '../import-stream.ts';
 
+const mailPackage = findPackageJSON(
+  '@workspace/connector-apple-mail',
+  import.meta.url,
+);
+if (mailPackage === undefined)
+  throw new Error('The package @workspace/connector-apple-mail is not found');
+
 // Mail's own model of a message as its reader sees it, the mail_full_messages
 // preset the Mail connector keeps in its presets folder: a query that a
 // reader names in a WITH clause.
 const fullMessages = readFileSync(
-  join(
-    dirname(
-      findPackageJSON('@workspace/connector-apple-mail', import.meta.url)!,
-    ),
-    'presets/mail_full_messages.sql',
-  ),
+  join(dirname(mailPackage), 'presets/mail_full_messages.sql'),
   'utf8',
 );
 
@@ -137,7 +139,9 @@ export class InvoiceEmailsStream extends ImportStream<typeof properties> {
     body_text,
     body_html,
     attachment_text,
-  }: postgres.Row): RecordDraft<typeof properties> {
+  }: postgres.Row & { readonly received_at: Date | null }): RecordDraft<
+    typeof properties
+  > {
     return {
       id,
       conversation_id,

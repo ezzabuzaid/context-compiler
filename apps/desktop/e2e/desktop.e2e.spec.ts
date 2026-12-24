@@ -201,11 +201,10 @@ describe('the desktop app', { concurrency: true }, () => {
               'message',
               () => {
                 try {
-                  done(
-                    String(
-                      Reflect.apply(globalThis.eval, undefined, ['1 + 1']),
-                    ),
-                  );
+                  // The policy refuses text compiled by Function as it refuses
+                  // eval, by the same unsafe-eval.
+                  Reflect.construct(Function, ['return 1 + 1']);
+                  done('compiled');
                 } catch {
                   done('blocked');
                 }

@@ -11,7 +11,7 @@ import { HttpServer } from '@zukhruf/net/http';
 // tests of this file share one folder, which reader.test.ts gives this
 // process.
 if (process.env.XDG_DATA_HOME === undefined)
-  assert.fail(
+  throw new Error(
     'Run these tests through reader.test.ts, which gives them their own XDG_DATA_HOME.',
   );
 const { default: app } = await import('../app.ts');

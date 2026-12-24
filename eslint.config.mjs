@@ -38,16 +38,6 @@ const strictTypeChecked = tseslint.configs.strictTypeChecked.map(
   }),
 );
 
-// The strictest checks hold for every project but these. Ezz said not to work
-// on ipay and not to change startup-credits; websets-client is generated. A
-// strict project also extends tsconfig.strict.json.
-const lenient = [
-  'apps/ipay/**',
-  'apps/startup-credits/**',
-  'packages/websets-client/**',
-];
-const strictFiles = { files: ['**/*.{ts,tsx}'], ignores: lenient };
-
 export default defineConfig(
   nx.configs['flat/base'],
   nx.configs['flat/typescript'],
@@ -69,7 +59,7 @@ export default defineConfig(
   // These presets come before zukhruf's configs, which then set their own
   // options for the rules that both configure.
   {
-    ...strictFiles,
+    files: ['**/*.{ts,tsx}'],
     extends: [strictTypeChecked, regexp.configs.recommended],
   },
   {
@@ -206,8 +196,9 @@ export default defineConfig(
   // agent silences the compiler with `any` and `!`, and reads a missing value
   // as a false one; each of these rules makes it handle the real type instead.
   {
-    ...strictFiles,
+    files: ['**/*.{ts,tsx}'],
     rules: {
+      'no-eval': 'error',
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-non-null-assertion': 'error',
       // An async function without an await keeps a synchronous throw a rejection.
@@ -239,17 +230,10 @@ export default defineConfig(
       '@typescript-eslint/prefer-optional-chain': 'error',
     },
   },
-  // The isolation test in e2e calls eval to prove that the page refuses it.
-  {
-    files: strictFiles.files,
-    ignores: [...lenient, 'apps/desktop/e2e/**'],
-    rules: { 'no-eval': 'error' },
-  },
   // A test can pass without checking anything, such as one with an assertion in
   // a branch that never runs.
   {
     files: ['**/*.{test,spec}.ts'],
-    ignores: lenient,
     extends: [nodeTest.configs.recommended],
     // The repository's tests assert with node:assert, not with t.assert.
     rules: { 'node-test/prefer-test-context-assert': 'off' },

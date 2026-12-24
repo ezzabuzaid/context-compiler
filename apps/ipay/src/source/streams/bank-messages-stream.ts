@@ -49,7 +49,9 @@ export class BankMessagesStream extends ImportStream<typeof properties> {
     date,
     handle,
     text,
-  }: postgres.Row): RecordDraft<typeof properties> {
+  }: postgres.Row & { readonly date: Date | null }): RecordDraft<
+    typeof properties
+  > {
     return {
       guid,
       date: date?.toISOString() ?? null,

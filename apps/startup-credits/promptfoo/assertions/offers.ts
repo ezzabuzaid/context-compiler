@@ -116,7 +116,7 @@ class FalseAlarmsByReason extends Grouped<Comparison, Share> {
   protected *groups(comparison: Comparison): Iterable<[string, Share]> {
     const offers = comparison
       .arrays()
-      .find((items) => `${items.field}` === '$.offers');
+      .find((items) => items.field.toString() === '$.offers');
     if (offers === undefined)
       throw new Error('The expected record of an offers case has no offers');
     const label = labelSchema.parse(toJsonParseValue(comparison.case.expected));

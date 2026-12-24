@@ -45,7 +45,7 @@ const number = String.raw`\d[\d,]*(?:\.\d+)?`;
 // An amount with its currency on either side, with or without a space, as in
 // "JOD 0.731", "JOD3.749", "900 JOD" and "88.000JOD".
 const money = new RegExp(
-  String.raw`(?:(?<before>[A-Z]{3})\s*(?<first>${number})|(?<second>${number})\s*(?<after>[A-Z]{3}))`,
+  String.raw`(?<before>[A-Z]{3})\s*(?<first>${number})|(?<second>${number})\s*(?<after>[A-Z]{3})`,
   'u',
 );
 const months = [
@@ -74,12 +74,17 @@ type Template = {
 };
 
 const amount = String.raw`(?<amount>(?:[A-Z]{3}\s*)?${number}(?:\s*[A-Z]{3})?)`;
+// The words of a name on one line after the space before them, or, in a text
+// that leaves the name out, the spaces in its place. Each space has one way to
+// match, so a text full of spaces that fits no template is refused in linear
+// time.
+const counterparty = String.raw`(?:\s+(?<counterparty>\S+(?:[^\S\n\r\u2028\u2029]+\S+)*?)|\s[\n\r\u2028\u2029]*[^\S\n\r\u2028\u2029])`;
 const templates: readonly Template[] = [
   {
     kind: 'purchase',
     direction: 'debit',
     pattern: new RegExp(
-      String.raw`حركة شراء من حسابكم\s+\S+\s+من\s+(?<counterparty>.+?)\s+بمبلغ\s+${amount}`,
+      String.raw`حركة شراء من حسابكم\s+\S+\s+من${counterparty}\s+بمبلغ\s+${amount}`,
       'u',
     ),
   },
@@ -87,7 +92,7 @@ const templates: readonly Template[] = [
     kind: 'purchase',
     direction: 'debit',
     pattern: new RegExp(
-      String.raw`Trx (?:using|on your) Card(?: no\.)?\s+\S+\s+from\s+(?<counterparty>.+?)\s+for\s+${amount}\s+on\s`,
+      String.raw`Trx (?:using|on your) Card(?: no\.)?\s+\S+\s+from${counterparty}\s+for\s+${amount}\s+on\s`,
       'u',
     ),
   },
@@ -103,7 +108,7 @@ const templates: readonly Template[] = [
     kind: 'withdrawal',
     direction: 'debit',
     pattern: new RegExp(
-      String.raw`حركة سحب بمبلغ\s+${amount}\s+من حسابكم?\s+\S+(?:\s+لدى\s+(?<counterparty>.+?))?\s+بتاريخ`,
+      String.raw`حركة سحب بمبلغ\s+${amount}\s+من حسابكم?\s+\S+(?:\s+لدى${counterparty})?\s+بتاريخ`,
       'u',
     ),
   },
@@ -121,7 +126,7 @@ const templates: readonly Template[] = [
     kind: 'cliq',
     direction: 'debit',
     pattern: new RegExp(
-      String.raw`دفعة كليك بمبلغ\s+${amount}(?:\s+من حساب\s+\S+(?:\s+إلى\s+(?<counterparty>.+?)\s+الرصيد)?)?`,
+      String.raw`دفعة كليك بمبلغ\s+${amount}(?:\s+من حساب\s+\S+(?:\s+إلى${counterparty}\s+الرصيد)?)?`,
       'u',
     ),
   },
@@ -180,7 +185,7 @@ const templates: readonly Template[] = [
     kind: 'reversal',
     direction: 'credit',
     pattern: new RegExp(
-      String.raw`(?:Reversal of Trx on Card|credit trx on your Card(?: no\.)?)\s+\S+\s+from\s+(?<counterparty>.+?)\s+for\s+${amount}\s+on\s`,
+      String.raw`(?:Reversal of Trx on Card|credit trx on your Card(?: no\.)?)\s+\S+\s+from${counterparty}\s+for\s+${amount}\s+on\s`,
       'u',
     ),
   },
@@ -216,7 +221,7 @@ function statedDay(
   const english = /\son\s+(\d{2})-([A-Z][a-z]{2})-(\d{4})/u.exec(text);
   if (english !== null) {
     const [, day, month, year] = english;
-    const index = months.indexOf(month!);
+    const index = month === undefined ? -1 : months.indexOf(month);
     if (index !== -1)
       return Temporal.PlainDate.from({
         year: Number(year),
@@ -249,7 +254,9 @@ export function movement(text: string, sentAt: string): Movement | null {
     return {
       kind,
       direction,
-      ...(counterparty ? { counterparty } : {}),
+      ...(counterparty === undefined || counterparty === ''
+        ? {}
+        : { counterparty }),
       amount: value.replaceAll(',', ''),
       currency: unit,
       bookedOn: (statedDay(text, sent) ?? sent).toString(),

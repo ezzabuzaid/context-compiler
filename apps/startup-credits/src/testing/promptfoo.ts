@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { type CustomPromisifyLegacy, promisify } from 'node:util';
 
 // promptfoo's command line, beside its main module (dist/src/index.js).
 const entrypoint = join(
@@ -27,7 +27,9 @@ export async function promptfoo(
     readonly env?: Readonly<Record<string, string>>;
   } = {},
 ): Promise<{ readonly stdout: string; readonly stderr: string }> {
-  return promisify(execFile)(
+  const command: CustomPromisifyLegacy<typeof execFile.__promisify__> =
+    execFile;
+  return promisify(command)(
     process.execPath,
     [...imports.flatMap((file) => ['--import', file]), entrypoint, ...args],
     {

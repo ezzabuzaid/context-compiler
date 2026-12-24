@@ -258,27 +258,33 @@ const cacheOf = (pages: readonly Frozen[]) =>
     text: textOf(page),
   }));
 
-type Run = {
-  readonly results: {
-    readonly prompts: readonly {
-      readonly metrics: {
-        readonly namedScores: Readonly<Record<string, number>>;
-        readonly namedScoreWeights: Readonly<Record<string, number>>;
-      };
-    }[];
-    readonly results: readonly {
-      readonly vars: Readonly<Record<string, unknown>>;
-      readonly response?: {
-        readonly output?: unknown;
-        readonly metadata?: Readonly<Record<string, unknown>>;
-      };
-      readonly score: number;
-      readonly testCase: {
-        readonly metadata?: Readonly<Record<string, unknown>>;
-      };
-    }[];
-  };
-};
+const runSchema = z.object({
+  results: z.object({
+    prompts: z.array(
+      z.object({
+        metrics: z.object({
+          namedScores: z.record(z.string(), z.number()),
+          namedScoreWeights: z.record(z.string(), z.number()),
+        }),
+      }),
+    ),
+    results: z.array(
+      z.object({
+        vars: z.record(z.string(), z.unknown()),
+        response: z
+          .object({
+            output: z.unknown(),
+            metadata: z.record(z.string(), z.unknown()).optional(),
+          })
+          .optional(),
+        score: z.number(),
+        testCase: z.object({
+          metadata: z.record(z.string(), z.unknown()).optional(),
+        }),
+      }),
+    ),
+  }),
+});
 
 // Runs promptfoo's command line on the eval's promptfooconfig.ts with this
 // answer key and cache in place of the real ones, so the real generator,
@@ -332,8 +338,8 @@ export default {
     },
   );
   assert.deepEqual(unplanned, [], stderr);
-  const run: Run = JSON.parse(
-    await readFile(join(folder.path, 'out.json'), 'utf8'),
+  const run = runSchema.parse(
+    JSON.parse(await readFile(join(folder.path, 'out.json'), 'utf8')),
   );
   const [prompt] = run.results.prompts;
   assert.ok(prompt);
@@ -633,7 +639,7 @@ void describe('the offers eval over the test pages', () => {
       // @zukhruf/evals/promptfoo).
       assert.deepEqual(
         run.results.results
-          .filter(({ response }) => response?.metadata?.['failed'])
+          .filter(({ response }) => Boolean(response?.metadata?.['failed']))
           .map(({ response }) => response?.output),
         scenario.failed === undefined ? [] : ['null'],
       );

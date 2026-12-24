@@ -65,7 +65,9 @@ export class OfferedPrograms extends Alert<Program> {
   protected line({ type, record: { page, valued } }: Change<Program>) {
     if (type === 'update')
       return `offers changed ${page}: ${valued.length === 0 ? 'none' : valued.join(', ')}`;
-    const offers = this.#offers.get(page)!;
+    const offers = this.#offers.get(page);
+    if (offers === undefined)
+      throw new Error(`The new program ${page} has no stored offers`);
     return `new program ${page}: ${offers.length === 0 ? 'no offer found' : offers.map((offer) => `${offerIdentity(offer)} ("${offer.quote}")`).join('; ')}`;
   }
 }

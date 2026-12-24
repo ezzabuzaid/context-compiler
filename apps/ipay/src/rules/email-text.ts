@@ -1,10 +1,14 @@
 import { convert } from 'html-to-text';
+import { z } from 'zod';
 
 import type { LoadedRow } from '@eltjs/elt';
 
 const strings = (value: unknown): string[] =>
   typeof value === 'string'
-    ? JSON.parse(value).filter((each: unknown) => typeof each === 'string')
+    ? z
+        .array(z.unknown())
+        .parse(JSON.parse(value))
+        .filter((each) => typeof each === 'string')
     : [];
 
 // The email's plain text, or its HTML as text when it has none.

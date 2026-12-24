@@ -483,10 +483,13 @@ async function running(
   await using interception = new Msw().intercept(
     ...internet(pages, model, decisions, { asked, decided, unplanned }),
   );
-  interception.server.events.on('request:start', ({ request }) => {
-    requests.push(request.url);
-    check();
-  });
+  interception.server.events.on(
+    'request:start',
+    ({ request }: { readonly request: Request }) => {
+      requests.push(request.url);
+      check();
+    },
+  );
   interception.server.events.on('request:end', check);
   await using folder = await new TemporaryFiles().directory('codex-');
   await writeFile(join(folder.path, 'auth.json'), codexLogin, { mode: 0o600 });
@@ -515,9 +518,13 @@ async function running(
       clock: globalThis,
     },
   ).start({ stdin: 'ignore', stderr: 'stream', signal: limit });
-  stopped.signal.addEventListener('abort', () => app.signal('SIGINT'), {
-    once: true,
-  });
+  stopped.signal.addEventListener(
+    'abort',
+    () => {
+      app.signal('SIGINT');
+    },
+    { once: true },
+  );
   const stdout = (async () => {
     for await (const line of app.lines()) {
       lines.push(line);
