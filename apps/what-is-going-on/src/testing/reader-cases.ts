@@ -35,7 +35,8 @@ function site(
 
 // The port of a server that listens on TCP.
 function listening(address: string | AddressInfo | null) {
-  assert.ok(address !== null && typeof address === 'object');
+  assert.ok(address !== null);
+  assert.ok(typeof address === 'object');
   return address;
 }
 
