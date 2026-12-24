@@ -211,6 +211,13 @@ export class FollowElt extends CheckoutBump {
       for (const { path, text } of moved)
         await writeFile(join(this.root, path), text);
       await writeFile(join(this.root, LOCKFILE), lockfile);
+      // A release reaches npm package by package, and @zukhruf/powerd, which
+      // elt does not install, is among the last. NewestRelease of
+      // @zukhruf/git-hooks reads npm's error the same way.
+      if (/^npm error code ETARGET$/m.test(install.stderr))
+        return this.skip(
+          `skipped: @zukhruf ${target} is still reaching npm; the next push takes it`,
+        );
       return this.fail(
         `npm install failed while @zukhruf moved to ${target}, so nothing moved:\n${install.stderr.trim()}`,
       );

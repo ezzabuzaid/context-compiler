@@ -556,6 +556,47 @@ test('the step installs the version of elt, not a newer release that the registr
   );
 });
 
+test('the push goes on, and no file changes, while a package of the version of elt is still reaching npm', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('follow-elt-');
+  await using npm = await registry(folder.path);
+  await npm.publish('@zukhruf/x', '0.8.1');
+  await npm.publish('@zukhruf/y', '0.8.1');
+  const root = join(folder.path, 'cc');
+  await write(join(root, 'package.json'), {
+    name: 'cc',
+    private: true,
+    dependencies: { '@zukhruf/x': '^0.8.1', '@zukhruf/y': '^0.8.1' },
+  });
+  await write(
+    join(root, '.npmrc'),
+    `@zukhruf:registry=${npm.url}\ncache=${join(folder.path, 'npm-cache')}\nupdate-notifier=false\n`,
+  );
+  await write(join(root, '.gitignore'), 'node_modules\n');
+  await run('npm', ['install', '--no-audit', '--no-fund'], root);
+  await commitAll(root);
+  await npm.publish('@zukhruf/x', '0.8.2');
+  await write(
+    join(folder.path, 'elt', 'node_modules', '@zukhruf', 'x', 'package.json'),
+    { name: '@zukhruf/x', version: '0.8.2' },
+  );
+  const head = await git(root, 'rev-parse', 'HEAD');
+
+  // Act
+  const outcomes = await push(root, sendingMain(head));
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    {
+      kind: 'skip',
+      message:
+        'skipped: @zukhruf 0.8.2 is still reaching npm; the next push takes it',
+    },
+  ]);
+  assert.equal(await git(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(await git(root, 'status', '--porcelain'), '');
+});
+
 // A repo whose apps/desktop pins electron 45.0.0, installed from `npm` and
 // committed on main. Its nx is a stand-in, because the real one would need
 // this whole workspace: it writes its arguments and the electron it finds
