@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -53,13 +54,14 @@ async function checkout(
   },
 ) {
   const root = join(folder, 'cc');
-  const names = Object.keys(ours);
+  const installed = Object.entries(ours);
+  const dependencies = Object.fromEntries(
+    installed.map(([name, version]) => [name, `^${version}`]),
+  );
   await write(join(root, 'package.json'), {
     name: 'cc',
     private: true,
-    dependencies: Object.fromEntries(
-      names.map((name) => [name, `^${ours[name]}`]),
-    ),
+    dependencies,
   });
   await write(join(root, 'package-lock.json'), {
     name: 'cc',
@@ -68,14 +70,12 @@ async function checkout(
     packages: {
       '': {
         name: 'cc',
-        dependencies: Object.fromEntries(
-          names.map((name) => [name, `^${ours[name]}`]),
-        ),
+        dependencies,
       },
       ...Object.fromEntries(
-        names.map((name) => [
+        installed.map(([name, version]) => [
           `node_modules/${name}`,
-          { version: ours[name], license: 'MIT' },
+          { version, license: 'MIT' },
         ]),
       ),
     },
@@ -118,16 +118,18 @@ function sendingMain(head: string) {
   return `refs/heads/main ${head} refs/heads/main ${absent}\n`;
 }
 
+interface Release {
+  readonly manifest: object;
+  readonly published: string;
+}
+
 // npm cannot install a version that no registry serves, and the public
 // registry cannot serve made-up releases, so the bump tests run npm against
 // this stand-in: an HTTP registry that serves the packuments and the
 // tarballs (made by npm pack) of the versions the test publishes, each with
 // the time it was published, as npm's `time` field gives it.
 async function registry(folder: string) {
-  const packuments = new Map<
-    string,
-    Map<string, { readonly manifest: object; readonly published: string }>
-  >();
+  const packuments = new Map<string, Map<string, Release>>();
   const tarballs = new Map<string, Buffer>();
   const server = createServer((request, response) => {
     const path = decodeURIComponent(
@@ -193,32 +195,25 @@ async function registry(folder: string) {
       await write(join(source, 'package.json'), manifest);
       for (const [path, text] of Object.entries(files))
         await write(join(source, path), text);
-      // npm 12 prints the pack of each package under its name.
-      const packed: Record<
-        string,
-        { filename: string; shasum: string; integrity: string }
-      > = JSON.parse(
-        await run(
-          'npm',
-          ['pack', '--json', '--pack-destination', source],
-          source,
-        ),
-      );
-      const pack = packed[name];
-      if (pack === undefined) throw new Error(`npm pack printed no ${name}`);
-      const { filename, shasum, integrity } = pack;
+      const filename = (
+        await run('npm', ['pack', '--pack-destination', source], source)
+      ).trim();
+      const tarball = await readFile(join(source, filename));
       const file = `-/${filename}`;
-      tarballs.set(file, await readFile(join(source, filename)));
-      packuments.set(
-        name,
-        (packuments.get(name) ?? new Map()).set(version, {
-          manifest: {
-            ...manifest,
-            dist: { tarball: `${url}${file}`, shasum, integrity },
+      tarballs.set(file, tarball);
+      const versions = packuments.get(name) ?? new Map<string, Release>();
+      versions.set(version, {
+        manifest: {
+          ...manifest,
+          dist: {
+            tarball: `${url}${file}`,
+            shasum: hash('sha1', tarball),
+            integrity: `sha512-${hash('sha512', tarball, 'base64')}`,
           },
-          published: new Date().toISOString(),
-        }),
-      );
+        },
+        published: new Date().toISOString(),
+      });
+      packuments.set(name, versions);
     },
     [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
   };
@@ -425,17 +420,16 @@ test('the step moves every @zukhruf pin to the version of elt, installs, commits
     ['package-lock.json', 'package.json', 'packages/a/package.json'],
   );
   assert.equal(await git(root, 'status', '--porcelain'), '');
-  const lockfile = JSON.parse(
-    await readFile(join(root, 'package-lock.json'), 'utf8'),
-  );
-  assert.deepEqual(
-    [
-      lockfile.packages['node_modules/@zukhruf/x'].version,
-      lockfile.packages['node_modules/@zukhruf/y'].version,
-      lockfile.packages[''].dependencies['@zukhruf/x'],
-      lockfile.packages['packages/a'].dependencies['@zukhruf/y'],
-    ],
-    ['0.8.2', '0.8.2', '^0.8.2', '^0.8.2'],
+  assert.partialDeepStrictEqual(
+    JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')),
+    {
+      packages: {
+        'node_modules/@zukhruf/x': { version: '0.8.2' },
+        'node_modules/@zukhruf/y': { version: '0.8.2' },
+        '': { dependencies: { '@zukhruf/x': '^0.8.2' } },
+        'packages/a': { dependencies: { '@zukhruf/y': '^0.8.2' } },
+      },
+    },
   );
   assert.deepEqual(await push(root, sendingMain(head)), [
     { kind: 'pass', message: '@zukhruf packages are at 0.8.2, as in ../elt' },
@@ -551,15 +545,14 @@ test('the step installs the version of elt, not a newer release that the registr
     kind: 'fail',
     message: `moved @zukhruf to 0.8.2 in ${head.slice(0, 7)}; push again`,
   });
-  const lockfile = JSON.parse(
-    await readFile(join(root, 'package-lock.json'), 'utf8'),
-  );
-  assert.deepEqual(
-    [
-      lockfile.packages['node_modules/@zukhruf/x'].version,
-      lockfile.packages['node_modules/@zukhruf/y'].version,
-    ],
-    ['0.8.2', '0.8.2'],
+  assert.partialDeepStrictEqual(
+    JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')),
+    {
+      packages: {
+        'node_modules/@zukhruf/x': { version: '0.8.2' },
+        'node_modules/@zukhruf/y': { version: '0.8.2' },
+      },
+    },
   );
 });
 
@@ -609,10 +602,13 @@ if (electron.breaksTheApp) {
   return { root, head: await git(root, 'rev-parse', 'HEAD') };
 }
 
-async function installedElectron(root: string): Promise<string> {
-  return JSON.parse(
-    await readFile(join(root, 'node_modules/electron/package.json'), 'utf8'),
-  ).version;
+async function assertInstalledElectron(root: string, version: string) {
+  assert.partialDeepStrictEqual(
+    JSON.parse(
+      await readFile(join(root, 'node_modules/electron/package.json'), 'utf8'),
+    ),
+    { version },
+  );
 }
 
 test('a newer stable electron moves the pin and the lockfile, is checked on the app, and stops the push once', async () => {
@@ -645,10 +641,9 @@ test('a newer stable electron moves the pin and the lockfile, is checked on the 
     ['apps/desktop/package.json', 'package-lock.json'],
   );
   assert.equal(await git(root, 'status', '--porcelain'), '');
-  assert.equal(
-    JSON.parse(await git(root, 'show', 'HEAD:apps/desktop/package.json'))
-      .dependencies.electron,
-    '46.0.0',
+  assert.partialDeepStrictEqual(
+    JSON.parse(await git(root, 'show', 'HEAD:apps/desktop/package.json')),
+    { dependencies: { electron: '46.0.0' } },
   );
   assert.deepEqual(await push(root, sendingMain(moved), step), [
     { kind: 'pass', message: 'electron is at 46.0.0' },
@@ -678,7 +673,7 @@ test('an electron that breaks the app is undone and named, and the push goes on'
   assert.match(outcome.message, /desktop:e2e failed/);
   assert.equal(await git(root, 'rev-parse', 'HEAD'), head);
   assert.equal(await git(root, 'status', '--porcelain'), '');
-  assert.equal(await installedElectron(root), '45.0.0');
+  await assertInstalledElectron(root, '45.0.0');
 });
 
 test('a prerelease of electron moves nothing', async () => {
@@ -727,7 +722,7 @@ test('a newer electron waits, and touches no file, while a peer edits the manife
   assert.match(outcome.message, /electron 46\.0\.0 is out/);
   assert.match(outcome.message, / M apps\/desktop\/package\.json/);
   assert.equal(await readFile(manifest, 'utf8'), edited);
-  assert.equal(await installedElectron(root), '45.0.0');
+  await assertInstalledElectron(root, '45.0.0');
 });
 
 test('the push goes on when npm does not answer', async () => {

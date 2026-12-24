@@ -219,11 +219,13 @@ export abstract class Connector {
           `${count} ${count === 1 ? title.replace(/(x)es$|s$/, '$1') : title}`,
         ];
       }),
-      ...(scope.startAt ? [`from ${localDay(Date.parse(scope.startAt))}`] : []),
+      ...(scope.startAt === undefined
+        ? []
+        : [`from ${localDay(Date.parse(scope.startAt))}`]),
       // endAt is exclusive: the last day covered is the one before it.
-      ...(scope.endAt
-        ? [`until ${localDay(Date.parse(scope.endAt) - 1)}`]
-        : []),
+      ...(scope.endAt === undefined
+        ? []
+        : [`until ${localDay(Date.parse(scope.endAt) - 1)}`]),
     ];
     return parts.length === 0 ? 'everything' : parts.join(', ');
   }

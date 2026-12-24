@@ -1,6 +1,5 @@
 import { type Command as Declaration, Option } from 'commander';
 
-import { SyncReport } from '../sync-report.ts';
 import { Command, type Output } from './command.ts';
 import { SyncWatchCommand } from './sync-watch.ts';
 
@@ -24,11 +23,7 @@ export class SyncCommand extends Command {
     interactive: boolean,
   ): Promise<Output | undefined> {
     const { connector } = declaration.opts<{ connector?: string[] }>();
-    await this.imports.sync(
-      connector,
-      new SyncReport(interactive),
-      this.signal,
-    );
+    await this.sync(connector, interactive);
     return undefined;
   }
 }

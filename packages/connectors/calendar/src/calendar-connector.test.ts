@@ -12,7 +12,7 @@ import { postgresSession, warehouse } from '@eltjs/elt-postgresql';
 import { googleSession } from '@eltjs/google-auth';
 import { StubEventKitHelper } from '@eltjs/sdk-apple-eventkit/testing';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
-import { Settings } from '@workspace/settings';
+import { Settings, openSettingsDatabase } from '@workspace/settings';
 
 import manifest from '../package.json' with { type: 'json' };
 import CalendarConnector from './calendar-connector.ts';
@@ -190,7 +190,7 @@ test('an import whose Google session needs a consent nobody can give loads the e
   );
   const root = join(scratch.path, 'Imports');
   {
-    using created = Settings.open(root);
+    using created = openSettingsDatabase(root);
     Settings.declaration.apply(created, { rows: 'keep' });
   }
   using settings = new Settings(root);

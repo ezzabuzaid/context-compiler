@@ -8,6 +8,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 import { Msw } from '@zukhruf/testing/msw';
 import { HttpResponse, http, passthrough } from 'msw';
+import type { HttpNetworkFrameEventMap } from 'msw/experimental';
 import { z } from 'zod';
 
 // A page with its content type, or a page that never answers, so the pass
@@ -99,9 +100,7 @@ type Search = { readonly for: readonly string[] } & (
   | { readonly status: number; readonly body: Record<string, unknown> }
 );
 
-const evaluations: Readonly<
-  Record<string, Readonly<Record<string, Evaluation>>>
-> = {
+const evaluations = {
   [claude]: {
     [givesCredits]: {
       quote:
@@ -136,7 +135,7 @@ const evaluations: Readonly<
       reasoning: 'The paper is about memory for agents.',
     },
   },
-};
+} satisfies Internet['evaluations'];
 const fieldAnswers: Readonly<
   Record<string, Readonly<Record<string, FieldAnswer>>>
 > = {
@@ -386,10 +385,7 @@ const internet = (
             prompt,
           });
           const answer = searches[searched++];
-          if (
-            answer === undefined ||
-            !answer.for.every((text) => prompt.includes(text))
-          ) {
+          if (answer?.for.every((text) => prompt.includes(text)) !== true) {
             heard.unplanned.push(`unplanned search ${searched}`);
             return HttpResponse.error();
           }
@@ -519,11 +515,15 @@ async function running(
   await using interception = new Msw().intercept(
     ...internet(planned, { ...seen, unplanned }),
   );
-  interception.server.events.on('request:start', ({ request }) => {
-    if (api !== undefined && request.url.startsWith(api)) return;
-    seen.requests.push(request.url);
-    check();
-  });
+  // msw types the events of this server as any.
+  interception.server.events.on(
+    'request:start',
+    ({ request }: HttpNetworkFrameEventMap['request:start']) => {
+      if (api !== undefined && request.url.startsWith(api)) return;
+      seen.requests.push(request.url);
+      check();
+    },
+  );
   interception.server.events.on('request:end', check);
   await using folder = await new TemporaryFiles().directory('codex-');
   await writeFile(join(folder.path, 'auth.json'), codexLogin, { mode: 0o600 });
@@ -563,9 +563,13 @@ async function running(
   });
   // SIGINT when the calls end, as Ctrl-C stops the app; the deadline stops
   // a stop that hangs.
-  ended.signal.addEventListener('abort', () => app.signal('SIGINT'), {
-    once: true,
-  });
+  ended.signal.addEventListener(
+    'abort',
+    () => {
+      app.signal('SIGINT');
+    },
+    { once: true },
+  );
   // How the test's calls to the API ended.
   const calls: { state: 'waiting' | 'done' | { readonly error: Error } } = {
     state: 'waiting',
@@ -768,7 +772,7 @@ test("a dataset's items are the pages its list links that meet every criterion, 
               {
                 criterion: givesCredits,
                 state: 'judged',
-                ...evaluations[claude]![givesCredits],
+                ...evaluations[claude][givesCredits],
               },
             ],
             fields: {
@@ -788,7 +792,7 @@ test("a dataset's items are the pages its list links that meet every criterion, 
               {
                 criterion: givesCredits,
                 state: 'judged',
-                ...evaluations[microsoft]![givesCredits],
+                ...evaluations[microsoft][givesCredits],
               },
             ],
             fields: {
@@ -875,7 +879,7 @@ test('an options field is asked with its options, and a value outside them is a 
       const [item] = items.data;
 
       assert.equal(item?.url, claude);
-      assert.deepEqual(
+      assert.equal(
         z.object({ state: z.string() }).parse(item.fields['run_by']).state,
         'failed',
       );
@@ -1454,8 +1458,9 @@ test("a fetch answers the article of each page now and keeps no dataset; a page 
         errors.map(({ url }) => url),
         [paper, missing],
       );
-      assert.match(errors[0]!.reason, /robots\.txt .* disallows/u);
-      assert.match(errors[1]!.reason, /404/u);
+      const [disallowed = '', gone = ''] = errors.map(({ reason }) => reason);
+      assert.match(disallowed, /robots\.txt .* disallows/u);
+      assert.match(gone, /404/u);
       assert.deepEqual(datasets.body, { data: [] });
     },
   });
@@ -1571,13 +1576,13 @@ test('a monitor whose target cannot be read records the failed run with its reas
         runs.map((run) => run?.state),
         ['failed', 'failed', 'failed'],
       );
-      const [gone, disallowed, unsearched] = runs.map((run) =>
+      const [gone = '', disallowed = '', unsearched = ''] = runs.map((run) =>
         run?.state === 'failed' ? run.error : '',
       );
-      assert.match(gone!, /404/u);
-      assert.match(disallowed!, /robots\.txt .* disallows/u);
+      assert.match(gone, /404/u);
+      assert.match(disallowed, /robots\.txt .* disallows/u);
       assert.match(
-        unsearched!,
+        unsearched,
         /The server had an error while processing your request\./u,
       );
       assert.deepEqual(events, [[], [], []]);
@@ -1702,20 +1707,20 @@ test("a page monitor's first run reads its baseline and reports nothing; a later
       const [changed] = log.data.map((event) => pageChangedSchema.parse(event));
 
       assert.equal(log.data.length, 1);
-      assert.equal(changed!.data.url, claude);
-      const [from, to] = changed!.data.diff.split('\n');
+      assert.equal(changed?.data.url, claude);
+      const [from = '', to = ''] = changed.data.diff.split('\n');
       assert.match(
-        from!,
+        from,
         /^--- https:\/\/claude\.com\/programs\/startups\t\d{4}-\d\d-\d\dT[\d:.]+Z$/u,
       );
       assert.match(
-        to!,
+        to,
         /^\+\+\+ https:\/\/claude\.com\/programs\/startups\t\d{4}-\d\d-\d\dT[\d:.]+Z$/u,
       );
       // Each header gives when its text was read: the old one, a day before.
-      const readAt = (header: string) => header.split('\t')[1]!;
-      assert.ok(readAt(from!) < readAt(to!), `${from}\n${to}`);
-      assert.deepEqual(changedLines(changed!.data.diff), [
+      const readAt = (header: string) => header.split('\t')[1] ?? '';
+      assert.ok(readAt(from) < readAt(to), `${from}\n${to}`);
+      assert.deepEqual(changedLines(changed.data.diff), [
         `-${credits}`,
         `+${community}`,
       ]);
@@ -1839,7 +1844,7 @@ test("a search monitor's first run reads its baseline and reports nothing; a lat
 
       assert.equal(run?.state, 'failed');
       assert.match(
-        run?.state === 'failed' ? run.error : '',
+        run.error,
         /The server had an error while processing your request\./u,
       );
       assert.deepEqual((await monitorEvents(api, id, after)).data, []);
@@ -1979,7 +1984,7 @@ test("a dataset monitor runs the dataset's search again with its query and crite
 
       assert.equal(run?.state, 'failed');
       assert.match(
-        run?.state === 'failed' ? run.error : '',
+        run.error,
         /The server had an error while processing your request\./u,
       );
       assert.equal(progress.search.state, 'failed');

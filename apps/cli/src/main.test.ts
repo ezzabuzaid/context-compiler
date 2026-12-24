@@ -44,7 +44,7 @@ test('enable and disable print the selections as JSON, and connectors that two p
   await using scratch = await new TemporaryFiles().directory('cli-main-');
   // enable and disable change only the settings, so the CLI reaches no
   // warehouse. Its own HOME holds no user connector.
-  const cli = async (...args: string[]) => {
+  const cli = async (...args: string[]): Promise<unknown> => {
     const run = await new Command(
       process.execPath,
       [main, '--directory', scratch.path, ...args, '--json'],

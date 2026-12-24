@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 
+import { errorMessage } from '../error-message.ts';
 import * as inputs from '../inputs.ts';
 import queue, { monitors } from '../queue.ts';
 import store from '../store.ts';
@@ -77,7 +78,7 @@ export default function (router: Hono) {
       } catch (error) {
         store.deleteMonitor(monitor.id);
         throw new HTTPException(400, {
-          message: `The cron is not valid: ${Error.isError(error) ? error.message : String(error)}`,
+          message: `The cron is not valid: ${errorMessage(error)}`,
           cause: { code: 'invalid_argument' },
         });
       }

@@ -51,6 +51,7 @@ import {
   SyncPasses,
   WatchPasses,
   failed,
+  syncLines,
 } from './sync.ts';
 
 // Shows a sync from its start to its finish or interruption, each pass in
@@ -88,7 +89,7 @@ type ImportRun = {
   readonly flights: SingleFlight<readonly SyncLine[]>;
   readonly connector: Connector;
   readonly selection: Selection;
-  show(line: SyncLine): void;
+  readonly show: (line: SyncLine) => void;
 };
 
 export type { Selection };
@@ -266,7 +267,10 @@ export class Imports {
   // an import runs in one of them at a time, and the rest wait for its lines.
   #flightStore(): SocketStore<readonly SyncLine[]> {
     return new SocketStore(this.root, {
-      codec: { encode: JSON.stringify, decode: JSON.parse },
+      codec: {
+        encode: (lines) => JSON.stringify(lines),
+        decode: (text) => syncLines.parse(JSON.parse(text)),
+      },
       clock: globalThis,
     });
   }
@@ -279,18 +283,18 @@ export class Imports {
   // Ctrl-C or SIGTERM abort it, each pass it runs stops and is recorded as
   // cancelled, each wait for another sync's pass ends, and the sync rejects
   // with the signal's reason: what it committed stays and its checkpoints
-  // resume it. A pass that did not load completely, or one it waited for whose
-  // sync stopped first, leaves exit status 1; a connector turned off meanwhile
-  // does not. An error no pass recorded, as when an import's sync history
-  // cannot install itself, fails only its connector: the others finish and
-  // show their passes, then the sync names it and exits 1.
+  // resume it. Gives whether every import loaded: false for a pass that did not
+  // load completely, or one it waited for whose sync stopped first, but not for
+  // a connector turned off meanwhile. An error no pass recorded, as when an
+  // import's sync history cannot install itself, fails only its connector: the
+  // others finish and show their passes, then the sync rejects with it.
   async sync(
     only: readonly string[] | undefined,
     observer: SyncObserver,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const errors: unknown[] = [];
-    await this.#each(only, observer, signal, async (run) => {
+    const loaded = await this.#each(only, observer, signal, async (run) => {
       const { settings, flights, connector, selection, show } = run;
       const directory = settings.directory(selection);
       // What this sync shows of its own pass, for the syncs that wait on it.
@@ -366,6 +370,7 @@ export class Imports {
           )
           .join('\n'),
       );
+    return loaded;
   }
 
   // Keeps each enabled connector's import current, or only those named: a pass
@@ -521,14 +526,14 @@ export class Imports {
 
   // Removes the imports that a new selection replaced; then each enabled
   // connector, or each one named, run side by side and shown through the
-  // observer, which hears when signal aborts; and the exit status. Once signal
-  // aborts, it rejects with its reason after every import ended.
+  // observer, which hears when signal aborts. Gives whether every import loaded.
+  // Once signal aborts, it rejects with its reason after every import ended.
   async #each(
     only: readonly string[] | undefined,
     observer: SyncObserver,
     signal: AbortSignal,
     each: (run: ImportRun) => Promise<void>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     using settings = new Settings(this.root);
     const selections = settings.enabled();
     if (selections.length === 0)
@@ -576,11 +581,10 @@ export class Imports {
     );
     signal.throwIfAborted();
     observer.finish();
-    process.exitCode =
+    return (
       !unsynced &&
       passes.every(({ status }) => ['succeeded', 'cancelled'].includes(status))
-        ? 0
-        : 1;
+    );
   }
 
   // Every connector, enabled ones first: disabled connectors have no sync
@@ -848,7 +852,11 @@ function interruptible(
   signal: AbortSignal,
 ): Disposable {
   const listening = new DisposableStack();
-  listening.use(addAbortListener(signal, () => observer.interrupted()));
+  listening.use(
+    addAbortListener(signal, () => {
+      observer.interrupted();
+    }),
+  );
   const cancelled = (code: number) => {
     if (code !== 0) return;
     observer.interrupted();
@@ -856,7 +864,9 @@ function interruptible(
     process.kill(process.pid, 'SIGINT');
   };
   process.on('exit', cancelled);
-  listening.defer(() => process.off('exit', cancelled));
+  listening.defer(() => {
+    process.off('exit', cancelled);
+  });
   return listening;
 }
 

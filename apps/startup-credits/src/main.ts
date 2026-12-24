@@ -37,7 +37,8 @@ await Promise.all([
       // a missing or rejected credential fails every refresh, so the app
       // stops.
       if (event.kind === 'refresh') {
-        if (CallFailures.isCredentialError(event.error)) throw event.error;
+        if (new CallFailures().isCredentialError(event.error))
+          throw event.error;
         console.log(
           `could not refresh ${event.dataset}: ${reasonOf(event.error)}`,
         );

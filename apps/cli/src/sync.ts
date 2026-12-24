@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import { z } from 'zod';
+
 import {
   type CopyOutcome,
   CopyProgress,
@@ -42,6 +44,31 @@ export type SyncLine =
   | { readonly connector: string; readonly status: 'removed' }
   | { readonly connector: string; readonly status: 'interrupted' }
   | { readonly connector: string; readonly status: 'watched' };
+
+// The lines of an import's pass, as the process that ran it sends them to the
+// syncs that wait for it.
+export const syncLines: z.ZodType<readonly SyncLine[]> = z.array(
+  z.union([
+    z.object({
+      connector: z.string(),
+      status: z.enum(['succeeded', 'partial', 'failed', 'cancelled']),
+      seconds: z.number(),
+      streams: z.array(
+        z.object({
+          stream: z.string(),
+          written: z.number(),
+          deleted: z.number(),
+          errors: z.array(z.string()),
+        }),
+      ),
+      error: z.string().nullable(),
+    }),
+    z.object({
+      connector: z.string(),
+      status: z.enum(['removed', 'interrupted', 'watched']),
+    }),
+  ]),
+);
 
 // What a sync shows of each pass while it runs and once it ends, and each
 // copy the import cleared to load it again.

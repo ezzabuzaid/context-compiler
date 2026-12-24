@@ -84,15 +84,7 @@
       },
       {
         "filter": {
-          "projects": [
-            "cli",
-            "connector-manifest",
-            "ipay",
-            "model-calls",
-            "settings",
-            "startup-credits",
-            "websets"
-          ]
+          "projects": ["ipay", "startup-credits"]
         },
         "options": {
           "max-warnings": -1

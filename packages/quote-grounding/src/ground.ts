@@ -7,8 +7,8 @@ export type Span = { readonly start: number; readonly end: number };
 function folded(text: string) {
   let value = '';
   const spans: Span[] = [];
-  for (let index = 0; index < text.length;) {
-    const character = String.fromCodePoint(text.codePointAt(index)!);
+  let index = 0;
+  for (const character of text) {
     const space = /\s/u.test(character);
     if (!space || (value !== '' && !value.endsWith(' '))) {
       const kept = space ? ' ' : character.toLowerCase();
@@ -29,9 +29,9 @@ export function ground(text: string, quote: string): Span | null {
   if (needle === '') return null;
   const page = folded(text);
   const at = page.value.indexOf(needle);
-  if (at === -1) return null;
-  return {
-    start: page.spans[at]!.start,
-    end: page.spans[at + needle.length - 1]!.end,
-  };
+  // A needle that is not in the page is at -1, where there is no span.
+  const first = page.spans[at];
+  const last = page.spans[at + needle.length - 1];
+  if (first === undefined || last === undefined) return null;
+  return { start: first.start, end: last.end };
 }

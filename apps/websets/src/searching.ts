@@ -1,13 +1,11 @@
 import { z } from 'zod';
 
 import type { Read } from './checks/check.ts';
+import { errorMessage } from './error-message.ts';
 import { type Found, search } from './search.ts';
 import store, { type Dataset } from './store.ts';
 
 const jobSchema = z.object({ dataset: z.string() });
-
-const reasonOf = (error: unknown) =>
-  Error.isError(error) ? error.message : String(error);
 
 // Searches the web for a dataset's pages with its query and criteria, and
 // keeps how the search went in the dataset's progress: pending while it runs,
@@ -33,9 +31,10 @@ export async function searchFor(
     if (signal.aborted) {
       throw error;
     }
-    store.searchFailed(dataset.id, reasonOf(error));
-    console.log(`could not search for ${dataset.id}: ${reasonOf(error)}`);
-    return { failure: reasonOf(error) };
+    const failure = errorMessage(error);
+    store.searchFailed(dataset.id, failure);
+    console.log(`could not search for ${dataset.id}: ${failure}`);
+    return { failure };
   }
 }
 

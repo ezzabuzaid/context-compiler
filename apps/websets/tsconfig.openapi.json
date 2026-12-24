@@ -1,5 +1,5 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "../../tsconfig.strict.json",
   "compilerOptions": {
     // The declarations that @sdk-it/core 0.46.11 publishes import ./deriver
     // and ./paths without a file extension, which nodenext rejects.

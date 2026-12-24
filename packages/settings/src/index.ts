@@ -2,6 +2,7 @@ export {
   ConnectorRemovedError,
   type SavedSelections,
   Settings,
+  openSettingsDatabase,
 } from './settings.ts';
 export {
   type ConnectorFacts,

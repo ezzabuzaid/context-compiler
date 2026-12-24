@@ -19,8 +19,8 @@ import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
 import { selectionProblems } from '@workspace/settings';
 
+import { type DayBound, since, until } from '../day-bound.ts';
 import type { Selection } from '../imports.ts';
-import { SyncReport } from '../sync-report.ts';
 import { Command, type Output } from './command.ts';
 
 type Narrowed = {
@@ -57,13 +57,12 @@ export class SetupCommand extends Command {
         return id;
       };
     const date =
-      (flag: 'since' | 'until') =>
+      (bound: DayBound) =>
       (value: string): string => {
-        const { scope } = current(flag);
-        const bound = flag === 'since' ? 'startAt' : 'endAt';
-        const instant = boundOf(bound, value);
+        const { scope } = current(bound.flag);
+        const instant = bound.parse(value);
         if (instant === null) throw new InvalidArgumentError('Use YYYY-MM-DD');
-        scope[bound] = instant;
+        scope[bound.key] = instant;
         return value;
       };
     declaration
@@ -89,13 +88,13 @@ export class SetupCommand extends Command {
         new Option(
           '--since <date>',
           "import records of the --connector before it from this day (YYYY-MM-DD, on this Mac's clock)",
-        ).argParser(date('since')),
+        ).argParser(date(since)),
       )
       .addOption(
         new Option(
           '--until <date>',
           "import records of the --connector before it through this day (YYYY-MM-DD, on this Mac's clock)",
-        ).argParser(date('until')),
+        ).argParser(date(until)),
       )
       .option(
         '--no-attachments',
@@ -140,11 +139,7 @@ export class SetupCommand extends Command {
     await this.imports.select(selections, this.signal);
     // A sync reports itself.
     if (sync) {
-      await this.imports.sync(
-        undefined,
-        new SyncReport(interactive),
-        this.signal,
-      );
+      await this.sync(undefined, interactive);
       return undefined;
     }
     return {
@@ -181,7 +176,10 @@ export class SetupCommand extends Command {
       initialValues: ticked,
       required: true,
     });
-    if (isCancel(chosen)) return cancelled();
+    if (isCancel(chosen)) {
+      cancelled();
+      return;
+    }
 
     const checking = spinner();
     checking.start('Checking access');
@@ -203,8 +201,8 @@ export class SetupCommand extends Command {
 
     const narrowable = chosen.filter(
       (connector) =>
-        choices.get(connector)?.some(({ options }) => options.length > 0) ||
-        connector.datedBy !== null,
+        choices.get(connector)?.some(({ options }) => options.length > 0) ===
+          true || connector.datedBy !== null,
     );
     const narrowing =
       narrowable.length === 0
@@ -222,7 +220,10 @@ export class SetupCommand extends Command {
             ),
             required: false,
           });
-    if (isCancel(narrowing)) return cancelled();
+    if (isCancel(narrowing)) {
+      cancelled();
+      return;
+    }
 
     const selections: Selection[] = [];
     for (const connector of chosen) {
@@ -241,7 +242,10 @@ export class SetupCommand extends Command {
         choices.get(connector) ?? [],
         previous.get(connector.name)?.scope ?? {},
       );
-      if (scope === null) return cancelled();
+      if (scope === null) {
+        cancelled();
+        return;
+      }
       selections.push({ connector: connector.name, scope, includeAttachments });
     }
     await this.imports.select(selections, this.signal);
@@ -258,8 +262,7 @@ export class SetupCommand extends Command {
     outro(
       `Saved ${selections.map(({ connector, scope }) => this.imports.connector(connector).titled(scope)).join(', ')}.`,
     );
-    if (sync === true)
-      await this.imports.sync(undefined, new SyncReport(true), this.signal);
+    if (sync === true) await this.sync(undefined, true);
   }
 
   async #narrow(
@@ -285,23 +288,20 @@ export class SetupCommand extends Command {
         scope[choice.scope] = [...(scope[choice.scope] ?? []), ...ids];
     }
     if (datedBy !== null)
-      for (const [bound, label] of [
-        ['startAt', 'since'],
-        ['endAt', 'until'],
-      ] as const) {
-        const saved = previous[bound];
+      for (const bound of [since, until]) {
+        const saved = previous[bound.key];
         const answer = await text({
-          message: `${title}: ${datedBy} ${label} (YYYY-MM-DD, leave empty for no limit)`,
+          message: `${title}: ${datedBy} ${bound.flag} (YYYY-MM-DD, leave empty for no limit)`,
           signal: this.signal,
-          initialValue: saved === undefined ? '' : dayOf(bound, saved),
+          initialValue: saved === undefined ? '' : bound.show(saved),
           validate: (value) =>
-            !value || boundOf(bound, value) !== null
+            value === undefined || value === '' || bound.parse(value) !== null
               ? undefined
               : 'Use YYYY-MM-DD',
         });
         if (isCancel(answer)) return null;
-        const instant = answer ? boundOf(bound, answer) : null;
-        if (instant !== null) scope[bound] = instant;
+        const instant = answer ? bound.parse(answer) : null;
+        if (instant !== null) scope[bound.key] = instant;
       }
     const [problem] = selectionProblems(
       [{ connector: connector.name, scope, includeAttachments: true }],
@@ -318,31 +318,4 @@ export class SetupCommand extends Command {
 function cancelled(): void {
   cancel('Setup cancelled; nothing changed.');
   process.exitCode = 130;
-}
-
-// The scope bound a typed day names on this Mac's clock: since starts at that
-// day's midnight, and until takes in the whole day, so its exclusive endAt is
-// the next day's midnight. null when the answer is not a calendar date.
-function boundOf(bound: 'startAt' | 'endAt', day: string): string | null {
-  const [year, month, date] = day.split('-').map(Number);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !year || !month || !date) return null;
-  const instant = new Date(year, month - 1, date);
-  // Date rolls 2026-02-30 over to March; only a day that reads back as typed
-  // is a calendar date.
-  if (localDay(instant) !== day) return null;
-  if (bound === 'endAt') instant.setDate(instant.getDate() + 1);
-  return instant.toISOString();
-}
-
-// The day a saved bound shows as, the inverse of boundOf.
-function dayOf(bound: 'startAt' | 'endAt', instant: string): string {
-  const day = new Date(instant);
-  if (bound === 'endAt') day.setDate(day.getDate() - 1);
-  return localDay(day);
-}
-
-// The calendar day an instant falls on, on this Mac's clock.
-function localDay(instant: Date): string {
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())}`;
 }

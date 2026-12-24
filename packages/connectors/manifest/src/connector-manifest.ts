@@ -68,25 +68,6 @@ export class ConnectorManifest {
     this.#import = load;
   }
 
-  // The folder's manifest; undefined when the folder holds no package.json
-  // that declares a connector. Node keeps a module it loaded, so the entry's
-  // URL carries its modification time: an edited entry loads again. Files it
-  // imports load once.
-  static read(folder: string): ConnectorManifest | undefined {
-    let text: string;
-    try {
-      text = readFileSync(join(folder, 'package.json'), 'utf8');
-    } catch (error) {
-      if (isMissing(error)) return undefined;
-      throw error;
-    }
-    return ConnectorManifest.parse(folder, text, (path) => {
-      const url = pathToFileURL(path);
-      url.searchParams.set('modified', String(statSync(path).mtimeMs));
-      return import(url.href);
-    });
-  }
-
   // The manifest in the text of a folder's package.json, whose entry load
   // imports; undefined when it declares no connector.
   static parse(
@@ -119,6 +100,25 @@ export class ConnectorManifest {
       folder: this.folder,
     });
   }
+}
+
+// The folder's manifest; undefined when the folder holds no package.json
+// that declares a connector. Node keeps a module it loaded, so the entry's
+// URL carries its modification time: an edited entry loads again. Files it
+// imports load once.
+export function readManifest(folder: string): ConnectorManifest | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(folder, 'package.json'), 'utf8');
+  } catch (error) {
+    if (isMissing(error)) return undefined;
+    throw error;
+  }
+  return ConnectorManifest.parse(folder, text, (path) => {
+    const url = pathToFileURL(path);
+    url.searchParams.set('modified', String(statSync(path).mtimeMs));
+    return import(url.href);
+  });
 }
 
 function isConnectorClass(value: unknown): value is ConnectorClass {

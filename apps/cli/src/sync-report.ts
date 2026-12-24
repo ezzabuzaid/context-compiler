@@ -59,7 +59,10 @@ export class SyncReport implements SyncObserver {
       );
       const line = `${title.padEnd(10)} ${written === 0 ? 'no changes' : counted(written, 'row')} · ${counted(summary.streams.length, 'stream')} · ${summary.seconds}s`;
       if (summary.status === 'succeeded') log.success(line);
-      else log.warn(`${title.padEnd(10)} ${summary.status} · ${summary.error}`);
+      else {
+        const reason = summary.error === null ? '' : ` · ${summary.error}`;
+        log.warn(`${title.padEnd(10)} ${summary.status}${reason}`);
+      }
     });
   }
 

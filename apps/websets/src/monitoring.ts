@@ -23,7 +23,12 @@ export async function runMonitor(data: unknown, signal: AbortSignal) {
   } else {
     // The API keeps a monitor of a dataset only while the dataset is kept
     // and only for a dataset with a search.
-    const dataset = store.dataset(target.dataset)!;
-    await new DatasetCheck(id, dataset, dataset.search!).run(signal);
+    const dataset = store.dataset(target.dataset);
+    if (dataset?.search === undefined) {
+      throw new Error(
+        `The dataset ${target.dataset} of the monitor ${id} is gone or has no search`,
+      );
+    }
+    await new DatasetCheck(id, dataset, dataset.search).run(signal);
   }
 }

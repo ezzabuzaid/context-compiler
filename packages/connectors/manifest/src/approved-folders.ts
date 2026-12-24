@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { ConnectorLock } from './connector-lock.ts';
-import { ConnectorManifest } from './connector-manifest.ts';
+import { ConnectorManifest, readManifest } from './connector-manifest.ts';
 import type { LockedModules } from './locked-modules.ts';
 import { UserFolders } from './user-folders.ts';
 
@@ -35,7 +35,7 @@ export class ApprovedFolders extends UserFolders {
   read(folder: string): ConnectorManifest | undefined {
     // Reading a manifest runs no code, so a folder that declares no
     // connector needs no approval.
-    if (ConnectorManifest.read(folder) === undefined) return undefined;
+    if (readManifest(folder) === undefined) return undefined;
     const name = basename(folder);
     const approved = this.#approvals.get(name);
     if (approved === undefined)

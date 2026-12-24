@@ -12,7 +12,7 @@ import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-pa
 import type { ConnectorHost } from '@workspace/connector/connector';
 
 import { ApprovedFolders } from './approved-folders.ts';
-import { ConnectorLock } from './connector-lock.ts';
+import { lockFolder } from './connector-lock.ts';
 import { Connectors } from './connectors.ts';
 import { hostModules, provideHostModules } from './host-modules.ts';
 import { LockedModules } from './locked-modules.ts';
@@ -43,7 +43,7 @@ test('a connector folder that the user approved loads as its connector', async (
   await using directory = await new TemporaryFiles().directory('approved-');
   const root = directory.path;
   await cp(photos, join(root, 'Connectors/photos'), { recursive: true });
-  const lock = ConnectorLock.read(join(root, 'Connectors/photos'));
+  const lock = lockFolder(join(root, 'Connectors/photos'));
   await writeFile(join(root, 'photos.json'), JSON.stringify(lock));
 
   const { connectors, broken } = await new Connectors(
@@ -92,7 +92,7 @@ test('a connector whose entry changed after the approval does not run the change
   const root = directory.path;
   const folder = join(root, 'Connectors/photos');
   await cp(photos, folder, { recursive: true });
-  const lock = ConnectorLock.read(folder);
+  const lock = lockFolder(folder);
   await writeFile(join(root, 'photos.json'), JSON.stringify(lock));
   const entry = join(folder, 'photos-connector.ts');
   await writeFile(
@@ -137,7 +137,7 @@ test('an approved connector cannot import a file outside its folder', async () =
     join(folder, 'escape-connector.ts'),
     "export { default } from '../../outside.ts';\n",
   );
-  const lock = ConnectorLock.read(folder);
+  const lock = lockFolder(folder);
   await writeFile(join(root, 'escape.json'), JSON.stringify(lock));
 
   const { connectors, broken } = await new Connectors(

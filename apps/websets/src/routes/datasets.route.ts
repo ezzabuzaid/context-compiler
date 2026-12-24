@@ -5,39 +5,11 @@ import { z } from 'zod';
 
 import { webInput } from '@eltjs/source-web-pages/web-source';
 
+import { CrawlProgress } from '../crawl-progress.ts';
 import * as inputs from '../inputs.ts';
 import { candidates } from '../items.ts';
 import queue, { monitors, searches } from '../queue.ts';
 import store, { type Crawled } from '../store.ts';
-import { sql } from '../warehouse.ts';
-
-const storedPageRow = z.object({ inputUrl: z.string() });
-
-// The pages that the crawl stored, by the starting URL that led to them.
-function storedInputs(): ReadonlySet<string> {
-  try {
-    return new Set(
-      sql.all`SELECT DISTINCT inputUrl FROM stored_pages`.map(
-        (row) => storedPageRow.parse(row).inputUrl,
-      ),
-    );
-  } catch (error) {
-    if (Error.isError(error) && /^no such table/u.test(error.message)) {
-      return new Set();
-    }
-    throw error;
-  }
-}
-
-// How the crawl went for a page that a search found: read, failed with the
-// reason of its last visit, or pending.
-type SeedCrawl =
-  | { readonly state: 'read' | 'pending' }
-  | {
-      readonly state: 'failed';
-      readonly reason: string;
-      readonly failedAt: string;
-    };
 
 // A dataset with how far it is: its search, each page that its search
 // found, its pages and items, and its evaluations.
@@ -45,24 +17,14 @@ function datasetResource(dataset: Crawled) {
   const { seeds: _, searched, ...definition } = dataset;
   const pages = candidates(dataset);
   const evaluations = pages.flatMap(({ evaluations: given }) => given);
-  const read = storedInputs();
-  const failures = store.failures();
-  const crawlOf = (url: string): SeedCrawl => {
-    if (read.has(url)) {
-      return { state: 'read' };
-    }
-    const failure = failures.get(url);
-    return failure === undefined
-      ? { state: 'pending' }
-      : { state: 'failed', ...failure };
-  };
+  const crawl = new CrawlProgress();
   return {
     ...definition,
     progress: {
       search: searched,
       seeds: store
         .seeds(dataset.id)
-        .map(({ url, rank }) => ({ url, rank, crawl: crawlOf(url) })),
+        .map(({ url, rank }) => ({ url, rank, crawl: crawl.seed(url) })),
       pages: pages.length,
       items: pages.filter(({ matches }) => matches).length,
       evaluations: {
@@ -201,7 +163,7 @@ export default function (router: Hono) {
     })),
     async (c) => {
       const { id } = found(c.var.input.id);
-      for (const monitor of store.monitorsOf(id)) {
+      for (const monitor of store.datasetMonitors(id)) {
         await queue.unschedule(monitors, monitor.id);
       }
       store.deleteDataset(id);

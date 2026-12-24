@@ -26,7 +26,7 @@ export function recordEvents(): void {
       for (const page of pages) {
         const known = store.item(dataset, page.url);
         const fields = read(page);
-        if (page.matches && (known === undefined || !known.matches)) {
+        if (page.matches && known?.matches !== true) {
           const id = store.saveItem(dataset, page.url, {
             matches: true,
             fields,

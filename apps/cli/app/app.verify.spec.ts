@@ -19,6 +19,9 @@ const built = resolve(import.meta.dirname, '../out/macos/Context Compiler.app');
 // developer's shell has.
 const launchdPath = '/usr/bin:/bin:/usr/sbin:/sbin';
 
+// A property list that plutil converted to JSON.
+const dictionary = z.record(z.string(), z.unknown());
+
 async function run(
   file: string,
   args: readonly string[],
@@ -98,7 +101,8 @@ async function machOFiles(contents: string): Promise<string[]> {
 async function designatedRequirement(path: string): Promise<string> {
   const { stdout } = await run('/usr/bin/codesign', ['--display', '-r-', path]);
   const found = /^designated => (.+)$/m.exec(stdout)?.[1];
-  assert.ok(found !== undefined, `${path} has no designated requirement`);
+  if (found === undefined)
+    throw new Error(`${path} has no designated requirement`);
   return found;
 }
 
@@ -189,7 +193,7 @@ async function withApp(
     await browser.newBrowserCDPSession()
   ).send('SystemInfo.getProcessInfo');
   const pid = processInfo.find(({ type }) => type === 'browser')?.id;
-  assert.ok(pid !== undefined);
+  if (pid === undefined) throw new Error('Chromium lists no browser process');
   const kill = () => {
     try {
       process.kill(pid, 'SIGKILL');
@@ -267,14 +271,16 @@ describe('Context Compiler.app', { concurrency: true }, () => {
             xml === ''
               ? []
               : Object.keys(
-                  JSON.parse(
-                    (
-                      await run(
-                        '/usr/bin/plutil',
-                        ['-convert', 'json', '-o', '-', '-'],
-                        { input: xml },
-                      )
-                    ).stdout,
+                  dictionary.parse(
+                    JSON.parse(
+                      (
+                        await run(
+                          '/usr/bin/plutil',
+                          ['-convert', 'json', '-o', '-', '-'],
+                          { input: xml },
+                        )
+                      ).stdout,
+                    ),
                   ),
                 ).sort();
           return [
@@ -362,7 +368,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
     ]);
 
     // Assert
-    const info: unknown = JSON.parse(stdout);
+    const info = dictionary.parse(JSON.parse(stdout));
     assert.partialDeepStrictEqual(info, {
       CFBundleIdentifier: 'com.ezzabuzaid.context-compiler',
       CFBundleName: 'Context Compiler',
@@ -383,7 +389,6 @@ describe('Context Compiler.app', { concurrency: true }, () => {
         },
       },
     });
-    assert.ok(typeof info === 'object' && info !== null);
     assert.deepEqual(
       Object.keys(info)
         .filter(
@@ -425,7 +430,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
     // Arrange
     await using copy = await copyApp();
     const archive = join(copy.app, 'Contents/Resources/app.asar');
-    await init;
+    await init();
 
     // Act
     const listed = listPackage(archive, { isPack: false });
@@ -453,13 +458,15 @@ describe('Context Compiler.app', { concurrency: true }, () => {
     );
     // The files Electron opens: the manifest, the main process, the preload
     // and the page.
-    for (const entry of [
-      '/package.json',
-      '/dist/main/main.mjs',
-      '/dist/preload/preload.cjs',
-      '/dist/renderer/index.html',
-    ])
-      assert.ok(listed.includes(entry), `${entry} is not in the archive`);
+    assert.deepEqual(
+      [
+        '/package.json',
+        '/dist/main/main.mjs',
+        '/dist/preload/preload.cjs',
+        '/dist/renderer/index.html',
+      ].filter((entry) => !listed.includes(entry)),
+      [],
+    );
     assert.ok(imports.includes('electron'));
     assert.deepEqual(
       imports.filter((specifier) => !/^(?:electron|node:.+)$/.test(specifier)),
@@ -497,11 +504,14 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       assert.equal(page.url(), 'cc-host://app/index.html');
       assert.ok(titles.length > 0);
       assert.equal(listed.length, titles.length);
-      for (const title of titles)
-        assert.ok(
-          listed.some((text) => text.startsWith(title)),
-          `${title} is not in ${JSON.stringify(listed)}`,
-        );
+      const missing = titles.filter(
+        (title) => !listed.some((text) => text.startsWith(title)),
+      );
+      assert.deepEqual(
+        missing,
+        [],
+        `${missing.join(', ')} not in ${JSON.stringify(listed)}`,
+      );
       assert.equal(onScreen, 0);
       // The app raised the signal again itself after its drain.
       assert.match(
@@ -527,7 +537,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       // Assert
       assert.match(
         log ?? '',
-        /\[error\] Error occurred in handler for 'status': ExitError: context-compiler status ended \(exit code 1\): [^]*EEXIST/,
+        /\[error\] Error occurred in handler for 'status': ExitError: context-compiler status ended \(exit code 1\): [\s\S]*EEXIST/,
       );
     });
   });

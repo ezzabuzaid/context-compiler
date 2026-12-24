@@ -1,5 +1,5 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "../../tsconfig.strict.json",
   "compilerOptions": {
     // pg-boss 12.35.1 to 12.38.0, whose types @zukhruf/sqlite-queue gives,
     // imports ResolvedConstructorOptions in manager.d.ts and exports it

@@ -12,10 +12,7 @@ import { type Source, under } from './sources.ts';
 export class SiteError extends Error {}
 
 // Asks as the crawler does, under its own name.
-async function fetchFn(
-  url: string,
-  options?: FetchFnOptions,
-): Promise<FetchFnResponse> {
+async function fetchFn(url: string, options?: FetchFnOptions) {
   const response = await fetch(url, {
     method: options?.method,
     body: options?.body,
@@ -27,7 +24,13 @@ async function fetchFn(
     body: await response.text(),
     url: response.url,
     status: response.status,
-  };
+  } satisfies FetchFnResponse;
+}
+
+// A site goes by its title, or by its host when the title says nothing.
+function siteName(title: string | undefined, host: string) {
+  const trimmed = title?.trim();
+  return trimmed === undefined || trimmed === '' ? host : trimmed;
 }
 
 // How to read an address, as sources.ts lays the sources out: a feed is
@@ -47,7 +50,7 @@ export async function discoverSite(
   if (answer.status !== 200)
     throw new SiteError(`${address} answered ${answer.status}.`);
   const url = answer.url;
-  const content = String(answer.body);
+  const content = answer.body;
   const host = new URL(url).host.replace(/^www\./, '');
   const own = await defaultExtractFn({
     url,
@@ -58,7 +61,7 @@ export async function discoverSite(
   if (own.isValid) {
     const site = own.siteUrl ?? `${new URL(url).origin}/`;
     return {
-      name: own.title?.trim() || host,
+      name: siteName(own.title, host),
       kind,
       site,
       feed: url,
@@ -73,7 +76,7 @@ export async function discoverSite(
   ).find((feed) => feed.isValid);
   return advertised?.isValid
     ? {
-        name: advertised.title?.trim() || host,
+        name: siteName(advertised.title, host),
         kind,
         site: url,
         feed: advertised.url,

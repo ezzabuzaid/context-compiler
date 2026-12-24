@@ -1,8 +1,10 @@
+import { isatty } from 'node:tty';
 import { inspect } from 'node:util';
 
 import type { Command as Declaration } from 'commander';
 
 import type { Imports } from '../imports.ts';
+import { SyncReport } from '../sync-report.ts';
 import { json } from '../table.ts';
 
 // What a command shows once it ran: its data as JSON for scripts, or text for
@@ -42,6 +44,20 @@ export abstract class Command {
     interactive: boolean,
   ): Promise<Output | undefined>;
 
+  // Syncs every connector that is on, or only those named, and leaves exit
+  // status 1 when one of them did not load completely.
+  protected async sync(
+    only: readonly string[] | undefined,
+    interactive: boolean,
+  ): Promise<void> {
+    const loaded = await this.imports.sync(
+      only,
+      new SyncReport(interactive),
+      this.signal,
+    );
+    process.exitCode = loaded ? 0 : 1;
+  }
+
   attach(program: Declaration): void {
     const declaration = program
       .command(this.name)
@@ -51,8 +67,8 @@ export abstract class Command {
     declaration.action(async () => {
       const interactive =
         declaration.opts().json !== true &&
-        process.stdin.isTTY === true &&
-        process.stdout.isTTY === true;
+        isatty(process.stdin.fd) &&
+        isatty(process.stdout.fd);
       try {
         const output = await this.run(declaration, interactive);
         if (output !== undefined)

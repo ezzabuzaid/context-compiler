@@ -16,33 +16,12 @@ export class ConnectorLock {
   readonly #files: ReadonlyMap<string, string>;
   readonly digest: string;
 
-  private constructor(files: Iterable<[string, string]>) {
+  // files: the SHA-256 of each file, by its path in the folder.
+  constructor(files: Iterable<[string, string]>) {
     this.#files = new Map(
       [...files].sort(([a], [b]) => compareCodeUnits(a, b)),
     );
     this.digest = hash('sha256', JSON.stringify([...this.#files]), 'hex');
-  }
-
-  // Every file in the folder, at any depth. A symbolic link fails: what it
-  // names is outside what the user looked at.
-  static read(folder: string): ConnectorLock {
-    const files: [string, string][] = [];
-    for (const entry of readdirSync(folder, {
-      recursive: true,
-      withFileTypes: true,
-    })) {
-      const path = join(entry.parentPath, entry.name);
-      if (entry.isSymbolicLink())
-        throw new Error(
-          `${path} is a symbolic link, which cannot be approved.`,
-        );
-      if (entry.isFile())
-        files.push([
-          relative(folder, path),
-          hash('sha256', readFileSync(path), 'hex'),
-        ]);
-    }
-    return new ConnectorLock(files);
   }
 
   static parse(text: string): ConnectorLock {
@@ -60,6 +39,26 @@ export class ConnectorLock {
   matches(path: string, bytes: Uint8Array): boolean {
     return this.#files.get(path) === hash('sha256', bytes, 'hex');
   }
+}
+
+// Locks every file in the folder, at any depth, as it is now. A symbolic link
+// fails: what it names is outside what the user looked at.
+export function lockFolder(folder: string): ConnectorLock {
+  const files: [string, string][] = [];
+  for (const entry of readdirSync(folder, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    const path = join(entry.parentPath, entry.name);
+    if (entry.isSymbolicLink())
+      throw new Error(`${path} is a symbolic link, which cannot be approved.`);
+    if (entry.isFile())
+      files.push([
+        relative(folder, path),
+        hash('sha256', readFileSync(path), 'hex'),
+      ]);
+  }
+  return new ConnectorLock(files);
 }
 
 // Not localeCompare: the digest must not depend on the machine's locale.

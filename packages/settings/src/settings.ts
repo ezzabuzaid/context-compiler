@@ -8,6 +8,8 @@ import { DataVersion } from '@zukhruf/sqlite-data-version';
 import { open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 
+import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
+
 import {
   type ConnectorFacts,
   type Selection,
@@ -39,6 +41,22 @@ const settingsTables = new SqliteDeclaration(
 
 function openSettings(path: string): DatabaseSync {
   return open(path, { timeout: writerWaitMs });
+}
+
+// Opens settings.sqlite under root, making root, for the host to apply
+// Settings.declaration to; the caller disposes it.
+export function openSettingsDatabase(root: string): DatabaseSync {
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  chmodSync(root, 0o700);
+  const path = join(root, 'settings.sqlite');
+  const database = openSettings(path);
+  try {
+    chmodSync(path, 0o600);
+  } catch (error) {
+    database.close();
+    throw error;
+  }
+  return database;
 }
 
 // An import's folder in its connector's folder is named by the first hex
@@ -81,10 +99,31 @@ export type SavedSelections = {
   readonly disabled: readonly Selection[];
 };
 
+function isIds(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === 'string');
+}
+
+function isImportScope(value: unknown): value is ImportScope {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (!('accountIds' in value) || isIds(value.accountIds)) &&
+    (!('collectionIds' in value) || isIds(value.collectionIds)) &&
+    (!('startAt' in value) || typeof value.startAt === 'string') &&
+    (!('endAt' in value) || typeof value.endAt === 'string')
+  );
+}
+
+function parseScope(text: string): ImportScope {
+  const scope: unknown = JSON.parse(text);
+  if (!isImportScope(scope)) throw new TypeError('Invalid stored scope');
+  return scope;
+}
+
 function parseRow(row: Record<string, unknown>): Selection {
   return {
     connector: String(row.connector),
-    scope: JSON.parse(String(row.scope)),
+    scope: parseScope(String(row.scope)),
     includeAttachments: row.include_attachments === 1,
   };
 }
@@ -109,22 +148,6 @@ export class Settings implements Disposable {
   // The tables of settings.sqlite, which the host applies with the rows it
   // chooses before it opens a Settings on root.
   static readonly declaration = settingsTables;
-
-  // Opens settings.sqlite under root, making root, for the host to apply the
-  // declarations to; the caller disposes it.
-  static open(root: string): DatabaseSync {
-    mkdirSync(root, { recursive: true, mode: 0o700 });
-    chmodSync(root, 0o700);
-    const path = join(root, 'settings.sqlite');
-    const database = openSettings(path);
-    try {
-      chmodSync(path, 0o600);
-    } catch (error) {
-      database.close();
-      throw error;
-    }
-    return database;
-  }
 
   // Opens the settings the host made under root, and throws
   // SchemaDriftError when a table is missing or another version declared it

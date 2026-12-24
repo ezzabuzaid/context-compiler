@@ -19,7 +19,7 @@ import {
 } from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector, Preset } from '@workspace/connector/connector';
-import { Settings } from '@workspace/settings';
+import { Settings, openSettingsDatabase } from '@workspace/settings';
 
 import manifest from '../package.json' with { type: 'json' };
 import MailConnector from './mail-connector.ts';
@@ -611,6 +611,36 @@ test('mail_full_messages reads each message with both body formats, recipients, 
   ]);
 });
 
+test('setup lists an account that has no name by its kind and identifier, and its mailboxes under that label', async (t) => {
+  await using home = await new TemporaryFiles().directory('mail-choices-');
+  mailHome(home.path);
+  {
+    using accounts = open(
+      join(home.path, 'Library/Accounts/Accounts4.sqlite'),
+      { journal: new RollbackJournal() },
+    );
+    accounts.exec('UPDATE ZACCOUNT SET ZACCOUNTDESCRIPTION = NULL');
+  }
+  // Listing choices loads nothing, so no warehouse answers at this address.
+  const connector = connectorUnder(home.path, 'postgres://localhost/unused');
+
+  const choices = await connector.listChoices(t.signal);
+
+  assert.deepEqual(
+    choices.map(({ title, options }) => ({ title, options })),
+    [
+      {
+        title: 'accounts',
+        options: [{ id: 'ACCOUNT', label: 'com.apple.account.IMAP ACCOUNT' }],
+      },
+      {
+        title: 'mailboxes',
+        options: [{ id: '1', label: 'com.apple.account.IMAP ACCOUNT / INBOX' }],
+      },
+    ],
+  );
+});
+
 // Imports the mailbox under home into the warehouse at url while Mail changes
 // message 1 during each of the first passes, with message 2 malformed or not:
 // how many passes started, and how each ended.
@@ -626,7 +656,7 @@ async function importWhileMailChanges(
   await using store = await new TemporaryFiles().directory('mail-settings-');
   const connector = connectorUnder(home, url);
   {
-    using created = Settings.open(store.path);
+    using created = openSettingsDatabase(store.path);
     Settings.declaration.apply(created, { rows: 'keep' });
   }
   using settings = new Settings(store.path);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 
@@ -31,9 +32,11 @@ async function api(
     });
     response.end(JSON.stringify(body));
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  if (address === null || typeof address === 'string')
+    throw new Error('the API listens on no TCP port');
   const { port } = address;
   const model = createOpenAICompatible({
     name: 'api',
@@ -114,9 +117,12 @@ test('a 401 and a missing key are credential errors, and a call that fails after
     // environment variable holds a key.
     const missing = new LoadAPIKeyError({ message: 'API key is missing.' });
 
-    assert.equal(CallFailures.isCredentialError(rejected), true);
-    assert.equal(CallFailures.isCredentialError(missing), true);
-    assert.equal(CallFailures.isCredentialError(failedAfterRetries), false);
+    assert.equal(new CallFailures().isCredentialError(rejected), true);
+    assert.equal(new CallFailures().isCredentialError(missing), true);
+    assert.equal(
+      new CallFailures().isCredentialError(failedAfterRetries),
+      false,
+    );
   } finally {
     rejects.close();
     busies.close();

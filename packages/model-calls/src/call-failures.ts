@@ -19,7 +19,7 @@ export class CallFailures {
   // Whether the call failed for its credential: it found no key, or the API
   // rejected the one it sent with a 401. Every other call fails alike, so an
   // app that hears it stops.
-  static isCredentialError(error: unknown): boolean {
+  isCredentialError(error: unknown): boolean {
     if (LoadAPIKeyError.isInstance(error)) return true;
     const call = RetryError.isInstance(error) ? error.lastError : error;
     return APICallError.isInstance(call) && call.statusCode === 401;
@@ -34,7 +34,7 @@ export class CallFailures {
       if (answerError.isInstance(error)) return error.message;
     // A RetryError holds the failure of each call; the last one is why.
     const call = RetryError.isInstance(error) ? error.lastError : error;
-    if (APICallError.isInstance(call) && !CallFailures.isCredentialError(call))
+    if (APICallError.isInstance(call) && !this.isCredentialError(call))
       return call.message;
     throw error;
   }

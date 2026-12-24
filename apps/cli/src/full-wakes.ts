@@ -43,9 +43,10 @@ export class FullWakes implements Disposable {
       // The wake can end between its start and this turn.
       if (wake.aborted) continue;
       using _watching = this.#running.add();
-      const value = await watch(AbortSignal.any([wake, signal]));
+      const ended = AbortSignal.any([wake, signal]);
+      const value = await watch(ended);
       signal.throwIfAborted();
-      if (!wake.aborted) return value;
+      if (!ended.aborted) return value;
     }
   }
 

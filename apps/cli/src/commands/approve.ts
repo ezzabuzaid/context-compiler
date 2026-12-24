@@ -2,9 +2,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Command as Declaration } from 'commander';
+import { z } from 'zod';
 
-import { ConnectorLock } from '@workspace/connector-manifest/connector-lock';
-import { ConnectorManifest } from '@workspace/connector-manifest/connector-manifest';
+import { lockFolder } from '@workspace/connector-manifest/connector-lock';
+import { readManifest } from '@workspace/connector-manifest/connector-manifest';
 import {
   userConnectorLocks,
   userConnectors,
@@ -41,12 +42,12 @@ export class ApproveCommand extends Command {
   }
 
   protected async run(declaration: Declaration): Promise<Output> {
-    const name: string = declaration.processedArgs[0];
+    const name = z.string().parse(declaration.processedArgs[0]);
     const folder = join(userConnectors, name);
-    const manifest = ConnectorManifest.read(folder);
+    const manifest = readManifest(folder);
     if (manifest === undefined)
       throw new Error(`${folder} holds no connector.`);
-    const lock = ConnectorLock.read(folder);
+    const lock = lockFolder(folder);
     mkdirSync(userConnectorLocks, { recursive: true });
     writeFileSync(
       join(userConnectorLocks, `${name}.json`),

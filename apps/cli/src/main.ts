@@ -11,7 +11,7 @@ import { CommanderError, Command as Program } from 'commander';
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
 import { provideHostModules } from '@workspace/connector-manifest/host-modules';
-import { Settings } from '@workspace/settings';
+import { Settings, openSettingsDatabase } from '@workspace/settings';
 
 import { AppInstallation } from './app-installation.ts';
 import { BackgroundWatch } from './background-watch.ts';
@@ -102,7 +102,7 @@ const { directory, transcriptionModel } = program.opts<{
 // (#6879). The selection is the user's, so a changed declaration keeps the
 // rows.
 {
-  using database = Settings.open(directory);
+  using database = openSettingsDatabase(directory);
   Settings.declaration.apply(database, { rows: 'keep' });
 }
 // The one database every import loads into, on devbox, which trusts this

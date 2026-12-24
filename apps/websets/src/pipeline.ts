@@ -22,7 +22,7 @@ import { WebStream } from '@eltjs/source-web-pages/web-stream';
 import { DefinitionsSource } from './definitions/definitions-source.ts';
 import { Evaluation } from './rules/evaluation.ts';
 import { FieldValue } from './rules/field.ts';
-import store, { type Crawled, storePath } from './store.ts';
+import store, { storePath } from './store.ts';
 import { warehousePath } from './warehouse.ts';
 import client from './web-client.ts';
 
@@ -38,13 +38,6 @@ const destination = new SQLiteDestination({ path: warehousePath });
 // One process runs the passes, so a pass left running belongs to one that
 // stopped.
 const history = new SQLiteSyncHistory({ soleWriter: true });
-
-// The starting URLs of a dataset that are pages: those that it gives and
-// those that its search found.
-const pagesOf = ({ pages, seeds }: Pick<Crawled, 'pages' | 'seeds'>) => [
-  ...pages,
-  ...seeds,
-];
 
 // The pipeline of the datasets, made once: the pages of each dataset and the
 // pages that its search found are read as pages, its lists as lists, and
@@ -65,7 +58,14 @@ export default function pipeline() {
         readers: [new StartReader()],
         extractor: new ArticleExtractor(),
       }),
-      inputs: () => new Set(store.crawled().flatMap(pagesOf).map(webInput)),
+      // The pages that a dataset gives and those that its search found.
+      inputs: () =>
+        new Set(
+          store
+            .crawled()
+            .flatMap(({ pages, seeds }) => [...pages, ...seeds])
+            .map(webInput),
+        ),
     },
     // A list hands back the pages it links on every website, as the crawler
     // recipe "Follow a list to other websites" reads a list of links.

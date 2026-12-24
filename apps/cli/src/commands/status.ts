@@ -29,9 +29,9 @@ export class StatusCommand extends Command {
       data: statuses,
       text: () => {
         if (statuses.length === 0) return 'No connectors are available.';
-        const failures = statuses
-          .filter(({ error }) => error !== null)
-          .map(({ title, error }) => `\n${title}: ${error}`);
+        const failures = statuses.flatMap(({ title, error }) =>
+          error === null ? [] : [`\n${title}: ${error}`],
+        );
         return [
           table(
             [

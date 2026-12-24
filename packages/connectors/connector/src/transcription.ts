@@ -95,7 +95,7 @@ export class Transcription implements AsyncDisposable {
     const choice = this.#choice;
     // After a failed search, the next read searches again, and refresh
     // reports the failure.
-    if (!(choice instanceof Failed) && choice.chosen === chosen) return;
+    if (choice.chosen === chosen) return;
     const loading = new Loading(chosen);
     this.#choice = loading;
     // A read through the parser getter does not wait for the search.
@@ -138,7 +138,7 @@ export class Transcription implements AsyncDisposable {
       }
       this.#parser = new MacOSDocumentParser(formats);
       this.#choice = new Loaded(loading.chosen);
-      if (previous instanceof Engines) void this.#close(previous);
+      void this.#close(previous);
       loading.done.resolve();
     } catch (error) {
       if (this.#choice === loading) this.#choice = new Failed();
@@ -146,7 +146,7 @@ export class Transcription implements AsyncDisposable {
     }
   }
 
-  async #close(engines: Engines): Promise<void> {
+  async #close(engines: Engines | NoEngines): Promise<void> {
     using _closing = this.#closings.add();
     try {
       await engines[Symbol.asyncDispose]();
@@ -178,11 +178,7 @@ export class Transcription implements AsyncDisposable {
 
   async [Symbol.asyncDispose](): Promise<void> {
     try {
-      const engines = this.#engines;
-      await Promise.all([
-        this.#closed(),
-        engines instanceof Engines ? engines[Symbol.asyncDispose]() : undefined,
-      ]);
+      await Promise.all([this.#closed(), this.#engines[Symbol.asyncDispose]()]);
     } finally {
       this.#settings[Symbol.dispose]();
     }
@@ -247,7 +243,11 @@ class Loaded {
 }
 
 // The last search failed: the next read searches again.
-class Failed {}
+class Failed {
+  readonly chosen = undefined;
+}
 
 // Transcription is off, or the chosen model is not installed on this Mac.
-class NoEngines {}
+class NoEngines implements AsyncDisposable {
+  async [Symbol.asyncDispose](): Promise<void> {}
+}

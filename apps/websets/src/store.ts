@@ -7,10 +7,10 @@ import { open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { z } from 'zod';
 
-import type { Definition } from './dataset.ts';
+import { type Definition, storedDefinition } from './dataset.ts';
 import directory from './directory.ts';
-import type { Item } from './items.ts';
-import type { MonitorDefinition } from './monitor.ts';
+import { type Item, storedItem } from './item.ts';
+import { type MonitorDefinition, storedMonitorDefinition } from './monitor.ts';
 import type { Found } from './search.ts';
 
 // What the consumers asked for: their datasets, the pages that the search of
@@ -121,11 +121,12 @@ const monitorRow = z.object({
 });
 const snapshotRow = z.object({ text: z.string(), read_at: z.string() });
 const sightedRow = z.object({ urls: z.string() });
+const json = z.string().transform((text): unknown => JSON.parse(text));
 const eventRow = z.object({
   seq: z.number(),
   type: z.string(),
-  data: z.string(),
-  previous: z.string().nullable(),
+  data: json,
+  previous: json.nullable(),
   created_at: z.string(),
 });
 const logRow = z.object({ epoch: z.string() });
@@ -136,8 +137,8 @@ const failureRow = z.object({
   failed_at: z.string(),
 });
 const cursorSchema = z.object({ epoch: z.string(), seq: z.number().int() });
-const itemEventType = z.enum(['item.created', 'item.updated', 'item.removed']);
-const monitorEventType = z.enum(['page.changed', 'search.found']);
+const storedUrls = z.array(z.string());
+const storedFields = z.record(z.string(), z.unknown());
 
 // A dataset with how its search went: none when it has no search,
 // pending until the search ends, and done or failed with the time.
@@ -194,6 +195,32 @@ export type MonitorChange =
       readonly data: { readonly urls: readonly string[] };
     };
 
+const storedItemChange: z.ZodType<ItemChange> = z.discriminatedUnion('type', [
+  z.object({
+    type: z.enum(['item.created', 'item.removed']),
+    data: storedItem,
+    previous: z.null(),
+  }),
+  z.object({
+    type: z.literal('item.updated'),
+    data: storedItem,
+    previous: z.object({ fields: storedFields }),
+  }),
+]);
+const storedMonitorChange: z.ZodType<MonitorChange> = z.discriminatedUnion(
+  'type',
+  [
+    z.object({
+      type: z.literal('page.changed'),
+      data: z.object({ url: z.string(), diff: z.string() }),
+    }),
+    z.object({
+      type: z.literal('search.found'),
+      data: z.object({ urls: storedUrls }),
+    }),
+  ],
+);
+
 type Logged = { readonly cursor: string; readonly createdAt: string };
 
 // One page of a resource's events, oldest first, and whether more follow.
@@ -220,10 +247,8 @@ function dataset(row: unknown): Dataset {
   } else {
     searched = { state: 'failed', at: parsed.at, error: parsed.error };
   }
-  // As addDataset stored it, after the route validated it.
-  const definition: Definition = JSON.parse(parsed.definition);
   return {
-    ...definition,
+    ...storedDefinition.parse(JSON.parse(parsed.definition)),
     id: parsed.id,
     createdAt: parsed.created_at,
     searched,
@@ -243,10 +268,8 @@ function monitor(row: unknown): Monitor {
   } else {
     lastRun = { state: 'failed', at: parsed.at, error: parsed.error };
   }
-  // As addMonitor stored it, after the route validated it.
-  const definition: MonitorDefinition = JSON.parse(parsed.definition);
   return {
-    ...definition,
+    ...storedMonitorDefinition.parse(JSON.parse(parsed.definition)),
     id: parsed.id,
     createdAt: parsed.created_at,
     lastRun,
@@ -296,7 +319,7 @@ class Store {
           .run(id);
       }
     });
-    return this.dataset(id)!;
+    return dataset(this.#datasetRow(id));
   }
 
   datasets(): readonly Dataset[] {
@@ -307,8 +330,12 @@ class Store {
   }
 
   dataset(id: string): Dataset | undefined {
-    const row = this.#db.prepare(`${selectDatasets} WHERE d.id = ?`).get(id);
+    const row = this.#datasetRow(id);
     return row === undefined ? undefined : dataset(row);
+  }
+
+  #datasetRow(id: string) {
+    return this.#db.prepare(`${selectDatasets} WHERE d.id = ?`).get(id);
   }
 
   crawled(): readonly Crawled[] {
@@ -322,7 +349,7 @@ class Store {
   // the log.
   deleteDataset(id: string): void {
     this.transaction(() => {
-      for (const { id: watching } of this.monitorsOf(id)) {
+      for (const { id: watching } of this.datasetMonitors(id)) {
         this.deleteMonitor(watching);
       }
       this.#db.prepare('DELETE FROM dataset WHERE id = ?').run(id);
@@ -336,7 +363,7 @@ class Store {
         'INSERT INTO monitor (id, definition, created_at) VALUES (?, ?, ?)',
       )
       .run(id, JSON.stringify(definition), now());
-    return this.monitor(id)!;
+    return monitor(this.#monitorRow(id));
   }
 
   monitors(): readonly Monitor[] {
@@ -347,12 +374,16 @@ class Store {
   }
 
   monitor(id: string): Monitor | undefined {
-    const row = this.#db.prepare(`${selectMonitors} WHERE m.id = ?`).get(id);
+    const row = this.#monitorRow(id);
     return row === undefined ? undefined : monitor(row);
   }
 
+  #monitorRow(id: string) {
+    return this.#db.prepare(`${selectMonitors} WHERE m.id = ?`).get(id);
+  }
+
   // The monitors that run a dataset's search again.
-  monitorsOf(datasetId: string): readonly Monitor[] {
+  datasetMonitors(datasetId: string): readonly Monitor[] {
     return this.#db
       .prepare(
         `${selectMonitors} WHERE m.definition ->> '$.target.dataset' = ? ORDER BY m.created_at, m.id`,
@@ -417,10 +448,9 @@ class Store {
     const row = this.#db
       .prepare('SELECT urls FROM sighted WHERE monitor = ?')
       .get(id);
-    // As saveSighted stored it.
     return row === undefined
       ? undefined
-      : JSON.parse(sightedRow.parse(row).urls);
+      : storedUrls.parse(JSON.parse(sightedRow.parse(row).urls));
   }
 
   saveSighted(id: string, urls: readonly string[]): void {
@@ -494,7 +524,7 @@ class Store {
     return {
       id: parsed.id,
       matches: parsed.matches === 1,
-      fields: JSON.parse(parsed.fields),
+      fields: storedFields.parse(JSON.parse(parsed.fields)),
     };
   }
 
@@ -554,9 +584,11 @@ class Store {
       : {
           data: page.rows.map((row) => ({
             cursor: this.#cursor(row.seq),
-            type: itemEventType.parse(row.type),
-            data: JSON.parse(row.data),
-            previous: row.previous === null ? null : JSON.parse(row.previous),
+            ...storedItemChange.parse({
+              type: row.type,
+              data: row.data,
+              previous: row.previous,
+            }),
             createdAt: row.created_at,
           })),
           hasMore: page.hasMore,
@@ -575,8 +607,10 @@ class Store {
       : {
           data: page.rows.map((row) => ({
             cursor: this.#cursor(row.seq),
-            type: monitorEventType.parse(row.type),
-            data: JSON.parse(row.data),
+            ...storedMonitorChange.parse({
+              type: row.type,
+              data: row.data,
+            }),
             createdAt: row.created_at,
           })),
           hasMore: page.hasMore,

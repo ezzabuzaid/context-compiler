@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { SemaphoreSlim } from '@zukhruf/async';
+import { Latch, SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 import { Postgres } from '@zukhruf/testing/postgres';
@@ -217,12 +217,12 @@ test('an import whose signal aborts stops at its next note, records the pass can
   await using scratch = await new TemporaryFiles().directory('import-');
   await using database = await warehouses.database({ signal: t.signal });
   const reads: unknown[] = [];
-  const paused = Promise.withResolvers<void>();
-  const resume = Promise.withResolvers<void>();
+  const paused = new Latch();
+  const resume = new Latch();
   const connector = new OneSourceConnector(
     new TwoNotesSource(reads, () => {
-      paused.resolve();
-      return resume.promise;
+      paused.open();
+      return resume.wait();
     }),
     database.connectionString,
   );
@@ -240,10 +240,10 @@ test('an import whose signal aborts stops at its next note, records the pass can
   const lost = 'The flight is no longer this pass’s';
   const first = connector.import(settings, selection, stop.signal);
   const stopped = assert.rejects(first, (error) => error === lost);
-  await paused.promise;
+  await paused.wait();
 
   stop.abort(lost);
-  resume.resolve();
+  resume.open();
   await stopped;
   // What status shows until the next pass: a stop is not a failure.
   const failure = settings.connectionFailure(selection);
@@ -271,7 +271,7 @@ test('an import whose signal aborts stops at its next note, records the pass can
 test('an import whose signal aborts while it discovers its streams rejects with the reason, and keeps no connection failure', async (t) => {
   await using scratch = await new TemporaryFiles().directory('import-');
   await using database = await warehouses.database({ signal: t.signal });
-  const discovering = Promise.withResolvers<void>();
+  const discovering = new Latch();
   // A source whose discovery asks its upstream, which answers only once the
   // discovery stops.
   const source = new (class extends TwoNotesSource {
@@ -280,7 +280,7 @@ test('an import whose signal aborts while it discovers its streams rejects with 
     }: {
       readonly signal: AbortSignal;
     }): Promise<Catalog> {
-      discovering.resolve();
+      discovering.open();
       await once(signal, 'abort');
       throw signal.reason;
     }
@@ -300,7 +300,7 @@ test('an import whose signal aborts while it discovers its streams rejects with 
   const lost = 'The flight is no longer this pass’s';
   const first = connector.import(settings, selection, stop.signal);
   const stopped = assert.rejects(first, (error) => error === lost);
-  await discovering.promise;
+  await discovering.wait();
 
   stop.abort(lost);
 

@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { poll } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 
-import { Settings } from '@workspace/settings';
+import { Settings, openSettingsDatabase } from '@workspace/settings';
 
 import { Cli } from './cli.ts';
 
@@ -44,7 +44,7 @@ test('status parses what the real CLI prints for selected connectors: one it loa
   await using home = await new TemporaryFiles().directory('cc-cli-');
   const store = join(home.path, 'store');
   {
-    using database = Settings.open(store);
+    using database = openSettingsDatabase(store);
     Settings.declaration.apply(database, { rows: 'keep' });
   }
   {

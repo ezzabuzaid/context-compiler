@@ -1,4 +1,5 @@
 import { Argument, type Command as Declaration } from 'commander';
+import { z } from 'zod';
 
 import { table } from '../table.ts';
 import { Command, type Output } from './command.ts';
@@ -18,7 +19,7 @@ export class OptionsCommand extends Command {
   }
 
   protected async run(declaration: Declaration): Promise<Output> {
-    const name: string = declaration.processedArgs[0];
+    const name = z.string().parse(declaration.processedArgs[0]);
     const choices = await this.imports.options(name, this.signal);
     return {
       data: choices.map(({ title, scope, options }) => ({

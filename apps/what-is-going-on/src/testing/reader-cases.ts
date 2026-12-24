@@ -24,11 +24,12 @@ function site(
 ) {
   return new HttpServer((request, response) => {
     const page = pages[request.url ?? ''];
-    if (page === undefined) response.writeHead(404).end();
+    const { host } = request.headers;
+    if (page === undefined || host === undefined) response.writeHead(404).end();
     else
       response
         .writeHead(200, { 'content-type': page.type })
-        .end(page.body(`http://${request.headers.host}`));
+        .end(page.body(`http://${host}`));
   }).serve(new TcpEndpoint());
 }
 

@@ -12,6 +12,7 @@ import {
   type ConnectorFacts,
   ConnectorRemovedError,
   Settings,
+  openSettingsDatabase,
   selectionProblems,
 } from './index.ts';
 
@@ -27,7 +28,7 @@ const options = { facts };
 
 // Makes settings.sqlite under root as the CLI does at start (#6879).
 function install(root: string): void {
-  using database = Settings.open(root);
+  using database = openSettingsDatabase(root);
   Settings.declaration.apply(database, { rows: 'keep' });
 }
 
@@ -88,27 +89,23 @@ test('a selection is checked against what each connector can be narrowed by', ()
   );
 });
 
-test(
-  'settings.sqlite and its -wal and -shm files are readable by their owner only',
-  { skip: process.platform === 'win32' },
-  async () => {
-    await using scratch = await new TemporaryFiles().directory('store-');
-    install(scratch.path);
-    install(scratch.path);
-    using store = new Settings(scratch.path);
-    store.select(
-      [{ connector: 'notes', scope: {}, includeAttachments: true }],
-      options,
-    );
+test('settings.sqlite and its -wal and -shm files are readable by their owner only', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  install(scratch.path);
+  using store = new Settings(scratch.path);
+  store.select(
+    [{ connector: 'notes', scope: {}, includeAttachments: true }],
+    options,
+  );
 
-    const modes = ['', '-wal', '-shm'].map(
-      (suffix) =>
-        statSync(join(scratch.path, `settings.sqlite${suffix}`)).mode & 0o777,
-    );
+  const modes = ['', '-wal', '-shm'].map(
+    (suffix) =>
+      statSync(join(scratch.path, `settings.sqlite${suffix}`)).mode & 0o777,
+  );
 
-    assert.deepEqual(modes, [0o600, 0o600, 0o600]);
-  },
-);
+  assert.deepEqual(modes, [0o600, 0o600, 0o600]);
+});
 
 test('a store moved to another folder still names its imports and their failures', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
@@ -161,6 +158,7 @@ test('a store whose table another version declared otherwise is refused until an
   const refused = (() => {
     try {
       new Settings(scratch.path)[Symbol.dispose]();
+      return undefined;
     } catch (error) {
       return error;
     }
@@ -171,6 +169,25 @@ test('a store whose table another version declared otherwise is refused until an
   using store = new Settings(scratch.path);
   assert.ok(refused instanceof SchemaDriftError);
   assert.deepEqual(store.enabled(), [notes]);
+});
+
+test('a saved scope that is not one is refused rather than read as everything', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using store = new Settings(scratch.path);
+  store.select(
+    [{ connector: 'notes', scope: {}, includeAttachments: true }],
+    options,
+  );
+  {
+    using database = open(join(scratch.path, 'settings.sqlite'));
+    database.exec(`UPDATE selections SET scope = '{"accountIds":"work"}'`);
+  }
+
+  assert.throws(() => store.saved(), {
+    name: 'TypeError',
+    message: 'Invalid stored scope',
+  });
 });
 
 test('a changed selection leaves its previous import stale, and a selection with problems changes nothing', async () => {

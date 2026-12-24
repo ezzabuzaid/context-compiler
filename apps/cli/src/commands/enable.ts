@@ -16,7 +16,7 @@ export class EnableCommand extends Command {
   }
 
   protected async run(declaration: Declaration): Promise<Output> {
-    const names: string[] = declaration.processedArgs[0];
+    const names = declaration.args;
     const selections = this.imports.enable(names);
     return {
       data: { connectors: selections },

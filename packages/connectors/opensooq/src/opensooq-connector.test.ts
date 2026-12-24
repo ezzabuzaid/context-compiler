@@ -13,7 +13,7 @@ import postgres from 'postgres';
 
 import { postgresSession, warehouse } from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
-import { Settings } from '@workspace/settings';
+import { Settings, openSettingsDatabase } from '@workspace/settings';
 
 import manifest from '../package.json' with { type: 'json' };
 import OpenSooqConnector from './opensooq-connector.ts';
@@ -134,7 +134,7 @@ test('an import with no category chosen loads the categories alone, and requests
   await using wire = openSooq();
   const opensooq = connector(database.connectionString);
   {
-    using database = Settings.open(join(scratch.path, 'Imports'));
+    using database = openSettingsDatabase(join(scratch.path, 'Imports'));
     Settings.declaration.apply(database, { rows: 'keep' });
   }
   using settings = new Settings(join(scratch.path, 'Imports'));
@@ -203,7 +203,7 @@ test('an import of the categories chosen in setup loads their listings and the c
     .filter(({ label }) => label.includes(' / '))
     .map(({ id }) => id);
   {
-    using database = Settings.open(join(scratch.path, 'Imports'));
+    using database = openSettingsDatabase(join(scratch.path, 'Imports'));
     Settings.declaration.apply(database, { rows: 'keep' });
   }
   using settings = new Settings(join(scratch.path, 'Imports'));

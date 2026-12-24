@@ -11,13 +11,23 @@ import {
   type Row,
   accounts,
   byId,
+  isRow,
 } from '@workspace/connector/choice';
 import { Connector } from '@workspace/connector/connector';
 
 import { mailContentStatus } from './mail-content-status.ts';
 
-const accountName = (row: Row) =>
-  String(JSON.parse(String(row.properties)).name);
+// An account by its name or, when neither it nor its parent has one, by its
+// kind and the identifier it is chosen by. AppleMailSource keeps both in
+// properties, a JSON object as text.
+function accountName(row: Row): string {
+  const properties: unknown = JSON.parse(String(row.properties));
+  if (!isRow(properties))
+    throw new TypeError('The properties of a Mail account are not an object');
+  const { name, type } = properties;
+  if (typeof name === 'string') return name;
+  return `${String(type)} ${String(row.identifier)}`;
+}
 
 export default class MailConnector extends Connector {
   readonly datedBy = 'date received (date sent if missing)';

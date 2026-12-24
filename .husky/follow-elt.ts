@@ -5,6 +5,7 @@ import { isErrno } from '@zukhruf/fs';
 import type { Tree } from '@zukhruf/git-hooks';
 
 import { CheckoutBump, LOCKFILE } from './checkout-bump.ts';
+import { isRecord, isStrings, parseJson } from './json.ts';
 
 const COMMITTED = 'chore(deps): @zukhruf follows elt to';
 
@@ -14,10 +15,11 @@ const TOP_LEVEL = /^node_modules\/(?<name>@zukhruf\/[^/]+)$/;
 const ANY_LEVEL = /(?:^|\/)node_modules\/(?<name>@zukhruf\/[^/]+)$/;
 
 // PIN and PINNED are copies of the ones in NewestRelease of
-// @zukhruf/git-hooks (dist/newest-release.js), which exports neither: an
-// exact, `^` or `~` pin of one version moves in its own style, and a peer
-// range, the contract of a published package, stays.
-const PIN = /^(?<style>[\^~]?)(?<version>\d+\.\d+\.\d+(?:-[\w.]+)?)$/;
+// @zukhruf/git-hooks (dist/newest-release.js), which exports neither; PIN
+// names no group for the version, which nothing here reads. An exact, `^` or
+// `~` pin of one version moves in its own style, and a peer range, the
+// contract of a published package, stays.
+const PIN = /^(?<style>[\^~]?)\d+\.\d+\.\d+(?:-[\w.]+)?$/;
 const PINNED = [
   'dependencies',
   'devDependencies',
@@ -38,9 +40,42 @@ interface Lockfile {
   >;
 }
 
+function isLockfile(value: unknown): value is Lockfile {
+  return (
+    isRecord(value) &&
+    isRecord(value.packages) &&
+    Object.values(value.packages).every(
+      (entry) =>
+        isRecord(entry) &&
+        (entry.version === undefined || typeof entry.version === 'string') &&
+        (entry.link === undefined || typeof entry.link === 'boolean'),
+    )
+  );
+}
+
 type Manifest = Partial<
   Record<(typeof PINNED)[number], Record<string, string>>
 >;
+
+function isManifest(value: unknown): value is Manifest {
+  return (
+    isRecord(value) &&
+    PINNED.every(
+      (section) => value[section] === undefined || isStrings(value[section]),
+    )
+  );
+}
+
+function isInstalled(value: unknown): value is { readonly version: string } {
+  return isRecord(value) && typeof value.version === 'string';
+}
+
+// npm 12 prints `npm view <name> time --json` of one package as an array.
+function isTimes(
+  value: unknown,
+): value is readonly [Readonly<Record<string, string>>] {
+  return Array.isArray(value) && value.length === 1 && isStrings(value[0]);
+}
 
 // A manifest of the pushed commit that pins a @zukhruf package: its text in
 // the commit, and its text with each pin at the version elt installs.
@@ -119,10 +154,11 @@ export class FollowElt extends CheckoutBump {
     for (const name of names) {
       const bare = name.slice('@zukhruf/'.length);
       if (!installed.has(bare)) continue;
-      const manifest: { version: string } = JSON.parse(
+      const { version } = parseJson(
         await readFile(join(folder, bare, 'package.json'), 'utf8'),
+        isInstalled,
       );
-      found.set(name, manifest.version);
+      found.set(name, version);
     }
     return found;
   }
@@ -182,7 +218,8 @@ export class FollowElt extends CheckoutBump {
     const changed = [...moved.map(({ path }) => path), LOCKFILE];
     const before = topLevel(lockfile);
     const stale = Object.entries(
-      parseLockfile(await readFile(join(this.root, LOCKFILE), 'utf8')).packages,
+      parseJson(await readFile(join(this.root, LOCKFILE), 'utf8'), isLockfile)
+        .packages,
     ).filter(([path, { version }]) => {
       const name = ANY_LEVEL.exec(path)?.groups?.['name'];
       return (
@@ -230,10 +267,7 @@ export class FollowElt extends CheckoutBump {
           kind: 'failed',
           reason: `npm view ${name} time failed: ${view.stderr.trim()}`,
         };
-      // npm 12 prints `--json` of one package as an array.
-      const [time]: [Readonly<Record<string, string>>] = JSON.parse(
-        view.stdout,
-      );
+      const [time] = parseJson(view.stdout, isTimes);
       for (const [version, at] of Object.entries(time))
         if (RELEASE.test(version) && versions.compare(version, target) > 0)
           published.push(Date.parse(at));
@@ -249,17 +283,13 @@ export class FollowElt extends CheckoutBump {
 function topLevel(text: string) {
   const installed = new Map<string, string>();
   for (const [path, { version, link }] of Object.entries(
-    parseLockfile(text).packages,
+    parseJson(text, isLockfile).packages,
   )) {
     const name = TOP_LEVEL.exec(path)?.groups?.['name'];
     if (name !== undefined && version !== undefined && link !== true)
       installed.set(name, version);
   }
   return installed;
-}
-
-function parseLockfile(text: string): Lockfile {
-  return JSON.parse(text);
 }
 
 // Each package.json of the commit that pins a @zukhruf package.
@@ -278,7 +308,7 @@ async function pinnings(tree: Tree, target: string) {
 }
 
 function pinnedNames(text: string) {
-  const manifest: Manifest = JSON.parse(text);
+  const manifest = parseJson(text, isManifest);
   return PINNED.flatMap((section) =>
     Object.keys(manifest[section] ?? {}).filter((name) =>
       name.startsWith('@zukhruf/'),
@@ -290,7 +320,7 @@ function pinnedNames(text: string) {
 // `target`, in its own style, written as npm writes a package.json: with the
 // indent and the last newline of `text`.
 function movedPins(text: string, target: string) {
-  const manifest: Manifest = JSON.parse(text);
+  const manifest = parseJson(text, isManifest);
   for (const section of PINNED) {
     const pins = manifest[section] ?? {};
     for (const [name, pin] of Object.entries(pins)) {

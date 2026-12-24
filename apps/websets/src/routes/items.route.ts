@@ -5,32 +5,7 @@ import { z } from 'zod';
 
 import { candidates, itemResource } from '../items.ts';
 import store from '../store.ts';
-
-// An items cursor is the offset of its page, opaque to the consumer.
-const cursorSchema = z.object({ offset: z.number().int().nonnegative() });
-
-const cursorOf = (offset: number) =>
-  Buffer.from(JSON.stringify({ offset })).toString('base64url');
-
-function offsetOf(given: string): number {
-  let parsed;
-  try {
-    parsed = cursorSchema.safeParse(
-      JSON.parse(Buffer.from(given, 'base64url').toString()),
-    );
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) {
-      throw error;
-    }
-  }
-  if (parsed === undefined || !parsed.success) {
-    throw new HTTPException(400, {
-      message: 'The cursor is not one that this API gave',
-      cause: { code: 'invalid_cursor' },
-    });
-  }
-  return parsed.data.offset;
-}
+import { ItemsCursor } from './items-cursor.ts';
 
 export default function (router: Hono) {
   /**
@@ -63,12 +38,13 @@ export default function (router: Hono) {
         return page.matches && id !== undefined ? [itemResource(id, page)] : [];
       });
       const { limit: size, cursor: given } = c.var.input;
-      const offset = given === undefined ? 0 : offsetOf(given);
+      const offset = given === undefined ? 0 : ItemsCursor.parse(given).offset;
       const next = offset + size;
       return c.json({
         data: items.slice(offset, next),
         hasMore: next < items.length,
-        nextCursor: next < items.length ? cursorOf(next) : null,
+        nextCursor:
+          next < items.length ? new ItemsCursor(next).toString() : null,
       });
     },
   );

@@ -1,12 +1,23 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Tree } from '@zukhruf/git-hooks';
 
 import { CheckoutBump, LOCKFILE } from './checkout-bump.ts';
+import { isRecord, parseJson } from './json.ts';
 
 const WORKSPACE = 'apps/desktop';
 const MANIFEST = `${WORKSPACE}/package.json`;
+
+function isManifest(
+  value: unknown,
+): value is { readonly dependencies: { readonly electron: string } } {
+  return (
+    isRecord(value) &&
+    isRecord(value.dependencies) &&
+    typeof value.dependencies.electron === 'string'
+  );
+}
 
 // Keeps the desktop app on Electron's latest stable release, npm's `latest`
 // dist-tag: each release brings the security fixes of its Chromium. npm moves
@@ -21,8 +32,7 @@ export class NewestElectron extends CheckoutBump {
     const lockfile = await tree.read(LOCKFILE);
     if (manifest === undefined || lockfile === undefined)
       return this.skip(`skipped: no ${MANIFEST} with a ${LOCKFILE}`);
-    const { electron }: Readonly<Record<string, string>> =
-      JSON.parse(manifest).dependencies;
+    const { electron } = parseJson(manifest, isManifest).dependencies;
     const view = await this.command('npm', [
       'view',
       'electron',

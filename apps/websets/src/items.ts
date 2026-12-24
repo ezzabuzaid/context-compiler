@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import type { Evaluation, FieldResult, Item } from './item.ts';
 import type { Crawled } from './store.ts';
 import { sql } from './warehouse.ts';
 
@@ -56,46 +57,9 @@ const fieldRow = z.discriminatedUnion('status', [
   }),
 ]);
 
-// How one criterion went for one page: not judged yet, a call that failed,
-// or the model's answer with its reasoning and the sentence that decides,
-// as Exa's Websets give an evaluation.
-type Evaluation =
-  | { readonly criterion: string; readonly state: 'pending' }
-  | {
-      readonly criterion: string;
-      readonly state: 'failed';
-      readonly error: string;
-    }
-  | {
-      readonly criterion: string;
-      readonly state: 'judged';
-      readonly satisfied: 'yes' | 'no' | 'unclear';
-      readonly reasoning: string;
-      readonly quote: string | null;
-    };
-
-// One field of a page that meets every criterion: not read yet, a call that
-// failed, or its value with the sentence that states it.
-type FieldResult =
-  | { readonly state: 'pending' }
-  | { readonly state: 'failed'; readonly error: string }
-  | {
-      readonly state: 'read';
-      readonly value: unknown;
-      readonly quote: string | null;
-    };
-
 // A page of a dataset: where it came from, how each criterion went, and,
 // once it meets every criterion, its fields.
-export type Candidate = {
-  readonly url: string;
-  readonly title: string | null;
-  readonly source: 'search' | 'page' | 'list';
-  readonly loadedAt: string;
-  readonly evaluations: readonly Evaluation[];
-  readonly matches: boolean;
-  readonly fields: Readonly<Record<string, FieldResult>>;
-};
+export type Candidate = Omit<Item, 'id'> & { readonly matches: boolean };
 
 export function candidates(dataset: Crawled): readonly Candidate[] {
   const { id, criteria, fields, seeds, pages } = dataset;
@@ -175,10 +139,7 @@ export function candidates(dataset: Crawled): readonly Candidate[] {
   });
 }
 
-// An item as the API gives it: a page of the dataset, with the id that the
-// event log gave it.
 export const itemResource = (
   id: string,
   { matches: _, ...page }: Candidate,
-) => ({ id, ...page });
-export type Item = ReturnType<typeof itemResource>;
+): Item => ({ id, ...page });

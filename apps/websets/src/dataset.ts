@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 // A field that the API extracts from every item: text, a number, an ISO 8601
 // date, a URL, or one of its options.
 export type Field =
@@ -25,3 +27,27 @@ export type Definition = {
   readonly lists: readonly string[];
   readonly fields: readonly Field[];
 };
+
+// A definition as api.sqlite keeps it, after the route validated it.
+export const storedDefinition: z.ZodType<Definition> = z.object({
+  title: z.string(),
+  search: z.object({ query: z.string(), count: z.number() }).optional(),
+  criteria: z.array(z.object({ description: z.string() })),
+  pages: z.array(z.string()),
+  lists: z.array(z.string()),
+  fields: z.array(
+    z.discriminatedUnion('format', [
+      z.object({
+        name: z.string(),
+        description: z.string(),
+        format: z.enum(['text', 'number', 'date', 'url']),
+      }),
+      z.object({
+        name: z.string(),
+        description: z.string(),
+        format: z.literal('options'),
+        options: z.array(z.string()),
+      }),
+    ]),
+  ),
+});

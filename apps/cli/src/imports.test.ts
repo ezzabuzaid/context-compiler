@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { SemaphoreSlim, poll, untilAborted } from '@zukhruf/async';
+import { Latch, SemaphoreSlim, poll, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { PowerHelper } from '@zukhruf/powerd';
 import { FakePowerHelper } from '@zukhruf/powerd/testing';
@@ -27,7 +27,11 @@ import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { accounts } from '@workspace/connector/choice';
 import { Connector } from '@workspace/connector/connector';
-import { type Selection, Settings } from '@workspace/settings';
+import {
+  type Selection,
+  Settings,
+  openSettingsDatabase,
+} from '@workspace/settings';
 
 import { BackgroundWatch } from './background-watch.ts';
 import { CheckoutInstallation } from './checkout-installation.ts';
@@ -245,7 +249,7 @@ async function openImports(
     );
     const root = join(scratch.path, 'Imports');
     {
-      using file = Settings.open(root);
+      using file = openSettingsDatabase(root);
       Settings.declaration.apply(file, { rows: 'keep' });
     }
     const installation = new CheckoutInstallation(import.meta.filename);
@@ -408,14 +412,14 @@ test('a connector turned off while a setup of another one runs stays off, and th
   const { imports } = cli;
   await imports.select([everything('notes'), everything('tasks')], t.signal);
   const narrowed = { ...everything('notes'), scope: { accountIds: ['work'] } };
-  const discovery = Promise.withResolvers<void>();
-  notes.discovery = () => discovery.promise;
+  const discovery = new Latch();
+  notes.discovery = () => discovery.wait();
 
   // The setup read the settings and clears the rows of the first selection.
   const setup = imports.select([narrowed], t.signal);
   const clearing = await eventually(() => notes.discoveries > 0);
   imports.disable(['tasks']);
-  discovery.resolve();
+  discovery.open();
   await setup;
 
   assert.equal(clearing, true);
@@ -630,16 +634,6 @@ async function notesStatus(imports: Imports) {
   return { state, completedAt, lastSuccessAt, currentAsOf, error, streams };
 }
 
-// Syncs every connector that is on, some of which fail: a sync that failed
-// sets the exit status of its process, here the test's.
-async function syncFailing(
-  imports: Imports,
-  signal: AbortSignal,
-): Promise<void> {
-  await imports.sync(undefined, new Quiet(), signal);
-  process.exitCode = undefined;
-}
-
 // Starts a sync that reads app until during ended, and then stops it, as
 // Ctrl-C does.
 async function syncStopped(
@@ -685,7 +679,7 @@ async function record(
   streams: Readonly<Record<string, string>> = { notes: status },
 ): Promise<void> {
   await using sql = postgres(url, { max: 1, onnotice: () => {} });
-  const [attempt] = await sql`
+  const [attempt] = await sql<[{ readonly id: string }]>`
     INSERT INTO _warehouse.sync_attempts
       (connector, source, started_at, completed_at, status, error, failure_type)
     VALUES (${connection}, 'notes', ${january(day)},
@@ -698,7 +692,7 @@ async function record(
       INSERT INTO _warehouse.extraction_coverage
         (attempt_id, stream, target_table, sync_mode, destination_sync_mode,
          status, failures)
-      VALUES (${attempt?.id}, ${stream}, ${stream}, 'full_refresh',
+      VALUES (${attempt.id}, ${stream}, ${stream}, 'full_refresh',
         'overwrite', ${outcome},
         ${sql.json(outcome === 'failed' ? [{ error: `${stream} is unreadable` }] : [])})`;
 }
@@ -740,7 +734,7 @@ test('status after a failed pass and a stopped one is failed, with the error and
   const { imports, url } = cli;
   await imports.select([everything('notes')], t.signal);
   notes.broken = ['accounts', 'notes'];
-  await syncFailing(imports, t.signal);
+  const loaded = await imports.sync(undefined, new Quiet(), t.signal);
   const failed = await notesStatus(imports);
   notes.broken = [];
 
@@ -748,6 +742,7 @@ test('status after a failed pass and a stopped one is failed, with the error and
   const stopped = await notesStatus(imports);
 
   assert.deepEqual(await storedPasses(url), ['failed', 'cancelled']);
+  assert.equal(loaded, false);
   assert.equal(failed.state, 'failed');
   assert.match(String(failed.error), /notes is unreadable/);
   assert.deepEqual(stopped, failed);

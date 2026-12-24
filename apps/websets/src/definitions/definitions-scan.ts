@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { open } from '@zukhruf/sqlite-open';
 import { z } from 'zod';
 
-import type { Definition } from '../dataset.ts';
+import { type Definition, storedDefinition } from '../dataset.ts';
 
 const datasetRow = z.object({ id: z.string(), definition: z.string() });
 const seedRow = z.object({ dataset: z.string(), url: z.string() });
@@ -37,10 +37,8 @@ export class DefinitionsScan implements AsyncDisposable {
       .prepare('SELECT id, definition FROM dataset ORDER BY id')
       .iterate()) {
       const { id, definition } = datasetRow.parse(row);
-      // As the store keeps it, after the route validated it.
-      const asked: Definition = JSON.parse(definition);
       yield {
-        ...asked,
+        ...storedDefinition.parse(JSON.parse(definition)),
         id,
         seeds: (seeds.get(id) ?? []).map(({ url }) => url),
       };

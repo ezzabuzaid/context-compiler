@@ -25,9 +25,9 @@ test('a quote that writes the case and the white space of the text in its own wa
     '  Microsoft for Startups Access cutting-edge AI models and up to $150,000 in credits, backed by Microsoft.\n',
   );
 
-  assert.notEqual(span, null);
+  assert.ok(span);
   assert.equal(
-    text.slice(span!.start, span!.end),
+    text.slice(span.start, span.end),
     `MICROSOFT FOR STARTUPS\n\nAccess cutting-edge AI models and up to${nbsp}$150,000   in credits,\nbacked by Microsoft.`,
   );
 });
@@ -39,9 +39,9 @@ test('characters that take two UTF-16 units, before the quote or at its end, or 
 
   const span = ground(text, 'Get up to $25,000 in credits 🚀');
 
-  assert.notEqual(span, null);
+  assert.ok(span);
   assert.equal(
-    text.slice(span!.start, span!.end),
+    text.slice(span.start, span.end),
     'get up to $25,000 in credits 🚀',
   );
 });

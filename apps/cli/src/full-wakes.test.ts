@@ -23,7 +23,7 @@ import {
 } from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Connector } from '@workspace/connector/connector';
-import { Settings } from '@workspace/settings';
+import { Settings, openSettingsDatabase } from '@workspace/settings';
 
 import { FullWakes } from './full-wakes.ts';
 
@@ -247,7 +247,7 @@ async function watchedInFullWakes(
     const root = join(scratch.path, 'Imports');
     {
       // settings.sqlite, made as the CLI makes it at start.
-      using file = Settings.open(root);
+      using file = openSettingsDatabase(root);
       Settings.declaration.apply(file, { rows: 'keep' });
     }
     const settings = stack.use(new Settings(root));

@@ -104,7 +104,7 @@ const [packaged] = await packager({
   buildVersion: '1',
   asar: true,
   ignore: (path) =>
-    !/^(?:|\/package\.json|\/dist|\/dist\/(?:main|preload|renderer)(?:\/.*)?)$/.test(
+    !/^(?:\/package\.json|\/dist|\/dist\/(?:main|preload|renderer)(?:\/.*)?)?$/.test(
       path,
     ),
   extendInfo: {
@@ -138,7 +138,7 @@ type Owner = { root: string; name: string; version: string; type?: string };
 async function owner(file: string): Promise<Owner> {
   for (let root = dirname(file); root !== dirname(root); root = dirname(root)) {
     const manifest: unknown = await readFile(join(root, 'package.json'), 'utf8')
-      .then((text) => JSON.parse(text))
+      .then((text): unknown => JSON.parse(text))
       .catch((error: unknown) => {
         if (isErrno(error, 'ENOENT')) return undefined;
         throw error;
@@ -190,10 +190,8 @@ const dedupe: Plugin = {
       ]);
       // A package only elt installs has one copy already.
       if (own.errors.length > 0 || shared.errors.length > 0) return own;
-      const [ownVersion, sharedVersion] = await Promise.all([
-        owner(own.path),
-        owner(shared.path),
-      ]).then((owners) => owners.map(({ version }) => version));
+      const [{ version: ownVersion }, { version: sharedVersion }] =
+        await Promise.all([owner(own.path), owner(shared.path)]);
       if (ownVersion !== sharedVersion)
         return {
           errors: [
@@ -277,16 +275,17 @@ const options = {
 // build instead of running.
 const { metafile } = await build({ ...options, entryPoints, write: false });
 for (const pattern of threads) {
-  const starters = Object.keys(metafile.inputs).filter((input) =>
-    pattern.test(input),
-  );
+  const starters = Object.keys(metafile.inputs).flatMap((input) => {
+    const engine = pattern.exec(input)?.[1];
+    return engine === undefined ? [] : [{ input, engine }];
+  });
   if (starters.length > 1)
     throw new Error(
-      `The CLI bundles ${starters.length} copies of a thread starter: ${starters.join(', ')}. Run npm install so that @zukhruf follows elt.`,
+      `The CLI bundles ${starters.length} copies of a thread starter: ${starters.map(({ input }) => input).join(', ')}. Run npm install so that @zukhruf follows elt.`,
     );
-  for (const starter of starters) {
-    const name = `${pattern.exec(starter)?.[1]?.replace('sqlite-', '')}-thread`;
-    entryPoints[name] = join(dirname(starter), `${name}.js`);
+  for (const { input, engine } of starters) {
+    const name = `${engine.replace('sqlite-', '')}-thread`;
+    entryPoints[name] = join(dirname(input), `${name}.js`);
   }
 }
 const built = await build({ ...options, entryPoints });

@@ -266,22 +266,6 @@ async function importStore(
   };
 }
 
-// A parser that reads nothing: every file is a format it does not handle, so
-// a sync with it loads the import and leaves the text unread.
-class NoFormatParser extends DocumentParser {
-  constructor() {
-    super('no-format');
-  }
-
-  override async identityFor() {
-    return null;
-  }
-
-  override async parse(): Promise<string | null> {
-    throw new Error('No format is handled');
-  }
-}
-
 // The real parser, counting what it is asked to read: whether a sync read a
 // file has no other output a test can see.
 class CountingParser extends DocumentParser {
@@ -588,52 +572,48 @@ test('under a watch, a stored copy that a commit removes with its document while
   }
 });
 
-test(
-  'a file that is slow to read holds only its own place when the device has spare capacity',
-  { skip: readers < 2 },
-  async (t) => {
-    await using directory = await new TemporaryFiles().directory('att-');
-    await using database = await warehouses.database({ signal: t.signal });
-    const store = await importStore(
-      directory.path,
-      database.connectionString,
-      t.signal,
-    );
-    await store.put('a-slow.txt', 'hold until released');
-    for (const name of ['b', 'c', 'd', 'e', 'f', 'g'])
-      await store.put(`${name}.txt`, `text of ${name}`);
-    const parser = new HoldingParser();
+test('a file that is slow to read holds only its own place when the device has spare capacity', async (t) => {
+  await using directory = await new TemporaryFiles().directory('att-');
+  await using database = await warehouses.database({ signal: t.signal });
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
+  await store.put('a-slow.txt', 'hold until released');
+  for (const name of ['b', 'c', 'd', 'e', 'f', 'g'])
+    await store.put(`${name}.txt`, `text of ${name}`);
+  const parser = new HoldingParser();
 
-    const sync = store.sync(parser);
-    try {
-      await waitFor(
-        () => assert.ok(parser.inFlight > 0, 'the reads to start'),
-        { signal: t.signal },
-      );
-      await waitFor(
-        async () =>
-          assert.equal(
-            (await store.texts()).filter(({ name }) => name !== 'a-slow.txt')
-              .length,
-            6,
-            'every file but the held one is read',
-          ),
-        { signal: t.signal, interval: 50 },
-      );
-      assert.ok(parser.peak > 1 && parser.peak <= readers);
-    } finally {
-      parser.release();
-      await sync;
-    }
-    assert.deepEqual(
-      (await store.texts()).map(({ name, status }) => [name, status]),
-      ['a-slow', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => [
-        `${name}.txt`,
-        'computed',
-      ]),
+  const sync = store.sync(parser);
+  try {
+    await waitFor(() => assert.ok(parser.inFlight > 0, 'the reads to start'), {
+      signal: t.signal,
+    });
+    await waitFor(
+      async () =>
+        assert.equal(
+          (await store.texts()).filter(({ name }) => name !== 'a-slow.txt')
+            .length,
+          6,
+          'every file but the held one is read',
+        ),
+      { signal: t.signal, interval: 50 },
     );
-  },
-);
+    assert.ok(parser.peak > 1);
+    assert.ok(parser.peak <= readers);
+  } finally {
+    parser.release();
+    await sync;
+  }
+  assert.deepEqual(
+    (await store.texts()).map(({ name, status }) => [name, status]),
+    ['a-slow', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => [
+      `${name}.txt`,
+      'computed',
+    ]),
+  );
+});
 
 test('a watched import loads and commits its rows while a file is still being read', async (t) => {
   await using directory = await new TemporaryFiles().directory('att-');
