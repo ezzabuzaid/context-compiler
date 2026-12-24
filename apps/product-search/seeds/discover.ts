@@ -20,7 +20,7 @@ import { Backoff, SemaphoreSlim, delay } from '@zukhruf/async';
 import * as robots from 'robots-parser';
 import { z } from 'zod';
 
-import { WebProduct } from '@eltjs/sdk-web-product';
+import { readProduct } from '@eltjs/sdk-web-product';
 
 // robots-parser 3.0.1 (its latest release) is CommonJS, but its index.d.ts
 // declares `export default` over `module.exports = function`, so TypeScript
@@ -228,7 +228,7 @@ async function verify(host: string, sample: URL): Promise<Verdict> {
   if (!response.ok)
     return { host, skipped: `${page} answers ${response.status}` };
   const at = Date.parse(response.headers.get('date') ?? '');
-  const product = WebProduct.read(
+  const product = readProduct(
     await response.text(),
     response.url,
     Number.isNaN(at) ? Date.now() : at,
