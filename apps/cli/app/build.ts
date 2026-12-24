@@ -28,8 +28,7 @@ import { type BuildOptions, type Plugin, build, transform } from 'esbuild';
 
 import { hostModules } from '@workspace/connector-manifest/host-modules';
 
-import { appBundle } from '../src/app-bundle.ts';
-import { bundledHelpers } from '../src/installation.ts';
+import { appBundle, bundledHelpers } from '../src/app-bundle.ts';
 
 async function run(
   file: string,

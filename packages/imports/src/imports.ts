@@ -1,9 +1,8 @@
 import { addAbortListener } from 'node:events';
 import { rmSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 
-import { SemaphoreSlim } from '@zukhruf/async';
+import { SemaphoreSlim, type WallClock, delay } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
 import type { PowerHelper } from '@zukhruf/powerd';
 import { SingleFlight } from '@zukhruf/single-flight';
@@ -24,12 +23,7 @@ import {
   recordedPassStatus,
   recordedStreamStatus,
 } from '@eltjs/elt';
-import {
-  PostgresSyncHistory,
-  grantReading,
-  postgresSession,
-  warehouse as warehouseDeclaration,
-} from '@eltjs/elt-postgresql';
+import { PostgresSyncHistory } from '@eltjs/elt-postgresql';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
@@ -53,6 +47,7 @@ import {
   failed,
   syncLines,
 } from './sync.ts';
+import type { Warehouse } from './warehouse.ts';
 
 // Shows a sync from its start to its finish or interruption, each pass in
 // between, each import whose pass another sync runs, which this one waits for,
@@ -92,15 +87,13 @@ type ImportRun = {
   readonly show: (line: SyncLine) => void;
 };
 
-export type { Selection };
-
 // What status says of a connector or a stream: how its newest pass ended that
 // was not stopped, or that it runs. A stop, such as a restart, a sleep or
 // Ctrl-C, says nothing about either, so never also means that each pass was
 // stopped.
 type ShownState = 'never' | Exclude<PassState, 'cancelled'>;
 
-export type ConnectorStatus = {
+type ConnectorStatus = {
   readonly connector: string;
   readonly title: string;
   readonly enabled: boolean;
@@ -133,18 +126,20 @@ export type ConnectorStatus = {
 export class Imports {
   readonly root: string;
   readonly connectors: readonly Connector[];
-  readonly #warehouse: string;
+  readonly #warehouse: Warehouse;
   readonly #parsing: Parsing;
   readonly #background: BackgroundWatch;
   readonly #power: PowerHelper;
+  readonly #clock: WallClock;
 
   constructor(
     connectors: readonly Connector[],
     directory: string,
-    warehouse: string,
+    warehouse: Warehouse,
     parsing: Parsing,
     background: BackgroundWatch,
     power: PowerHelper,
+    clock: WallClock,
   ) {
     this.connectors = connectors;
     this.root = resolve(directory);
@@ -152,6 +147,7 @@ export class Imports {
     this.#parsing = parsing;
     this.#background = background;
     this.#power = power;
+    this.#clock = clock;
   }
 
   get names(): string[] {
@@ -197,7 +193,7 @@ export class Imports {
     // Checked before the clear, which settings.select cannot undo.
     const problems = selectionProblems(selections, facts);
     if (problems.length > 0) throw new Error(problems.join('\n'));
-    await this.#declare();
+    await this.#warehouse.declare();
     const { enabled, disabled } = settings.saved();
     for (const previous of [...enabled, ...disabled]) {
       const directory = settings.directory(previous);
@@ -213,8 +209,8 @@ export class Imports {
       );
       await new Pipeline({
         connections: wiring.connections,
-        history: new PostgresSyncHistory({ url: this.#warehouse }),
-        clock: globalThis,
+        history: new PostgresSyncHistory({ url: this.#warehouse.url }),
+        clock: this.#clock,
         // A clear runs no pass, so it takes no permit.
         admission: new SemaphoreSlim(1),
       }).clear();
@@ -222,7 +218,7 @@ export class Imports {
     settings.select(selections, { facts });
     await using store = this.#flightStore();
     const flights = new SingleFlight(store);
-    await removeStale(settings, flights);
+    await removeStale(settings, flights, this.#clock);
   }
 
   // Turns connectors on with the selection each one kept, or with everything
@@ -271,7 +267,7 @@ export class Imports {
         encode: (lines) => JSON.stringify(lines),
         decode: (text) => syncLines.parse(JSON.parse(text)),
       },
-      clock: globalThis,
+      clock: this.#clock,
     });
   }
 
@@ -312,16 +308,24 @@ export class Imports {
         const { value, joined } = await flights.run(
           directory,
           async (lease) => {
-            await using owner = await owners(settings, directory).campaign();
+            await using owner = await owners(
+              settings,
+              directory,
+              this.#clock,
+            ).campaign();
             if (owner === undefined) {
               own({ connector: connector.name, status: 'watched' });
               return lines;
             }
-            using observed = new SyncPasses(connector, {
-              progress: (...args) => observer.progress(...args),
-              passed: (_, summary) => own(summary),
-              cleared: (...args) => observer.cleared(...args),
-            });
+            using observed = new SyncPasses(
+              connector,
+              {
+                progress: (...args) => observer.progress(...args),
+                passed: (_, summary) => own(summary),
+                cleared: (...args) => observer.cleared(...args),
+              },
+              this.#clock,
+            );
             const outcome = await observed.run(() =>
               connector.import(
                 settings,
@@ -407,7 +411,7 @@ export class Imports {
     {
       await using store = this.#flightStore();
       const flights = new SingleFlight(store);
-      await removeStale(settings, flights);
+      await removeStale(settings, flights, this.#clock);
     }
     using _ = interruptible(observer, signal);
     const watched = new Set<string>();
@@ -419,11 +423,11 @@ export class Imports {
     using stopping = new DisposableStack();
     stopping.use(
       addAbortListener(ended, () => {
-        if (broken.signal.aborted) stopBegan(ended.reason);
-        else stopStep('the watch stops its imports');
+        if (broken.signal.aborted) stopBegan(ended.reason, this.#clock);
+        else stopStep('the watch stops its imports', this.#clock);
       }),
     );
-    stopping.defer(() => stopStep('the power helper closed'));
+    stopping.defer(() => stopStep('the power helper closed', this.#clock));
     const watches: Promise<void>[] = [];
     await using power = await this.#power.start();
     power.on('error', (error) => broken.abort(error));
@@ -455,20 +459,32 @@ export class Imports {
               { settings, connector, selection, show },
               observer,
               wakes,
+              this.#clock,
               ended,
             ).then(
               (removed) => {
                 if (removed) {
-                  stopStep(`${connector.title}'s watch ended: removed`);
+                  stopStep(
+                    `${connector.title}'s watch ended: removed`,
+                    this.#clock,
+                  );
                   watched.delete(directory);
-                } else stopStep(`${connector.title}'s watch ended: returned`);
+                } else
+                  stopStep(
+                    `${connector.title}'s watch ended: returned`,
+                    this.#clock,
+                  );
               },
               (error: unknown) => {
                 if (error === ended.reason)
-                  stopStep(`${connector.title}'s watch ended: stopped`);
+                  stopStep(
+                    `${connector.title}'s watch ended: stopped`,
+                    this.#clock,
+                  );
                 else
                   stopStep(
                     `${connector.title}'s watch ended: failed, ${describe(error)}`,
+                    this.#clock,
                   );
                 if (error instanceof EscalatedFailure) broken.abort(error);
                 else if (error !== ended.reason)
@@ -479,7 +495,7 @@ export class Imports {
         }
       }
       // The wait ends early only when the watch ends.
-      await sleep(followMs, undefined, { signal: ended }).catch(
+      await delay(followMs, { clock: this.#clock, signal: ended }).catch(
         (error: unknown) => {
           if (!ended.aborted) throw error;
         },
@@ -488,40 +504,25 @@ export class Imports {
     // The settings, the power helper and the full wakes outlive every
     // import's watch.
     await Promise.all(watches);
-    stopStep("every import's watch ended");
+    stopStep("every import's watch ended", this.#clock);
     throw ended.reason;
   }
 
   // Keeps every enabled connector current with no terminal, as watch does:
   // from now on, from each login on, and again whenever that watch dies.
   async startWatch(): Promise<BackgroundWatch> {
-    await this.#declare();
+    await this.#warehouse.declare();
     await this.#background.start();
     return this.#background;
   }
 
   async restartWatch(): Promise<void> {
-    await this.#declare();
+    await this.#warehouse.declare();
     await this.#background.restart();
   }
 
   async stopWatch(): Promise<void> {
     await this.#background.stop();
-  }
-
-  // The destination only checks the warehouse's objects; the host applies
-  // them before the first pass and again after each upgrade (elt-postgresql
-  // ADR 0014). So the commands that deploy apply them, as a migration runs
-  // before the new code: setup, sync, and sync watch start and restart.
-  // install-app stops the watch before it replaces the app, and runs sync
-  // watch start after it when the watch ran before. The sync history and the
-  // checkpoints are progress, so a changed declaration keeps the rows. Then
-  // agent_reader, the role agents read marts as, may read the warehouse as of
-  // a position.
-  async #declare(): Promise<void> {
-    await using sql = postgres(this.#warehouse, { max: 1, onnotice: () => {} });
-    await warehouseDeclaration.apply(postgresSession(sql), { rows: 'keep' });
-    await grantReading(postgresSession(sql), 'agent_reader');
   }
 
   // Removes the imports that a new selection replaced; then each enabled
@@ -538,12 +539,12 @@ export class Imports {
     const selections = settings.enabled();
     if (selections.length === 0)
       throw new Error('No connector is enabled; run: setup');
-    await this.#declare();
+    await this.#warehouse.declare();
     // Syncs and watches read the files they store.
     await this.#parsing.prepare();
     await using store = this.#flightStore();
     const flights = new SingleFlight(store);
-    await removeStale(settings, flights);
+    await removeStale(settings, flights, this.#clock);
     const imports = [];
     // An enabled connector that is not loaded cannot sync; status says so,
     // and the others still sync.
@@ -595,7 +596,7 @@ export class Imports {
   async status(): Promise<ConnectorStatus[]> {
     using settings = new Settings(this.root);
     const { enabled, disabled } = settings.saved();
-    const recorded = await recordedPasses(this.#warehouse);
+    const recorded = await recordedPasses(this.#warehouse.url);
     const statuses: ConnectorStatus[] = enabled.map((selection) => {
       const connector = this.#loaded(selection.connector);
       const { pass, lastSucceededAt, currentAsOf, streams } = recorded.get(
@@ -894,11 +895,12 @@ async function keepCurrent(
   run: Omit<ImportRun, 'flights'>,
   observer: WatchObserver,
   wakes: FullWakes,
+  clock: WallClock,
   signal: AbortSignal,
 ): Promise<boolean> {
   const { settings, connector, selection, show } = run;
   const directory = settings.directory(selection);
-  const election = owners(settings, directory);
+  const election = owners(settings, directory, clock);
   // Every owner stops once its connector is removed, so a watch that waits
   // always gets the import, and then hears of the removal itself.
   let owner = await election.campaign({ signal });
@@ -910,11 +912,15 @@ async function keepCurrent(
     });
   // Held until the watch ends; the kernel frees it if the process dies.
   await using _ = owner;
-  using observed = new WatchPasses(connector, {
-    progress: (...args) => observer.progress(...args),
-    passed: (_, summary) => show(summary),
-    cleared: (...args) => observer.cleared(...args),
-  });
+  using observed = new WatchPasses(
+    connector,
+    {
+      progress: (...args) => observer.progress(...args),
+      passed: (_, summary) => show(summary),
+      cleared: (...args) => observer.cleared(...args),
+    },
+    clock,
+  );
   const outcome = await wakes.keep(
     (wake) => observed.run(() => connector.watch(settings, selection, wake)),
     signal,
@@ -943,13 +949,17 @@ function unloaded(name: string): string {
 // sync watch until it stops. The claim sits at the store's root, beside the
 // settings, so the removal of an import's folder never deletes a claim a
 // waiting watch holds open.
-function owners(settings: Settings, directory: string): SqliteElection {
+function owners(
+  settings: Settings,
+  directory: string,
+  clock: WallClock,
+): SqliteElection {
   const name = relative(settings.root, directory).replaceAll(sep, '.');
   return new SqliteElection({
     directory: settings.root,
     claimFile: `${name}.owner.lock`,
     epochFile: `${name}.owner.epoch`,
-    clock: globalThis,
+    clock,
   });
 }
 
@@ -960,6 +970,7 @@ function owners(settings: Settings, directory: string): SqliteElection {
 async function removeStale(
   settings: Settings,
   flights: SingleFlight<readonly SyncLine[]>,
+  clock: WallClock,
 ): Promise<void> {
   for (const directory of settings.staleImports()) {
     const joined = new AbortController();
@@ -967,7 +978,11 @@ async function removeStale(
       .run(
         directory,
         async () => {
-          await using owner = await owners(settings, directory).campaign();
+          await using owner = await owners(
+            settings,
+            directory,
+            clock,
+          ).campaign();
           if (owner !== undefined)
             rmSync(directory, { recursive: true, force: true });
           return [];

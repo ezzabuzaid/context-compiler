@@ -1,6 +1,7 @@
 import { availableParallelism, homedir } from 'node:os';
 import { join } from 'node:path';
 
+import type { WallClock } from '@zukhruf/async';
 import {
   HillClimbing,
   IdleTimeout,
@@ -29,11 +30,21 @@ import { stopStep } from './stop-timeline.ts';
 export class Parsing implements AsyncDisposable {
   readonly #directory: string;
   readonly #installation: Installation;
+  readonly #clock: WallClock;
+  readonly #env: NodeJS.ProcessEnv;
   #state: Idle | Started = new Idle();
 
-  constructor(directory: string, installation: Installation) {
+  // env: the whole environment of the helpers.
+  constructor(
+    directory: string,
+    installation: Installation,
+    clock: WallClock,
+    env: NodeJS.ProcessEnv,
+  ) {
     this.#directory = directory;
     this.#installation = installation;
+    this.#clock = clock;
+    this.#env = env;
   }
 
   get parser(): DocumentParser {
@@ -51,7 +62,12 @@ export class Parsing implements AsyncDisposable {
 
   #started(): Transcription {
     if (this.#state instanceof Started) return this.#state.transcription;
-    const started = new Started(this.#directory, this.#installation);
+    const started = new Started(
+      this.#directory,
+      this.#installation,
+      this.#clock,
+      this.#env,
+    );
     this.#state = started;
     return started.transcription;
   }
@@ -74,13 +90,20 @@ class Started implements AsyncDisposable {
   readonly #visionWorkers: PoolWorkers<VisionRead, VisionText>;
   readonly #ocr: Pool<VisionRead, VisionText>;
   readonly transcription: Transcription;
+  readonly #clock: WallClock;
 
-  constructor(directory: string, installation: Installation) {
-    const store = computerStore(process.env);
+  constructor(
+    directory: string,
+    installation: Installation,
+    clock: WallClock,
+    env: NodeJS.ProcessEnv,
+  ) {
+    this.#clock = clock;
+    const store = computerStore(env);
     this.#visionWorkers = new PoolWorkers({
       kind: visionKind,
       store,
-      clock: globalThis,
+      clock,
       size: new HillClimbing({
         memoryPerWorker: VisionWorker.memory,
         computer: {
@@ -94,33 +117,33 @@ class Started implements AsyncDisposable {
       eviction: new IdleTimeout({ after: 300_000 }),
       create: () =>
         new VisionWorker(installation.helper('vision-worker'), {
-          env: process.env,
-          clock: globalThis,
+          env,
+          clock,
         }),
     });
-    this.#ocr = new Pool({ kind: visionKind, store, clock: globalThis });
+    this.#ocr = new Pool({ kind: visionKind, store, clock });
     this.transcription = new Transcription(
       directory,
       new SpeechModels({
         hub: join(homedir(), '.cache/huggingface/hub'),
         home: homedir(),
-        clock: globalThis,
-        env: process.env,
+        clock,
+        env,
       }),
       this.#ocr,
       installation.helper('transcribe-local'),
       store,
-      globalThis,
-      process.env,
+      clock,
+      env,
     );
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
     await this.transcription[Symbol.asyncDispose]();
-    stopStep('the speech engine closed');
+    stopStep('the speech engine closed', this.#clock);
     await this.#ocr[Symbol.asyncDispose]();
-    stopStep('the OCR pool closed');
+    stopStep('the OCR pool closed', this.#clock);
     await this.#visionWorkers[Symbol.asyncDispose]();
-    stopStep('the Vision workers closed');
+    stopStep('the Vision workers closed', this.#clock);
   }
 }

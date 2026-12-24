@@ -10,9 +10,9 @@ import {
   userConnectorLocks,
   userConnectors,
 } from '@workspace/connector-manifest/user-connectors';
+import type { Imports } from '@workspace/imports';
 
 import type { ConnectorApprovals } from '../connector-approvals.ts';
-import type { Imports } from '../imports.ts';
 import { Command, type Output } from './command.ts';
 
 // Approves one of the user's connector folders as its files are now, so the

@@ -2,9 +2,8 @@ import { type SpinnerResult, intro, log, outro, spinner } from '@clack/prompts';
 
 import type { CopyProgress } from '@eltjs/elt';
 import type { Connector, CopyCleared } from '@workspace/connector/connector';
+import type { PassSummary, SyncObserver } from '@workspace/imports';
 
-import type { SyncObserver } from './imports.ts';
-import type { PassSummary } from './sync.ts';
 import { counted, json } from './table.ts';
 
 const count = new Intl.NumberFormat('en');

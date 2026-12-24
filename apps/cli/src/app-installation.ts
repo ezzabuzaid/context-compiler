@@ -13,15 +13,10 @@ import {
   userConnectors,
 } from '@workspace/connector-manifest/user-connectors';
 import type { UserFolders } from '@workspace/connector-manifest/user-folders';
+import { type Helper, Installation, type Job } from '@workspace/imports';
 
-import { appBundle } from './app-bundle.ts';
+import { appBundle, bundledHelpers } from './app-bundle.ts';
 import { ConnectorApprovals } from './connector-approvals.ts';
-import {
-  type Helper,
-  Installation,
-  type Job,
-  bundledHelpers,
-} from './installation.ts';
 
 // This CLI inside Context Compiler.app, at Contents/MacOS/context-compiler
 // beside the app's Electron executable. Its single executable embeds every

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+import type { Clock } from '@zukhruf/async';
 import { z } from 'zod';
 
 import {
@@ -100,11 +101,12 @@ type ConnectionPass =
 abstract class ObservedPasses implements Disposable {
   protected readonly connector: Connector;
   protected readonly report: PassReport;
+  protected readonly clock: Clock;
   readonly #started = new Map<string, number>();
   readonly #hear = (message: unknown) => {
     if (running.getStore() !== this) return;
     if (message instanceof PassStarted)
-      this.#started.set(message.connection.name, performance.now());
+      this.#started.set(message.connection.name, this.clock.performance.now());
     if (message instanceof CopyProgress)
       this.report.progress(this.connector, message);
     if (message instanceof PassFinished)
@@ -115,9 +117,10 @@ abstract class ObservedPasses implements Disposable {
       this.report.cleared(this.connector, message);
   };
 
-  constructor(connector: Connector, report: PassReport) {
+  constructor(connector: Connector, report: PassReport, clock: Clock) {
     this.connector = connector;
     this.report = report;
+    this.clock = clock;
     for (const channel of channels) channel.subscribe(this.#hear);
   }
 
@@ -131,7 +134,7 @@ abstract class ObservedPasses implements Disposable {
     const started = this.#started.get(connection);
     return started === undefined
       ? 0
-      : Math.round((performance.now() - started) / 1000);
+      : Math.round((this.clock.performance.now() - started) / 1000);
   }
 
   protected abstract ended(connection: string, pass: ConnectionPass): void;
@@ -148,10 +151,10 @@ abstract class ObservedPasses implements Disposable {
 // pass replaces the one before.
 export class SyncPasses extends ObservedPasses {
   readonly #passes = new Map<string, ConnectionPass>();
-  #first = performance.now();
+  #first = this.clock.performance.now();
 
   protected ended(connection: string, pass: ConnectionPass): void {
-    if (this.#passes.size === 0) this.#first = performance.now();
+    if (this.#passes.size === 0) this.#first = this.clock.performance.now();
     this.#passes.set(connection, pass);
   }
 
@@ -163,7 +166,7 @@ export class SyncPasses extends ObservedPasses {
         combined(
           this.connector,
           [...this.#passes.values()],
-          Math.round((performance.now() - this.#first) / 1000),
+          Math.round((this.clock.performance.now() - this.#first) / 1000),
         ),
       );
     return value;

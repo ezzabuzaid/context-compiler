@@ -1,0 +1,35 @@
+{
+  "name": "@workspace/imports",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@eltjs/elt": "*",
+    "@eltjs/elt-postgresql": "*",
+    "@eltjs/sdk-macos-speech-models": "0.0.1",
+    "@eltjs/source-apple-macos": "0.0.1",
+    "@workspace/connector": "0.0.1",
+    "@workspace/connector-manifest": "0.0.1",
+    "@workspace/settings": "0.0.1",
+    "@zukhruf/async": "^0.8.737",
+    "@zukhruf/election": "^0.8.737",
+    "@zukhruf/launchd": "^0.8.737",
+    "@zukhruf/pool": "^0.8.737",
+    "@zukhruf/powerd": "^0.8.737",
+    "@zukhruf/single-flight": "^0.8.737",
+    "@zukhruf/tcc": "^0.8.737",
+    "postgres": "^4.2.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@eltjs/transcription-local": "0.0.1",
+    "@zukhruf/fs": "^0.8.737",
+    "@zukhruf/testing": "^0.8.737"
+  }
+}

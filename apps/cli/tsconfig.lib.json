@@ -12,6 +12,9 @@
       "path": "../../packages/settings/tsconfig.lib.json"
     },
     {
+      "path": "../../packages/imports/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/connectors/whatsapp/tsconfig.lib.json"
     },
     {
@@ -22,9 +25,6 @@
     },
     {
       "path": "../../packages/connectors/teams/tsconfig.lib.json"
-    },
-    {
-      "path": "../../packages/connectors/manifest/tsconfig.lib.json"
     },
     {
       "path": "../../packages/connectors/instagram/tsconfig.lib.json"
@@ -85,6 +85,9 @@
     },
     {
       "path": "../../packages/connectors/connector/tsconfig.lib.json"
+    },
+    {
+      "path": "../../packages/connectors/manifest/tsconfig.lib.json"
     }
   ]
 }

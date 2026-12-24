@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { Latch, SemaphoreSlim, poll, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { PowerHelper } from '@zukhruf/powerd';
 import { FakePowerHelper } from '@zukhruf/powerd/testing';
+import { Client } from '@zukhruf/tcc';
 import { Postgres } from '@zukhruf/testing/postgres';
-import { Command as Program } from 'commander';
 import postgres from 'postgres';
 
 import {
@@ -20,6 +21,7 @@ import {
   Stream,
 } from '@eltjs/elt';
 import {
+  grantReading,
   postgresSession,
   warehouse as warehouseDeclaration,
 } from '@eltjs/elt-postgresql';
@@ -34,15 +36,14 @@ import {
 } from '@workspace/settings';
 
 import { BackgroundWatch } from './background-watch.ts';
-import { CheckoutInstallation } from './checkout-installation.ts';
-import { SetupCommand } from './commands/setup.ts';
 import { Imports, type SyncObserver, type WatchObserver } from './imports.ts';
+import { type Helper, Installation, type Job } from './installation.ts';
 import { Parsing } from './parsing.ts';
 
-// The warehouses of these tests. main.ts names the real warehouse itself, so
-// no test runs a command that reaches a warehouse through dist/main.js. A copy
-// of the template of full-wakes.test.ts, since the packages here export no
-// testing modules.
+// The warehouses of these tests. The CLI's main.ts names the real warehouse
+// itself, so no test runs a command that reaches a warehouse. A copy of the
+// template of full-wakes.test.ts, since the packages here export no testing
+// modules.
 const warehouses = new Postgres({ environment: process.env }).template({
   key: warehouseDeclaration.statements.join(';\n'),
   build: async ({ connectionString }) => {
@@ -227,6 +228,31 @@ class Quiet implements WatchObserver {
   }
 }
 
+// This process as the installation: the pools of the computer that Parsing
+// joins are shared with the CLIs that run on this Mac, so it names the real
+// helpers that read files. No test starts the launchd job.
+class TestInstallation extends Installation {
+  readonly grantee = Client.executable(process.execPath);
+
+  job(args: readonly string[]): Job {
+    return {
+      ProgramArguments: [process.execPath, import.meta.filename, ...args],
+    };
+  }
+
+  helper(name: Helper): string {
+    if (name !== 'vision-worker' && name !== 'transcribe-local')
+      throw new Error(`An import does not start ${name}`);
+    return fileURLToPath(
+      import.meta.resolve(
+        name === 'vision-worker'
+          ? '@eltjs/source-apple-macos/vision-worker'
+          : '@eltjs/transcription-local/transcribe-local',
+      ),
+    );
+  }
+}
+
 // The CLI's imports of two apps, notes and tasks, over a settings folder and
 // a warehouse of their own, as main.ts builds them over the real ones.
 async function openImports(
@@ -235,13 +261,11 @@ async function openImports(
 ) {
   const stack = new AsyncDisposableStack();
   try {
-    const scratch = stack.use(
-      await new TemporaryFiles().directory('cli-imports-'),
-    );
+    const scratch = stack.use(await new TemporaryFiles().directory('imports-'));
     const { connectionString: url } = stack.use(
       await warehouses.database({ signal }),
     );
-    // The commands let agent_reader read the warehouse. A role belongs to the
+    // The host lets agent_reader read the warehouse. A role belongs to the
     // whole server, which the tests share.
     await query(
       url,
@@ -252,7 +276,7 @@ async function openImports(
       using file = openSettingsDatabase(root);
       Settings.declaration.apply(file, { rows: 'keep' });
     }
-    const installation = new CheckoutInstallation(import.meta.filename);
+    const installation = new TestInstallation();
     const power = stack.use(
       new FakePowerHelper(scratch.path, {
         system: 'fullWake',
@@ -265,10 +289,20 @@ async function openImports(
         ([name, app]) => new NotesConnector(url, name, app),
       ),
       root,
-      url,
-      stack.use(new Parsing(root, installation)),
-      new BackgroundWatch(root, installation),
+      {
+        url,
+        async declare() {
+          await using sql = postgres(url, { max: 1, onnotice: () => {} });
+          await warehouseDeclaration.apply(postgresSession(sql), {
+            rows: 'keep',
+          });
+          await grantReading(postgresSession(sql), 'agent_reader');
+        },
+      },
+      stack.use(new Parsing(root, installation, globalThis, process.env)),
+      new BackgroundWatch(root, installation, globalThis, process.env),
       new PowerHelper(power.path),
+      globalThis,
     );
     return {
       url,
@@ -371,7 +405,7 @@ test('a connector set up with another scope while it is off loads that scope fro
   assert.deepEqual(await titles(url, 'notes'), ['groceries']);
 });
 
-test('setup --connector changes only the connector it names: the others keep their selection, their rows and whether they are on', async (t) => {
+test('a selection changes only the connector it names: the others keep their selection, their rows and whether they are on', async (t) => {
   const notes = new App({ home: ['groceries'], work: ['report'] });
   const tasks = new App({ home: ['call'] });
   await using cli = await openImports({ notes, tasks }, t.signal);
@@ -386,12 +420,10 @@ test('setup --connector changes only the connector it names: the others keep the
     });
   }
   imports.disable(['tasks']);
-  const program = new Program();
-  new SetupCommand(imports, t.signal).attach(program);
 
-  await program.parseAsync(
-    ['setup', '--json', '--connector', 'notes', '--account', 'work'],
-    { from: 'user' },
+  await imports.select(
+    [{ ...everything('notes'), scope: { accountIds: ['work'] } }],
+    t.signal,
   );
 
   assert.deepEqual(imports.saved(), {

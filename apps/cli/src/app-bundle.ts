@@ -1,3 +1,5 @@
+import type { Helper } from '@workspace/imports';
+
 // What Context Compiler.app is to macOS: the build signs and names the bundle
 // with it, and the app gives it to launchd, so that Login Items and privacy
 // settings list the background watch under the app. The bundle's executable
@@ -8,3 +10,14 @@ export const appBundle = {
   cli: 'context-compiler',
   team: 'WM5KTF36L4',
 } as const;
+
+// The name of each helper in Context Compiler.app's Contents/Helpers. Vision
+// keys its compiled-model cache by the executable's name, so elt's own
+// vision-worker, signed differently, would evict the app's model under the
+// same name and fail its next load (#3868).
+export const bundledHelpers: Record<Helper, string> = {
+  'vision-worker': 'context-compiler-vision-worker',
+  'transcribe-local': 'transcribe-local',
+  'eventkit-helper': 'eventkit-helper',
+  'power-events': 'zukhruf-power-events',
+};

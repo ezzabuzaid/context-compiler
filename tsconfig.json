@@ -121,6 +121,9 @@
     },
     {
       "path": "./apps/desktop"
+    },
+    {
+      "path": "./packages/imports"
     }
   ]
 }

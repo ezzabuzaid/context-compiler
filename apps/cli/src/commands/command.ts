@@ -3,7 +3,8 @@ import { inspect } from 'node:util';
 
 import type { Command as Declaration } from 'commander';
 
-import type { Imports } from '../imports.ts';
+import type { Imports } from '@workspace/imports';
+
 import { SyncReport } from '../sync-report.ts';
 import { json } from '../table.ts';
 

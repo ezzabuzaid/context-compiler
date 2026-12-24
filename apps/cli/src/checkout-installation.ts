@@ -6,8 +6,7 @@ import type { HostModule } from '@workspace/connector-manifest/host-modules';
 import { OpenFolders } from '@workspace/connector-manifest/open-folders';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import type { UserFolders } from '@workspace/connector-manifest/user-folders';
-
-import { type Helper, Installation, type Job } from './installation.ts';
+import { type Helper, Installation, type Job } from '@workspace/imports';
 
 const helpers: Record<Helper, string> = {
   'vision-worker': '@eltjs/source-apple-macos/vision-worker',

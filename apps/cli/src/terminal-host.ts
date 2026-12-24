@@ -10,8 +10,8 @@ import {
   openBrowser,
 } from '@eltjs/google-auth';
 import type { ConnectorHost } from '@workspace/connector/connector';
+import type { BackgroundWatch } from '@workspace/imports';
 
-import type { BackgroundWatch } from './background-watch.ts';
 import { GoogleClientFile } from './google-client-file.ts';
 
 // The CLI as the host of the connectors: Google content is read with the

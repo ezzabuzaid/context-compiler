@@ -40,6 +40,49 @@ test('a watch that fails runs its cleanup before it exits 1', async (t) => {
   assert.match(cli.stderrTail(), /the cleanup finished/);
 });
 
+test('each narrowing flag of setup applies to the --connector before it, and a selection that cannot be imported is refused', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('cli-main-');
+
+  // A connector named twice is always refused, and a refused setup reaches no
+  // warehouse. Neither connector has accounts, collections or dates, so the
+  // refusal names each flag that reached it.
+  const run = await new Command(
+    process.execPath,
+    [
+      main,
+      '--directory',
+      scratch.path,
+      'setup',
+      '--json',
+      ...['--connector', 'clock', '--account', 'work'],
+      ...['--connector', 'books', '--collection', 'read'],
+      ...['--connector', 'clock', '--since', '2026-01-01'],
+    ],
+    {
+      name: 'setup',
+      env: { ...process.env, HOME: scratch.path },
+      clock: globalThis,
+    },
+  ).run({ signal: t.signal });
+
+  using settings = new Settings(scratch.path);
+  assert.equal(run.exitCode, 1);
+  assert.deepEqual(
+    run.stderr
+      .slice(run.stderr.lastIndexOf('error: '))
+      .trim()
+      .split('\n')
+      .slice(0, 4),
+    [
+      'error: clock: cannot be narrowed by account IDs',
+      'books: cannot be narrowed by collection IDs',
+      'clock: choose each connector once',
+      'clock: date filtering is unavailable',
+    ],
+  );
+  assert.deepEqual(settings.saved(), { enabled: [], disabled: [] });
+});
+
 test('enable and disable print the selections as JSON, and connectors that two processes turn off at once are both off', async (t) => {
   await using scratch = await new TemporaryFiles().directory('cli-main-');
   // enable and disable change only the settings, so the CLI reaches no

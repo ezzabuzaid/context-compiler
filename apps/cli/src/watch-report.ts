@@ -1,8 +1,8 @@
 import { log } from '@clack/prompts';
 
 import type { Connector } from '@workspace/connector/connector';
+import type { WatchObserver } from '@workspace/imports';
 
-import type { WatchObserver } from './imports.ts';
 import { SyncReport } from './sync-report.ts';
 
 // Shows a watch as a sync report shows a sync, with the spinner saying it

@@ -1,6 +1,7 @@
 import { hash } from 'node:crypto';
 import { resolve } from 'node:path';
 
+import type { Clock } from '@zukhruf/async';
 import {
   type AbsolutePath,
   Launchd,
@@ -31,17 +32,27 @@ export class BackgroundWatch {
   // Whether this process is the job, which has nobody at the screen.
   readonly runsHere: boolean;
   readonly #job: Job;
+  readonly #clock: Clock;
+  readonly #env: NodeJS.ProcessEnv;
 
-  constructor(directory: string, installation: Installation) {
+  // env: the whole environment of this process.
+  constructor(
+    directory: string,
+    installation: Installation,
+    clock: Clock,
+    env: NodeJS.ProcessEnv,
+  ) {
     const root = resolve(directory);
     if (!isAbsolutePath(root))
       throw new Error(`${root} is not an absolute path.`);
     this.#label = `com.ezzabuzaid.context-compiler.sync-watch.${hash('sha256', root).slice(0, 16)}`;
     // launchd names the job it starts in XPC_SERVICE_NAME.
-    this.runsHere = process.env.XPC_SERVICE_NAME === this.#label;
+    this.runsHere = env.XPC_SERVICE_NAME === this.#label;
     this.log = `${root}/sync-watch.log`;
     this.grantee = installation.grantee;
     this.#job = installation.job(['--directory', root, 'sync', 'watch']);
+    this.#clock = clock;
+    this.#env = env;
   }
 
   // Runs the job now and at each login, in place of a changed one started
@@ -52,7 +63,7 @@ export class BackgroundWatch {
       ...this.#job,
       EnvironmentVariables: Object.fromEntries(
         inherited.flatMap((name) => {
-          const value = process.env[name];
+          const value = this.#env[name];
           return value === undefined ? [] : [[name, value]];
         }),
       ),
@@ -87,6 +98,6 @@ export class BackgroundWatch {
 
   // This user's agents, looked up only by the commands that change the job.
   #agents() {
-    return Launchd.agents({ clock: globalThis });
+    return Launchd.agents({ clock: this.#clock });
   }
 }

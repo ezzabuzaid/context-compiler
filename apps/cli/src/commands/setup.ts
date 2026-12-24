@@ -17,10 +17,9 @@ import {
 
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
-import { selectionProblems } from '@workspace/settings';
+import { type Selection, selectionProblems } from '@workspace/settings';
 
 import { type DayBound, since, until } from '../day-bound.ts';
-import type { Selection } from '../imports.ts';
 import { Command, type Output } from './command.ts';
 
 type Narrowed = {

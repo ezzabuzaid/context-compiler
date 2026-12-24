@@ -11,10 +11,16 @@ import { CommanderError, Command as Program } from 'commander';
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
 import { provideHostModules } from '@workspace/connector-manifest/host-modules';
+import {
+  BackgroundWatch,
+  Imports,
+  Parsing,
+  stopBegan,
+  stopStep,
+} from '@workspace/imports';
 import { Settings, openSettingsDatabase } from '@workspace/settings';
 
 import { AppInstallation } from './app-installation.ts';
-import { BackgroundWatch } from './background-watch.ts';
 import { CheckoutInstallation } from './checkout-installation.ts';
 import { ApproveCommand } from './commands/approve.ts';
 import { DisableCommand } from './commands/disable.ts';
@@ -23,9 +29,7 @@ import { OptionsCommand } from './commands/options.ts';
 import { SetupCommand } from './commands/setup.ts';
 import { StatusCommand } from './commands/status.ts';
 import { SyncCommand } from './commands/sync.ts';
-import { Imports } from './imports.ts';
-import { Parsing } from './parsing.ts';
-import { stopBegan, stopStep } from './stop-timeline.ts';
+import { HostWarehouse } from './host-warehouse.ts';
 import { TerminalHost } from './terminal-host.ts';
 
 if (process.platform !== 'darwin')
@@ -43,13 +47,16 @@ using shutdown = new Shutdown();
 using stop = new DisposableStack();
 stop.use(
   addAbortListener(shutdown.signal, () => {
-    stopBegan(shutdown.signal.reason);
-    process.prependOnceListener('exit', () => stopStep('the process exits'));
+    stopBegan(shutdown.signal.reason, globalThis);
+    process.prependOnceListener('exit', () =>
+      stopStep('the process exits', globalThis),
+    );
   }),
 );
 stop.defer(() =>
   stopStep(
     `the cleanup finished; still open: ${process.getActiveResourcesInfo().join(', ') || 'nothing'}`,
+    globalThis,
   ),
 );
 
@@ -107,9 +114,15 @@ const { directory, transcriptionModel } = program.opts<{
 }
 // The one database every import loads into, on devbox, which trusts this
 // Mac's tailnet address for the role.
-const warehouse =
-  'postgres://context_compiler@devbox.tailf1764a.ts.net:5432/context_compiler';
-await using parsing = new Parsing(directory, installation);
+const warehouse = new HostWarehouse(
+  'postgres://context_compiler@devbox.tailf1764a.ts.net:5432/context_compiler',
+);
+await using parsing = new Parsing(
+  directory,
+  installation,
+  globalThis,
+  process.env,
+);
 if (transcriptionModel !== undefined)
   await parsing
     .configure(transcriptionModel === 'off' ? null : transcriptionModel)
@@ -117,14 +130,19 @@ if (transcriptionModel !== undefined)
       program.error(Error.isError(error) ? error.message : String(error)),
     );
 
-const background = new BackgroundWatch(directory, installation);
+const background = new BackgroundWatch(
+  directory,
+  installation,
+  globalThis,
+  process.env,
+);
 const { connectors, broken } = await new Connectors(
   builtInConnectors,
   await installation.userFolders(),
 ).load(
   new TerminalHost(
     () => parsing.parser,
-    warehouse,
+    warehouse.url,
     installation.helper('eventkit-helper'),
     background,
   ),
@@ -140,6 +158,7 @@ const imports = new Imports(
   parsing,
   background,
   new PowerHelper(installation.helper('power-events')),
+  globalThis,
 );
 
 // Commander throws where it would call process.exit, here and in each command

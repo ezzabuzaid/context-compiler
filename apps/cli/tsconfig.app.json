@@ -7,10 +7,13 @@
     "rewriteRelativeImportExtensions": false,
     "tsBuildInfoFile": "dist/app/tsconfig.app.tsbuildinfo"
   },
-  "include": ["app/**/*.ts", "src/app-bundle.ts", "src/installation.ts"],
+  "include": ["app/**/*.ts", "src/app-bundle.ts"],
   "references": [
     {
       "path": "../../packages/settings/tsconfig.lib.json"
+    },
+    {
+      "path": "../../packages/imports/tsconfig.lib.json"
     },
     {
       "path": "../../packages/connectors/whatsapp/tsconfig.lib.json"
