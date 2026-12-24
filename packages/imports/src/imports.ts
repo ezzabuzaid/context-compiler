@@ -777,8 +777,8 @@ async function recordedPasses(url: string): Promise<Map<string, Recorded>> {
         ORDER BY choice LIMIT 1
       ) latest`;
       const streams = await tx<Record<string, unknown>[]>`
-      SELECT split_part(s.connector, ':', 1) AS name, s.stream, c.status,
-        s.last_successful_sync_at, s.current_as_of,
+      SELECT split_part(s.connector, ':', 1) AS name, s.connector, s.stream,
+        c.status, s.last_successful_sync_at, s.current_as_of,
         (SELECT string_agg(f.value->>'error', E'\n' ORDER BY f.ordinality)
           FROM jsonb_array_elements(c.failures) WITH ORDINALITY f) AS error
       FROM marts.stream_status s
@@ -790,7 +790,7 @@ async function recordedPasses(url: string): Promise<Map<string, Recorded>> {
               AND o.status <> 'cancelled'
             ORDER BY o.attempt_id DESC LIMIT 1
           ) END, s.latest_attempt_id)
-      ORDER BY s.stream COLLATE "C"`;
+      ORDER BY s.stream COLLATE "C", s.connector COLLATE "C"`;
       const recorded = new Map<string, Recorded>();
       for (const [name, rows] of Map.groupBy(passes, (row) =>
         String(row.name),
@@ -815,6 +815,7 @@ async function recordedPasses(url: string): Promise<Map<string, Recorded>> {
             .filter((row) => row.name === name)
             .map((row) =>
               recordedStreamStatus({
+                connection: row.connector,
                 stream: row.stream,
                 status: row.status,
                 error: row.error,
