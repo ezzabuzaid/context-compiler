@@ -28,7 +28,13 @@ const state = stateNamed(
 
 switch (state.kind) {
   case 'prints':
-    process.stdout.write(JSON.stringify(state.connectors));
+    process.stdout.write(
+      JSON.stringify({
+        type: 'snapshot',
+        warehouse: 'reachable',
+        connectors: state.connectors,
+      }),
+    );
     break;
   case 'misprints':
     process.stdout.write(JSON.stringify(state.json));

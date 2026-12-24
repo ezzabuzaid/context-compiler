@@ -2,7 +2,7 @@ import { addAbortListener } from 'node:events';
 import { rmSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 
-import { SemaphoreSlim, type WallClock, delay } from '@zukhruf/async';
+import { Cond, SemaphoreSlim, type WallClock } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
 import type { PowerHelper } from '@zukhruf/powerd';
 import { SingleFlight } from '@zukhruf/single-flight';
@@ -11,20 +11,9 @@ import {
   FlightInterruptedError,
   SocketStore,
 } from '@zukhruf/single-flight/socket';
-import postgres from 'postgres';
 
-import {
-  EscalatedFailure,
-  type PassState,
-  type PassStatus,
-  Pipeline,
-  type StreamPassStatus,
-  combinedPass,
-  recordedPassStatus,
-  recordedStreamStatus,
-} from '@eltjs/elt';
+import { EscalatedFailure, Pipeline } from '@eltjs/elt';
 import { PostgresSyncHistory } from '@eltjs/elt-postgresql';
-import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
 import {
@@ -37,6 +26,15 @@ import {
 import type { BackgroundWatch } from './background-watch.ts';
 import { FullWakes } from './full-wakes.ts';
 import type { Parsing } from './parsing.ts';
+import { type StatusLine, statusLines } from './status-feed.ts';
+import {
+  type Configured,
+  type Status,
+  enabledStatus,
+  off,
+  recordedPasses,
+  unreachableReason,
+} from './status.ts';
 import { describe, stopBegan, stopStep } from './stop-timeline.ts';
 import {
   type PassReport,
@@ -74,9 +72,6 @@ export type WatchObserver = SyncObserver & {
   unselected(): void;
 };
 
-// How soon a watch hears that a connector was turned on.
-const followMs = 1_000;
-
 // One enabled connector's import, as a sync or a watch runs it, and where it
 // shows each line.
 type ImportRun = {
@@ -87,36 +82,6 @@ type ImportRun = {
   readonly show: (line: SyncLine) => void;
 };
 
-// What status says of a connector or a stream: how its newest pass ended that
-// was not stopped, or that it runs. A stop, such as a restart, a sleep or
-// Ctrl-C, says nothing about either, so never also means that each pass was
-// stopped.
-type ShownState = 'never' | Exclude<PassState, 'cancelled'>;
-
-type ConnectorStatus = {
-  readonly connector: string;
-  readonly title: string;
-  readonly enabled: boolean;
-  // The saved selection, on or off: in words, and as data. null: never set up.
-  readonly selection: string | null;
-  readonly scope: ImportScope | null;
-  readonly includeAttachments: boolean | null;
-  // null: disabled.
-  readonly state: ShownState | null;
-  readonly completedAt: string | null;
-  readonly lastSuccessAt: string | null;
-  // When what it loaded last matched the app's store, as a watch keeps it,
-  // no later than when the app last wrote a store it writes only at times.
-  readonly currentAsOf: string | null;
-  readonly error: string | null;
-  readonly streams: readonly {
-    readonly stream: string;
-    readonly state: ShownState;
-    readonly lastSuccessAt: string | null;
-    readonly currentAsOf: string | null;
-  }[];
-};
-
 // The CLI's imports: the mediator every command goes through. It knows the
 // connectors and keeps their selections in settings.sqlite in the chosen
 // directory, with each selection's folder for the locks of its import, and
@@ -125,15 +90,19 @@ type ConnectorStatus = {
 // again.
 export class Imports {
   readonly root: string;
-  readonly connectors: readonly Connector[];
+  #connectors: readonly Connector[];
+  readonly #load: () => Promise<readonly Connector[]>;
   readonly #warehouse: Warehouse;
   readonly #parsing: Parsing;
   readonly #background: BackgroundWatch;
   readonly #power: PowerHelper;
   readonly #clock: WallClock;
 
+  // connectors: those the host loaded at its start. load: loads them again,
+  // with each one the user added or approved since.
   constructor(
     connectors: readonly Connector[],
+    load: () => Promise<readonly Connector[]>,
     directory: string,
     warehouse: Warehouse,
     parsing: Parsing,
@@ -141,13 +110,18 @@ export class Imports {
     power: PowerHelper,
     clock: WallClock,
   ) {
-    this.connectors = connectors;
+    this.#connectors = connectors;
+    this.#load = load;
     this.root = resolve(directory);
     this.#warehouse = warehouse;
     this.#parsing = parsing;
     this.#background = background;
     this.#power = power;
     this.#clock = clock;
+  }
+
+  get connectors(): readonly Connector[] {
+    return this.#connectors;
   }
 
   get names(): string[] {
@@ -162,6 +136,25 @@ export class Imports {
 
   #loaded(name: string): Connector | undefined {
     return this.connectors.find((candidate) => candidate.name === name);
+  }
+
+  // Loads the connectors again when one of these is not loaded. A load that
+  // fails as a whole, as when the approvals cannot be read, is a warning and
+  // leaves the connectors as they are, so the imports that run go on.
+  async #loadMissing(
+    wanted: readonly Pick<Selection, 'connector'>[],
+  ): Promise<void> {
+    if (wanted.every(({ connector }) => this.#loaded(connector) !== undefined))
+      return;
+    try {
+      this.#connectors = await this.#load();
+    } catch (error) {
+      process.emitWarning('The connectors could not be loaded again', {
+        type: 'ConnectorLoadWarning',
+        code: 'CONTEXT_COMPILER_CONNECTOR_LOAD',
+        detail: Error.isError(error) ? error.message : String(error),
+      });
+    }
   }
 
   // What a connector can be narrowed to; opening it is also what makes macOS
@@ -230,9 +223,9 @@ export class Imports {
     return settings.enable(names);
   }
 
-  // Turns connectors off: a sync or a watch importing one stops within a
-  // second, and its rows, its selection and its checkpoints stay. Gives the
-  // selections kept. It changes only the settings, so it needs no warehouse.
+  // Turns connectors off: a sync or a watch importing one hears it and stops,
+  // and its rows, its selection and its checkpoints stay. Gives the selections
+  // kept. It changes only the settings, so it needs no warehouse.
   disable(names: readonly string[]): readonly Selection[] {
     using settings = new Settings(this.root);
     this.#checkKnown(settings, names);
@@ -318,6 +311,7 @@ export class Imports {
               return lines;
             }
             using observed = new SyncPasses(
+              settings,
               connector,
               {
                 progress: (...args) => observer.progress(...args),
@@ -386,18 +380,19 @@ export class Imports {
   // signal's reason, or with the failure, and the command exits 1.
   // Imports are watched only in a full wake: a dark wake or a sleep stops each
   // import's watch, its pass in flight recorded as cancelled, and the next full
-  // wake watches it again, from a first pass. Each second it reads the
-  // enabled connectors and starts a watch for each import it does not watch
+  // wake watches it again, from a first pass. At each change of the settings
+  // it reads the enabled connectors, loads the connectors again when one of
+  // them is not loaded, and starts a watch for each import it does not watch
   // yet; with none enabled it waits for one. One process owns an import at a
   // time: a watch that finds another owner, a sync running a pass or another
   // watch, waits and owns the import once that one ends or dies. An import's
   // watch ends on its own once its connector is turned off or narrowed, and
-  // turning it on again starts a new one; or once its source's change
-  // signals cannot be declared or break the contract. Any other failure, as
-  // when an import's sync history cannot install itself, ends only that
-  // import's watch: it shows the failure, status names it, the other imports
-  // stay current, and the next start of the process watches it again. The watch
-  // never applies the warehouse's declaration; the commands that deploy do.
+  // turning it on again starts a new one; or once its source's change signals
+  // cannot be declared or break the contract. Any other failure, as when an
+  // import's sync history cannot install itself, ends only that import's watch:
+  // it shows the failure, status names it, the other imports stay current, and
+  // the next start of the process watches it again. The watch never applies the
+  // warehouse's declaration; the commands that deploy do.
   async watch(
     only: readonly string[] | undefined,
     observer: WatchObserver,
@@ -415,8 +410,8 @@ export class Imports {
     }
     using _ = interruptible(observer, signal);
     const watched = new Set<string>();
-    // An EscalatedFailure of an import's watch, or the exit of the power
-    // helper: the whole watch ends with it.
+    // An EscalatedFailure of an import's watch, the exit of the power helper,
+    // or a failure of the settings: the whole watch ends with it.
     const broken = new AbortController();
     const ended = AbortSignal.any([broken.signal, signal]);
     // The steps of its stop (#9491).
@@ -429,30 +424,48 @@ export class Imports {
     );
     stopping.defer(() => stopStep('the power helper closed', this.#clock));
     const watches: Promise<void>[] = [];
+    // The settings changed, or an import can be watched again.
+    const changed = new Cond();
+    await using hints = settings.hints(this.#clock);
+    hints.on('missed', () => {
+      changed.broadcast();
+    });
+    hints.on('hint', ({ kind }) => {
+      if (kind === 'settings') changed.broadcast();
+    });
+    await hints.listen();
     await using power = await this.#power.start();
     power.on('error', (error) => broken.abort(error));
     using wakes = new FullWakes(power);
-    let idle = false;
-    observer.start();
-    while (!ended.aborted) {
-      const wanted = settings
+    const enabled = () =>
+      settings
         .enabled()
         .filter(({ connector }) => only?.includes(connector) ?? true);
-      if (wanted.length === 0 && !idle) observer.unselected();
-      idle = wanted.length === 0;
-      for (const selection of wanted) {
-        const directory = settings.directory(selection);
-        if (watched.has(directory)) continue;
-        watched.add(directory);
-        const connector = this.#loaded(selection.connector);
-        // An enabled connector that is not loaded cannot be watched; status
-        // says so, and the others are still watched.
-        if (connector === undefined)
-          settings.saveConnectionFailure(
-            selection,
-            unloaded(selection.connector),
-          );
-        else {
+    let idle = false;
+    observer.start();
+    try {
+      for (;;) {
+        await this.#loadMissing(enabled());
+        ended.throwIfAborted();
+        // Read after the load: nothing runs from here to the wait, so no
+        // change is missed.
+        const wanted = enabled();
+        if (wanted.length === 0 && !idle) observer.unselected();
+        idle = wanted.length === 0;
+        for (const selection of wanted) {
+          const directory = settings.directory(selection);
+          if (watched.has(directory)) continue;
+          const connector = this.#loaded(selection.connector);
+          // An enabled connector that is not loaded cannot be watched; status
+          // says so, and the others are still watched. The failure is saved
+          // once, since each save is a change that this loop hears.
+          if (connector === undefined) {
+            const failure = unloaded(selection.connector);
+            if (settings.connectionFailure(selection)?.error !== failure)
+              settings.saveConnectionFailure(selection, failure);
+            continue;
+          }
+          watched.add(directory);
           const show = shown(observer, connector);
           watches.push(
             keepCurrent(
@@ -469,6 +482,7 @@ export class Imports {
                     this.#clock,
                   );
                   watched.delete(directory);
+                  changed.broadcast();
                 } else
                   stopStep(
                     `${connector.title}'s watch ended: returned`,
@@ -493,13 +507,11 @@ export class Imports {
             ),
           );
         }
+        await changed.wait({ signal: ended });
       }
-      // The wait ends early only when the watch ends.
-      await delay(followMs, { clock: this.#clock, signal: ended }).catch(
-        (error: unknown) => {
-          if (!ended.aborted) throw error;
-        },
-      );
+    } catch (error) {
+      // The reason of the end, or a failure of the settings, which ends it.
+      broken.abort(error);
     }
     // The settings, the power helper and the full wakes outlive every
     // import's watch.
@@ -591,105 +603,106 @@ export class Imports {
   // Every connector, enabled ones first: disabled connectors have no sync
   // state, only the selection they kept, if any; enabled ones show their
   // connection failure, each stream whose latest attempt failed, or else their
-  // import's latest pass, none of them one that was stopped. Whatever failed,
-  // the history still says what loaded before, and when.
-  async status(): Promise<ConnectorStatus[]> {
+  // import's latest pass, none of them one that was stopped. only names the
+  // connectors to read from a warehouse that can be reached; from one that
+  // cannot, every connector comes as the settings know it. Once signal aborts,
+  // it rejects with its reason.
+  async status(
+    only: readonly string[] | undefined,
+    signal: AbortSignal,
+  ): Promise<Status> {
     using settings = new Settings(this.root);
-    const { enabled, disabled } = settings.saved();
-    const recorded = await recordedPasses(this.#warehouse.url);
-    const statuses: ConnectorStatus[] = enabled.map((selection) => {
-      const connector = this.#loaded(selection.connector);
-      const { pass, lastSucceededAt, currentAsOf, streams } = recorded.get(
-        selection.connector,
-      ) ?? {
-        pass: null,
-        lastSucceededAt: null,
-        currentAsOf: null,
-        streams: [],
-      };
-      const base = {
-        ...this.#described(selection),
-        enabled: true,
-        lastSuccessAt: lastSucceededAt,
-        currentAsOf,
-        streams: streams.map(
-          ({ stream, state, lastSucceededAt, currentAsOf }) => ({
-            stream,
-            state: shownState(state),
-            lastSuccessAt: lastSucceededAt,
-            currentAsOf,
-          }),
-        ),
-      };
-      if (connector === undefined)
-        return {
-          ...base,
-          state: 'failed' as const,
-          completedAt: null,
-          error: unloaded(selection.connector),
-        };
-      const failure = settings.connectionFailure(selection);
-      if (failure !== undefined)
-        return {
-          ...base,
-          state: 'failed' as const,
-          completedAt: failure.failedAt,
-          error: failure.error,
-        };
-      // A pass reads only the streams whose change signal changed, so a
-      // stream's latest attempt can be older than the latest pass. It can also
-      // have failed in a pass that was stopped while it read other streams.
-      const failures = streams.filter((stream) => stream.error !== null);
-      let state = pass === null ? 'never' : shownState(pass.state);
-      if (failures.length > 0) {
-        const everyStreamFailed =
-          failures.length === streams.length &&
-          failures.every((stream) => stream.state === 'failed');
-        state = everyStreamFailed ? 'failed' : 'partial';
-      }
+    const saved = settings.saved();
+    const { url } = this.#warehouse;
+    let recorded: Awaited<ReturnType<typeof recordedPasses>>;
+    try {
+      recorded = await recordedPasses(url, only, signal);
+    } catch (error) {
+      // elt tells a connection that failed from any other failure.
+      if (new PostgresSyncHistory({ url }).failureType(error) !== 'transient')
+        throw error;
       return {
-        ...base,
-        state,
-        completedAt: pass?.completedAt ?? null,
-        error:
-          failures.length === 0
-            ? (pass?.error ?? null)
-            : streamFailures(failures),
+        warehouse: 'unreachable',
+        error: unreachableReason(error),
+        connectors: [
+          ...saved.enabled.map((selection) => ({
+            ...this.#described(selection),
+            enabled: true,
+          })),
+          ...saved.disabled.map((selection) => ({
+            ...this.#described(selection),
+            enabled: false,
+          })),
+          ...this.#neverSetUp(saved).map((connector) => ({
+            ...connector,
+            enabled: false,
+          })),
+        ],
       };
-    });
-    const off = {
-      enabled: false,
-      state: null,
-      completedAt: null,
-      lastSuccessAt: null,
-      currentAsOf: null,
-      error: null,
-      streams: [],
+    }
+    return {
+      warehouse: 'reachable',
+      connectors: [
+        ...saved.enabled.map((selection) => ({
+          ...this.#described(selection),
+          ...enabledStatus(
+            recorded.get(selection.connector),
+            this.#loaded(selection.connector) === undefined
+              ? { error: unloaded(selection.connector), failedAt: null }
+              : settings.connectionFailure(selection),
+          ),
+        })),
+        ...saved.disabled.map((selection) => ({
+          ...this.#described(selection),
+          ...off,
+        })),
+        ...this.#neverSetUp(saved).map((connector) => ({
+          ...connector,
+          ...off,
+        })),
+      ].filter(({ connector }) => only?.includes(connector) ?? true),
     };
+  }
+
+  // The status, then each change of it by any process of this Mac, as it
+  // comes, until signal aborts; then it rejects with the signal's reason. A
+  // change can name a connector that was added after this process started, so
+  // one that is not loaded loads the connectors again.
+  async *follow(signal: AbortSignal): AsyncGenerator<StatusLine, never> {
+    using settings = new Settings(this.root);
+    await using hints = settings.hints(this.#clock);
+    return yield* statusLines(
+      hints,
+      (names) =>
+        this.#loadMissing(
+          names?.map((connector) => ({ connector })) ?? settings.enabled(),
+        ),
+      (only) => this.status(only, signal),
+      signal,
+    );
+  }
+
+  #neverSetUp({ enabled, disabled }: SavedSelections): Configured[] {
     const saved = new Set(
       [...enabled, ...disabled].map(({ connector }) => connector),
     );
-    return [
-      ...statuses,
-      ...disabled.map((selection) => ({
-        ...this.#described(selection),
-        ...off,
-      })),
-      ...this.connectors
-        .filter(({ name }) => !saved.has(name))
-        .map(({ name, title }) => ({
-          connector: name,
-          title,
-          selection: null,
-          scope: null,
-          includeAttachments: null,
-          ...off,
-        })),
-    ];
+    return this.connectors
+      .filter(({ name }) => !saved.has(name))
+      .map(({ name, title }) => ({
+        connector: name,
+        title,
+        selection: null,
+        scope: null,
+        includeAttachments: null,
+      }));
   }
 
   // A saved selection as status shows it, on or off.
-  #described({ connector: name, scope, includeAttachments }: Selection) {
+  #described({
+    connector: name,
+    scope,
+    includeAttachments,
+  }: Selection): Configured {
     const connector = this.#loaded(name);
     return {
       connector: name,
@@ -703,145 +716,6 @@ export class Imports {
       includeAttachments,
     };
   }
-}
-
-// Each distinct error of the streams whose latest attempt failed, once, with
-// the streams that failed with it, as elt's describeFailures names a pass's
-// copies: a store that refuses five streams gives its remedy once.
-function streamFailures(
-  failures: readonly { readonly stream: string; readonly error: string }[],
-): string {
-  const failed = new Map<string, string[]>();
-  for (const { stream, error } of failures)
-    failed.getOrInsertComputed(error, () => []).push(stream);
-  return Array.from(
-    failed,
-    ([error, streams]) => `${streams.join(', ')}: ${error}`,
-  ).join('; ');
-}
-
-function shownState(state: PassState): ShownState {
-  return state === 'cancelled' ? 'never' : state;
-}
-
-// pass: null when each pass was stopped. The times are those of every
-// connection, also of one whose passes were all stopped: a connector is only
-// as current as its least current connection.
-type Recorded = {
-  readonly pass: PassStatus | null;
-  readonly lastSucceededAt: string | null;
-  readonly currentAsOf: string | null;
-  readonly streams: readonly StreamPassStatus[];
-};
-
-// Each connector's latest pass and each of its streams' latest outcome, with
-// the errors of its failures in that attempt, from the sync history views of
-// the warehouse, read in one snapshot. The latest is the newest one that was
-// not cancelled, and the cancelled one only when there is no other. A
-// connection is named `<connector>:<source identity>`, so the part before the
-// colon tells whose it is, and the latest passes of a connector's connections
-// read as one. The queries and their mapping are those of elt-postgresql's
-// readPassStatus (src/postgres-passes.ts), which reads every connection of a
-// database as one pass, and the newest attempt also when it was cancelled.
-async function recordedPasses(url: string): Promise<Map<string, Recorded>> {
-  await using sql = postgres(url, { max: 1, onnotice: () => {} });
-  return await sql.begin(
-    'ISOLATION LEVEL REPEATABLE READ READ ONLY',
-    async (tx) => {
-      // sync_attempts says running of an attempt whose session ended, and
-      // extraction_coverage says that it failed, and why. Such an attempt is
-      // older than a cancelled one when the server noticed the loss of its
-      // session only after the next pass began.
-      const passes = await tx<Record<string, unknown>[]>`
-      SELECT split_part(s.connector, ':', 1) AS name, latest.status,
-        latest.started_at, latest.completed_at, latest.error,
-        latest.failure_type, s.last_successful_sync_at, s.current_as_of
-      FROM marts.sync_status s CROSS JOIN LATERAL (
-        (SELECT 1 AS choice, COALESCE(ended.status, a.status) AS status,
-            a.started_at, COALESCE(ended.completed_at, a.completed_at) AS completed_at,
-            COALESCE(ended.error, a.error) AS error,
-            COALESCE(ended.failure_type, a.failure_type) AS failure_type
-          FROM marts.sync_attempts a LEFT JOIN LATERAL (
-            SELECT c.status, c.completed_at, c.failures->0->>'error' AS error,
-              c.failures->0->>'failure_type' AS failure_type
-            FROM marts.extraction_coverage c
-            WHERE a.status = 'running' AND c.attempt_id = a.attempt_id
-              AND c.status = 'failed'
-            LIMIT 1
-          ) ended ON true
-          WHERE s.status = 'cancelled' AND a.connector = s.connector
-            AND a.status <> 'cancelled'
-          ORDER BY a.attempt_id DESC LIMIT 1)
-        UNION ALL
-        SELECT 2, s.status, s.started_at, s.completed_at, s.error, s.failure_type
-        ORDER BY choice LIMIT 1
-      ) latest`;
-      const streams = await tx<Record<string, unknown>[]>`
-      SELECT split_part(s.connector, ':', 1) AS name, s.connector, s.stream,
-        c.status, s.last_successful_sync_at, s.current_as_of,
-        (SELECT string_agg(f.value->>'error', E'\n' ORDER BY f.ordinality)
-          FROM jsonb_array_elements(c.failures) WITH ORDINALITY f) AS error
-      FROM marts.stream_status s
-      JOIN marts.extraction_coverage c ON c.stream = s.stream
-        AND c.attempt_id = COALESCE(
-          CASE WHEN s.status = 'cancelled' THEN (
-            SELECT o.attempt_id FROM marts.extraction_coverage o
-            WHERE o.connector = s.connector AND o.stream = s.stream
-              AND o.status <> 'cancelled'
-            ORDER BY o.attempt_id DESC LIMIT 1
-          ) END, s.latest_attempt_id)
-      ORDER BY s.stream COLLATE "C", s.connector COLLATE "C"`;
-      const recorded = new Map<string, Recorded>();
-      for (const [name, rows] of Map.groupBy(passes, (row) =>
-        String(row.name),
-      )) {
-        const latest = rows.map((row) =>
-          recordedPassStatus({
-            status: row.status,
-            startedAt: instant(row.started_at),
-            completedAt: optionalInstant(row.completed_at),
-            error: row.error,
-            failureType: row.failure_type,
-            lastSucceededAt: optionalInstant(row.last_successful_sync_at),
-            currentAsOf: optionalInstant(row.current_as_of),
-          }),
-        );
-        const every = combined(latest);
-        recorded.set(name, {
-          pass: combined(latest.filter(({ state }) => state !== 'cancelled')),
-          lastSucceededAt: every?.lastSucceededAt ?? null,
-          currentAsOf: every?.currentAsOf ?? null,
-          streams: streams
-            .filter((row) => row.name === name)
-            .map((row) =>
-              recordedStreamStatus({
-                connection: row.connector,
-                stream: row.stream,
-                status: row.status,
-                error: row.error,
-                lastSucceededAt: optionalInstant(row.last_successful_sync_at),
-                currentAsOf: optionalInstant(row.current_as_of),
-              }),
-            ),
-        });
-      }
-      return recorded;
-    },
-  );
-}
-
-function combined(passes: readonly PassStatus[]): PassStatus | null {
-  const [first, ...others] = passes;
-  return first === undefined ? null : combinedPass([first, ...others]);
-}
-
-function instant(value: unknown): string {
-  if (value instanceof Date) return value.toISOString();
-  throw new TypeError(`A sync history view gave ${String(value)} for a time`);
-}
-
-function optionalInstant(value: unknown): string | null {
-  return value === null ? null : instant(value);
 }
 
 // Shows the interruption of a sync or a watch once signal aborts, until
@@ -914,6 +788,7 @@ async function keepCurrent(
   // Held until the watch ends; the kernel frees it if the process dies.
   await using _ = owner;
   using observed = new WatchPasses(
+    settings,
     connector,
     {
       progress: (...args) => observer.progress(...args),
@@ -966,8 +841,8 @@ function owners(
 
 // Removes each import that a new selection replaced, unless a sync runs its
 // pass now or a sync watch still owns it: joining that pass's flight gives up
-// the wait at once, a watch hears of the removal within a second, and the next
-// setup or sync removes it. While a removal runs, a sync of the import waits.
+// the wait at once, a watch hears of the removal, and the next setup or sync
+// removes it. While a removal runs, a sync of the import waits.
 async function removeStale(
   settings: Settings,
   flights: SingleFlight<readonly SyncLine[]>,

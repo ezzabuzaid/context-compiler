@@ -3,13 +3,14 @@ import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
+import type { Clock } from '@zukhruf/async';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
-import { DataVersion } from '@zukhruf/sqlite-data-version';
 import { open } from '@zukhruf/sqlite-open';
-import { transaction } from '@zukhruf/sqlite-transaction';
 
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 
+import { Hints, warn } from './hints.ts';
 import {
   type ConnectorFacts,
   type Selection,
@@ -18,10 +19,6 @@ import {
 
 // How long a connection waits out another process writing the settings.
 const writerWaitMs = 30_000;
-
-// How often an import that is running checks that the user still selects it,
-// as Airbyte's worker sends a heartbeat to learn its sync was cancelled.
-const heartbeatMs = 1_000;
 
 // The tables of settings.sqlite. The host applies them as Settings.declaration
 // and chooses what a changed declaration does with their rows; a Settings
@@ -128,6 +125,13 @@ function parseRow(row: Record<string, unknown>): Selection {
   };
 }
 
+// Ends hints for an owner that cannot wait. The process lives until the end
+// is done; a listener whose end failed is dead to the next process that sends
+// a hint, which removes it.
+function end(hints: Hints): void {
+  hints[Symbol.asyncDispose]().catch(warn);
+}
+
 // The reason a running import stops when the user turns its connector off or
 // gives it another selection.
 export class ConnectorRemovedError extends Error {
@@ -140,10 +144,14 @@ export class ConnectorRemovedError extends Error {
 
 // One host's settings under root: settings.sqlite holds the selections and each
 // import's connection failure; each import keeps its locks in its own
-// directory beside it.
+// directory beside it. Each change of what status shows of a connector sends a
+// hint in its own transaction.
 export class Settings implements Disposable {
   readonly root: string;
   private readonly settings: DatabaseSync;
+  readonly #database: SqliteDatabase;
+  // Sends only; each listener has its own.
+  readonly #hints: Hints;
 
   // The tables of settings.sqlite, which the host applies with the rows it
   // chooses before it opens a Settings on root.
@@ -154,17 +162,33 @@ export class Settings implements Disposable {
   // otherwise.
   constructor(root: string) {
     this.root = root;
-    this.settings = openSettings(this.#path);
+    this.settings = openSettings(join(root, 'settings.sqlite'));
     try {
       settingsTables.check(this.settings);
     } catch (error) {
       this.settings.close();
       throw error;
     }
+    this.#database = new SqliteDatabase(this.settings);
+    this.#hints = this.hints(globalThis);
   }
 
-  get #path(): string {
-    return join(this.root, 'settings.sqlite');
+  // The hints of every process that uses this store, once listen() resolves,
+  // for the caller to dispose while the settings are open.
+  hints(clock: Clock): Hints {
+    return new Hints(this.#database, clock);
+  }
+
+  // Tells every process that a pass of the connector started or ended, once
+  // the sync history recorded it. A hint that cannot be sent, as on a full
+  // disk, is a warning: a pass publishes its start and end to a diagnostics
+  // channel, where a throw ends the process and every import it runs.
+  passChanged(connector: string): void {
+    try {
+      this.#hints.send({ kind: 'pass', connector });
+    } catch (error) {
+      warn(error);
+    }
   }
 
   // Every saved selection, read at once, so a connector turned on or off
@@ -220,59 +244,55 @@ export class Settings implements Disposable {
   ): void {
     const problems = selectionProblems(selections, facts);
     if (problems.length > 0) throw new Error(problems.join('\n'));
-    transaction(
-      this.settings,
-      () => {
-        const save = this.settings.prepare(
-          'INSERT INTO selections (connector, scope, include_attachments, directory, enabled) VALUES (?, ?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET scope = excluded.scope, include_attachments = excluded.include_attachments, directory = excluded.directory, enabled = 1',
-        );
-        for (const selection of selections) save.run(...rowValues(selection));
-        this.settings.exec(
-          'DELETE FROM connection_failures WHERE directory NOT IN (SELECT directory FROM selections)',
-        );
-      },
-      { mode: 'immediate' },
-    );
+    this.#database.transaction(() => {
+      const save = this.settings.prepare(
+        'INSERT INTO selections (connector, scope, include_attachments, directory, enabled) VALUES (?, ?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET scope = excluded.scope, include_attachments = excluded.include_attachments, directory = excluded.directory, enabled = 1',
+      );
+      for (const selection of selections) save.run(...rowValues(selection));
+      this.settings.exec(
+        'DELETE FROM connection_failures WHERE directory NOT IN (SELECT directory FROM selections)',
+      );
+      this.#changed(selections.map(({ connector }) => connector));
+    });
   }
 
   // Turns connectors on with the selection each one kept, or with everything
   // when it never had one, and gives those selections.
   enable(connectors: readonly string[]): readonly Selection[] {
-    return transaction(
-      this.settings,
-      () => {
-        const turnOn = this.settings.prepare(
-          'INSERT INTO selections (connector, scope, include_attachments, directory, enabled) VALUES (?, ?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET enabled = 1',
+    return this.#database.transaction(() => {
+      const turnOn = this.settings.prepare(
+        'INSERT INTO selections (connector, scope, include_attachments, directory, enabled) VALUES (?, ?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET enabled = 1',
+      );
+      for (const connector of connectors)
+        turnOn.run(
+          ...rowValues({ connector, scope: {}, includeAttachments: true }),
         );
-        for (const connector of connectors)
-          turnOn.run(
-            ...rowValues({ connector, scope: {}, includeAttachments: true }),
-          );
-        return this.enabled().filter(({ connector }) =>
-          connectors.includes(connector),
-        );
-      },
-      { mode: 'immediate' },
-    );
+      this.#changed(connectors);
+      return this.enabled().filter(({ connector }) =>
+        connectors.includes(connector),
+      );
+    });
   }
 
   // Turns connectors off. Each keeps its selection, its import and that
   // import's connection failure; one with no selection is off already. Gives
   // the selections kept.
   disable(connectors: readonly string[]): readonly Selection[] {
-    return transaction(
-      this.settings,
-      () => {
-        const turnOff = this.settings.prepare(
-          'UPDATE selections SET enabled = 0 WHERE connector = ?',
-        );
-        for (const connector of connectors) turnOff.run(connector);
-        return this.saved().disabled.filter(({ connector }) =>
-          connectors.includes(connector),
-        );
-      },
-      { mode: 'immediate' },
-    );
+    return this.#database.transaction(() => {
+      const turnOff = this.settings.prepare(
+        'UPDATE selections SET enabled = 0 WHERE connector = ?',
+      );
+      for (const connector of connectors) turnOff.run(connector);
+      this.#changed(connectors);
+      return this.saved().disabled.filter(({ connector }) =>
+        connectors.includes(connector),
+      );
+    });
+  }
+
+  // Called in the transaction that changes the connectors' rows.
+  #changed(connectors: readonly string[]): void {
+    this.#hints.send({ kind: 'settings', connectors });
   }
 
   // Every import directory but the saved one of each connector, on or off: a
@@ -297,49 +317,44 @@ export class Settings implements Disposable {
   }
 
   // Aborts with ConnectorRemovedError once no connector that is on has this
-  // import. It reads the settings again only when the data version says a
-  // connection committed, on each heartbeat of clock: an app gives globalThis.
-  // The data version's connection runs no other query (its ADR 0001), and it
-  // sees the commits of this store's connection too, so the selection reads
-  // here. Every host keeps its Settings open past the end of the import.
+  // import, or with the error that kept it from listening or from reading the
+  // selection. It reads the selection now, again once it listens, since a
+  // change before that sends it no hint, and then at each hint of changed
+  // settings and each time it may have missed one. An app gives globalThis as
+  // clock. Every host keeps its Settings open past the end of the import.
   removal(
     selection: Selection,
-    clock: {
-      setTimeout(callback: () => void, ms: number): unknown;
-      clearTimeout(timer: unknown): void;
-    },
+    clock: Clock,
   ): Disposable & { readonly signal: AbortSignal } {
     const folder = importFolder(selection);
     const selected = this.settings.prepare(
       'SELECT 1 FROM selections WHERE directory = ? AND enabled = 1',
     );
-    const held = new DisposableStack();
-    const version = held.use(new DataVersion(this.#path));
     const controller = new AbortController();
-    controller.signal.addEventListener('abort', () => held.dispose(), {
-      once: true,
-    });
-    let seen: number | undefined;
-    // A timer's error would end the process; the import stops with it instead.
+    const held = new DisposableStack();
+    const stop = (reason: unknown) => {
+      if (held.disposed) return;
+      held.dispose();
+      controller.abort(reason);
+    };
     const check = () => {
+      if (held.disposed) return;
       try {
-        const current = version.current;
-        if (current === seen) return;
-        seen = current;
         if (selected.get(folder) === undefined)
-          controller.abort(new ConnectorRemovedError(selection.connector));
+          stop(new ConnectorRemovedError(selection.connector));
       } catch (error) {
-        controller.abort(error);
+        stop(error);
       }
     };
-    let heartbeat: unknown;
-    held.defer(() => clock.clearTimeout(heartbeat));
-    const beat = () => {
-      check();
-      if (!controller.signal.aborted)
-        heartbeat = clock.setTimeout(beat, heartbeatMs);
-    };
-    beat();
+    check();
+    if (!held.disposed) {
+      const hints = held.adopt(this.hints(clock), end);
+      hints.on('missed', check);
+      hints.on('hint', ({ kind }) => {
+        if (kind === 'settings') check();
+      });
+      hints.listen().then(check, stop);
+    }
     return {
       signal: controller.signal,
       [Symbol.dispose]: () => held.dispose(),
@@ -367,20 +382,27 @@ export class Settings implements Disposable {
   }
 
   saveConnectionFailure(selection: Selection, error: string) {
-    this.settings
-      .prepare(
-        "INSERT INTO connection_failures (directory, error, failed_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(directory) DO UPDATE SET error=excluded.error, failed_at=excluded.failed_at",
-      )
-      .run(importFolder(selection), error);
+    this.#database.transaction(() => {
+      this.settings
+        .prepare(
+          "INSERT INTO connection_failures (directory, error, failed_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(directory) DO UPDATE SET error=excluded.error, failed_at=excluded.failed_at",
+        )
+        .run(importFolder(selection), error);
+      this.#changed([selection.connector]);
+    });
   }
 
   clearConnectionFailure(selection: Selection) {
-    this.settings
-      .prepare('DELETE FROM connection_failures WHERE directory=?')
-      .run(importFolder(selection));
+    this.#database.transaction(() => {
+      const { changes } = this.settings
+        .prepare('DELETE FROM connection_failures WHERE directory=?')
+        .run(importFolder(selection));
+      if (changes > 0) this.#changed([selection.connector]);
+    });
   }
 
   [Symbol.dispose]() {
+    end(this.#hints);
     this.settings.close();
   }
 }

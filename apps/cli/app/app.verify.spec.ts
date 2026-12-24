@@ -489,9 +489,9 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       { env, cwd: copy.home },
     );
     const titles = z
-      .array(z.object({ title: z.string() }))
+      .object({ connectors: z.array(z.object({ title: z.string() })) })
       .parse(JSON.parse(stdout))
-      .map(({ title }) => title);
+      .connectors.map(({ title }) => title);
     await withApp(t, copy, async ({ pid, page }) => {
       // Act
       await page.getByRole('listitem').first().waitFor();

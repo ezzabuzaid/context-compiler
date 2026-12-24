@@ -41,6 +41,14 @@ const statuses: z.ZodType<readonly ConnectorStatus[]> = z.array(
   ]),
 );
 
+// What status prints when it exits with 0. When it cannot reach the warehouse
+// it exits with 1, so that snapshot never comes here.
+const snapshot = z.object({
+  type: z.literal('snapshot'),
+  warehouse: z.literal('reachable'),
+  connectors: z.unknown(),
+});
+
 // The context-compiler CLI as the app runs it: one process per call, its
 // --json output parsed by one schema per command. The app never imports CLI
 // code; only this JSON crosses.
@@ -56,7 +64,8 @@ export class Cli {
   }
 
   async status(signal: AbortSignal): Promise<readonly ConnectorStatus[]> {
-    return statuses.parse(JSON.parse(await this.#run(['status'], signal)));
+    const printed = await this.#run(['status'], signal);
+    return statuses.parse(snapshot.parse(JSON.parse(printed)).connectors);
   }
 
   async #run(args: readonly string[], signal: AbortSignal): Promise<string> {

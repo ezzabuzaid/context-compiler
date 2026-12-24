@@ -25,6 +25,7 @@ The installed app writes its errors and the warnings and errors of its page to `
 | `sync watch`                          | Loads again each time the store of an app changes, until you stop it.               |
 | `sync watch start`, `restart`, `stop` | Runs `sync watch` in the background as a launchd job of your user.                  |
 | `status`                              | Shows each connector, whether it is enabled, its selection, and its last sync.      |
+| `status --watch`                      | The same, and then each connector whose status changes, until you stop it.          |
 | `approve <folder>`                    | In the app only: approves your connector in a folder of `Connectors`, as it is now. |
 
 `--json` prints JSON and never prompts. `--help` gives the flags of each command.
@@ -47,7 +48,17 @@ Each command changes only the connectors that you name. The other connectors sta
 - `setup --connector mail` with no narrowing flag means everything. If Mail was narrowed, this command clears its rows, and the next sync loads all of Mail. To turn on a narrowed connector again, use `enable`.
 - `setup` with no `--connector` asks you in the terminal. A connector that you clear in the list is turned off, and its data stays.
 
-`status --json` gives the saved selection of each connector, on or off: `selection` in words, and `scope` and `includeAttachments` as data. The three fields are `null` for a connector that was never set up.
+`status --json` prints one object: `type` is `snapshot`, `warehouse` is `reachable`, and `connectors` has each connector. A connector gives its saved selection, on or off: `selection` in words, and `scope` and `includeAttachments` as data. The three fields are `null` for a connector that was never set up.
+
+When `status` cannot reach the warehouse, or the warehouse does not answer within 30 seconds, it exits with 1 and writes the reason to stderr. `warehouse` is then `unreachable`, `error` is the reason, and each connector has only what the settings know: its name, its title, its selection and `enabled`.
+
+`status --watch --json` prints one JSON object on each line. The first line is the object of `status --json`. Each later line is one of these:
+
+- `{ "type": "connector", "status": … }`: the whole new status of one connector.
+- `{ "type": "warehouse", "state": "unreachable", "error": … }`: the warehouse cannot be reached. The last status of each connector can be old.
+- A new `snapshot`, which replaces everything before it. It comes when the warehouse can be reached again, and when a selection changes while it cannot.
+
+A line comes when a command changes the settings, or when a pass starts or ends in any process of this Mac. The processes tell each other through `settings.sqlite`, so nothing asks the warehouse while nothing changes. A pass whose process was killed shows `running` until the next change of its connector. `status --watch` ends by the signal that stops it, and with 0 when the reader of its output is gone. A new one starts with a new snapshot. When you turn on a connector whose folder you added while `status --watch` or `sync watch` runs, each of them loads it then.
 
 `status` ignores a pass that was stopped, for example by a restart, a sleep or Ctrl-C. The connector and each stream show their newest pass that was not stopped, and `never` when there is none. When a connector fails to connect, or its folder is gone, `state` is `failed`, and `lastSuccessAt`, `currentAsOf` and `streams` still show what loaded before.
 

@@ -139,7 +139,11 @@ export const states: ReadonlyMap<string, State> = new Map<string, State>([
     'wrong-shape',
     {
       kind: 'misprints',
-      json: [{ ...synced('notes', 'Notes'), state: 'sucess' }],
+      json: {
+        type: 'snapshot',
+        warehouse: 'reachable',
+        connectors: [{ ...synced('notes', 'Notes'), state: 'sucess' }],
+      },
     },
   ],
 ]);

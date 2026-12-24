@@ -210,12 +210,16 @@ class NotesConnector extends Connector {
 }
 
 // Hears a sync or a watch and shows nothing; skips has the imports it did not
-// finish.
+// finish, and loaded opens once a pass committed rows, which it does together
+// with their checkpoint.
 class Quiet implements WatchObserver {
   readonly skips: { connector: string; why: string }[] = [];
+  readonly loaded = new Latch();
   start(): void {}
   joined(): void {}
-  progress(): void {}
+  progress(...[, { committed }]: Parameters<SyncObserver['progress']>): void {
+    if (committed.count > 0) this.loaded.open();
+  }
   passed(): void {}
   cleared(): void {}
   waiting(): void {}
@@ -284,10 +288,12 @@ async function openImports(
         thermal: 'nominal',
       }),
     );
+    const connectors = Object.entries(apps).map(
+      ([name, app]) => new NotesConnector(url, name, app),
+    );
     const imports = new Imports(
-      Object.entries(apps).map(
-        ([name, app]) => new NotesConnector(url, name, app),
-      ),
+      connectors,
+      async () => connectors,
       root,
       {
         url,
@@ -323,6 +329,13 @@ async function titles(url: string, connector: string): Promise<unknown[]> {
     `SELECT title FROM marts.${connector}_notes ORDER BY title`,
   );
   return rows.map(({ title }) => title);
+}
+
+// What status says of every connector, from the warehouse of the test.
+async function readStatus(imports: Imports) {
+  const status = await imports.status(undefined, new AbortController().signal);
+  if (status.warehouse === 'unreachable') assert.fail(status.error);
+  return status.connectors;
 }
 
 // Where an import keeps its locks and its source's own files.
@@ -474,7 +487,7 @@ test('status gives the saved scope as data for a connector that is on, one that 
     error: null,
     streams: [],
   };
-  const neverSetUp = await imports.status();
+  const neverSetUp = await readStatus(imports);
   {
     using settings = new Settings(root);
     settings.select([everything('gone')], {
@@ -490,7 +503,7 @@ test('status gives the saved scope as data for a connector that is on, one that 
   );
   imports.disable(['tasks', 'gone']);
 
-  const statuses = await imports.status();
+  const statuses = await readStatus(imports);
 
   assert.deepEqual(neverSetUp[0], {
     connector: 'notes',
@@ -561,7 +574,7 @@ test('a watch stops the running pass of a connector that is turned off, recorded
       });
     },
   };
-  await eventually(() => notes.reads.length > 0);
+  await untilAborted(observer.loaded.wait(), t.signal);
 
   imports.disable(['notes']);
   await eventually(() => observer.skips.length > 0);
@@ -657,7 +670,7 @@ test('a sync or a watch of a connector that is off is refused, and so is a name 
 
 // What status says of the notes connector's passes.
 async function notesStatus(imports: Imports) {
-  const notes = (await imports.status()).find(
+  const notes = (await readStatus(imports)).find(
     ({ connector }) => connector === 'notes',
   );
   assert.ok(notes);
@@ -937,7 +950,7 @@ test('status of a connector that cannot connect, or whose folder is gone, is fai
   }
 
   const refused = await notesStatus(imports);
-  const gone = (await imports.status()).find(
+  const gone = (await readStatus(imports)).find(
     ({ connector }) => connector === 'gone',
   );
 

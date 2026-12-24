@@ -24,6 +24,12 @@ import { ConnectorApprovals } from './connector-approvals.ts';
 // the app. The CLI is signed with the app's identifier and team, so the app's
 // one grant covers it and stays across rebuilds.
 export class AppInstallation extends Installation {
+  // One for the process: each one hooks every module load until the process
+  // ends, and an earlier one would refuse a folder that was approved again.
+  readonly #modules = new LockedModules(
+    new Set(hostModules.map((module) => this.hostModule(module))),
+  );
+
   // Contents of the bundle, beside MacOS where this CLI is.
   readonly #contents = dirname(dirname(process.execPath));
 
@@ -59,9 +65,7 @@ export class AppInstallation extends Installation {
       [userConnectors],
       await this.approvals.list(),
       userConnectorLocks,
-      new LockedModules(
-        new Set(hostModules.map((module) => this.hostModule(module))),
-      ),
+      this.#modules,
     );
   }
 }

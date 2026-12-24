@@ -1,3 +1,4 @@
+export type { Hint, Hints } from './hints.ts';
 export {
   ConnectorRemovedError,
   type SavedSelections,

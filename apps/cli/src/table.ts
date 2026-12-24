@@ -14,20 +14,36 @@ function cell(value: string | null): string {
   return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 }
 
-export function table(
-  headers: readonly string[],
-  rows: readonly (readonly (string | null)[])[],
-): string {
-  const cells = rows.map((row) => row.map(cell));
-  const widths = headers.map((header, column) =>
-    Math.max(header.length, ...cells.map((row) => row[column]?.length ?? 0)),
-  );
-  const line = (values: readonly string[]) =>
-    values
-      .map((value, column) => value.padEnd(widths[column] ?? 0))
+// Rows under their headers, each column as wide as its widest cell.
+export class Table {
+  readonly #rows: readonly (readonly string[])[];
+  readonly #widths: readonly number[];
+
+  constructor(
+    headers: readonly string[],
+    rows: readonly (readonly (string | null)[])[],
+  ) {
+    this.#rows = [headers, ...rows.map((row) => row.map(cell))];
+    this.#widths = headers.map((_, column) =>
+      Math.max(...this.#rows.map((row) => row[column]?.length ?? 0)),
+    );
+  }
+
+  text(): string {
+    return this.#rows.map((row) => this.#line(row)).join('\n');
+  }
+
+  // A later row for under the text, in the same columns.
+  row(values: readonly (string | null)[]): string {
+    return this.#line(values.map(cell));
+  }
+
+  #line(values: readonly string[]): string {
+    return values
+      .map((value, column) => value.padEnd(this.#widths[column] ?? 0))
       .join('  ')
       .trimEnd();
-  return [line(headers), ...cells.map(line)].join('\n');
+  }
 }
 
 // JSON for scripts: 64-bit integers keep their digits as strings.

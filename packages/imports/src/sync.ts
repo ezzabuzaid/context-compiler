@@ -20,6 +20,7 @@ import {
   CopyCleared,
   clearedChannel,
 } from '@workspace/connector/connector';
+import type { Settings } from '@workspace/settings';
 
 // How one pass of one connector ended, as sync reports it.
 export type PassSummary = {
@@ -96,28 +97,42 @@ type ConnectionPass =
 // Hears the passes of one connector that run inside run(): it shows each
 // copy's progress while it runs and each copy its import cleared, and hands
 // how each connection's pass ended, once the import's sync history recorded
-// it, to the subclass. A connector with several sources runs one connection
-// for each.
+// it, to the subclass. It also tells every process of this Mac that a pass
+// started or ended, through the settings. A connector with several sources
+// runs one connection for each.
 abstract class ObservedPasses implements Disposable {
+  readonly #settings: Settings;
   protected readonly connector: Connector;
   protected readonly report: PassReport;
   protected readonly clock: Clock;
   readonly #started = new Map<string, number>();
   readonly #hear = (message: unknown) => {
     if (running.getStore() !== this) return;
-    if (message instanceof PassStarted)
+    if (message instanceof PassStarted) {
       this.#started.set(message.connection.name, this.clock.performance.now());
+      this.#settings.passChanged(this.connector.name);
+    }
     if (message instanceof CopyProgress)
       this.report.progress(this.connector, message);
-    if (message instanceof PassFinished)
+    if (message instanceof PassFinished) {
       this.ended(message.connection.name, { outcomes: message.outcomes });
-    if (message instanceof PassFailed)
+      this.#settings.passChanged(this.connector.name);
+    }
+    if (message instanceof PassFailed) {
       this.ended(message.connection.name, { error: message.error });
+      this.#settings.passChanged(this.connector.name);
+    }
     if (message instanceof CopyCleared)
       this.report.cleared(this.connector, message);
   };
 
-  constructor(connector: Connector, report: PassReport, clock: Clock) {
+  constructor(
+    settings: Settings,
+    connector: Connector,
+    report: PassReport,
+    clock: Clock,
+  ) {
+    this.#settings = settings;
     this.connector = connector;
     this.report = report;
     this.clock = clock;

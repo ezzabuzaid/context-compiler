@@ -1,7 +1,7 @@
 import { Argument, type Command as Declaration } from 'commander';
 import { z } from 'zod';
 
-import { table } from '../table.ts';
+import { Table } from '../table.ts';
 import { Command, type Output } from './command.ts';
 
 const flag = (scope: 'accountIds' | 'collectionIds') =>
@@ -28,12 +28,12 @@ export class OptionsCommand extends Command {
         options,
       })),
       text: () =>
-        table(
+        new Table(
           ['Flag', 'ID', 'Name'],
           choices.flatMap(({ scope, options }) =>
             options.map(({ id, label }) => [flag(scope), id, label]),
           ),
-        ),
+        ).text(),
     };
   }
 }

@@ -44,6 +44,7 @@ npx nx run cli:start -- <command>
 | Command                         | What it does                                                               |
 | ------------------------------- | -------------------------------------------------------------------------- |
 | `status`                        | Every connector, enabled or not, with its scope, pass state and freshness. |
+| `status --watch`                | The same, then each connector whose status changes, until stopped.         |
 | `options <connector>`           | The account and collection IDs that `setup` can narrow to.                 |
 | `setup`                         | Turn connectors on and narrow them; prompts unless `--connector` is given. |
 | `enable <connector...>`         | Turn connectors on with the selection each one had, or with everything.    |
@@ -112,11 +113,11 @@ Two ways, and only one process may own an import at a time:
 
 macOS charges the background job's reads to the program the job runs, not to the terminal: connectors that worked in the terminal fail there until that program has Full Disk Access. Started from Context Compiler.app (`npx nx run cli:install-app`, then `context-compiler sync watch start`), the job runs the app, and the user grants the app once; the grant stays after a rebuild or a Node upgrade. Started from a checkout, it runs `node`. `start` prints the program to grant, `sync watch restart` restarts the job once the grant is given, and `sync watch stop` removes it. The job's own errors, and one timed line for each step of each stop (the cause, each connector's watch ending, the helpers and pools closed, the exit; read it when `launchctl list` shows a last exit of -9), go to `sync-watch.log` in the store root; the passes show in `status`.
 
-A watch follows the selections: a connector that `enable` or `setup` turns on starts being watched within a second. One that is turned off ends its watch and keeps its data; one that is given another scope loads it from the start.
+A watch follows the selections: a connector that `enable` or `setup` turns on starts being watched at once. One that is turned off ends its watch and keeps its data; one that is given another scope loads it from the start.
 
 ## Read status
 
-`status --json` returns an array, one object per connector, enabled ones first. The fields that matter:
+`status --json` returns `{ type: "snapshot", warehouse: "reachable", connectors }`, with one object per connector in `connectors`, enabled ones first. The fields that matter:
 
 | Field                | Meaning                                                                                  |
 | -------------------- | ---------------------------------------------------------------------------------------- |
@@ -130,7 +131,9 @@ A watch follows the selections: a connector that `enable` or `setup` turns on st
 | `error`              | The failure and its remedy, or null when the connector is fine.                          |
 | `streams`            | Each stream's state and freshness, for when only some of them failed.                    |
 
-`status` exits 0 even when a connector failed, so treat `error` and `state` as the answer, not the exit status. A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `never` when there is none. `running` means a live process runs the pass now; the pass of a killed sync reads `failed`. A failed connector keeps `lastSuccessAt`, `currentAsOf` and `streams`, so its older rows are still usable: quote `currentAsOf`.
+`status` exits 0 even when a connector failed, so treat `error` and `state` as the answer, not the exit status. It exits 1 when it cannot reach the warehouse: `warehouse` is then `unreachable`, `error` says why, and each connector has only its settings (`enabled`, `selection`, `scope`, `includeAttachments`). A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `never` when there is none. `running` means a live process runs the pass now; the pass of a killed sync reads `failed`. A failed connector keeps `lastSuccessAt`, `currentAsOf` and `streams`, so its older rows are still usable: quote `currentAsOf`.
+
+To wait for a pass, read `status --watch --json` instead of running `status` again and again. It prints that object on one line, then a line for each change: `{ type: "connector", status }` with the whole new status of one connector, `{ type: "warehouse", state: "unreachable", error }`, or a new snapshot that replaces everything before it. It runs until it is stopped.
 
 ## Where everything lives
 
@@ -141,6 +144,7 @@ The local store defaults to `~/Library/Application Support/Context Compiler/Impo
 ```text
 Imports/
   settings.sqlite                 each connector's selection, on or off
+  settings.sqlite.listeners/      a file for each process that waits for a change
   sync-watch.log                  the background job's errors and its stop timeline
   <connector>/<16 hex>/           the locks of one import, folded from its scope
 ```

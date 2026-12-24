@@ -374,7 +374,7 @@ test('a selection of another connector never stops an import', async (t) => {
   assert.equal(removal.signal.aborted, false);
 });
 
-test('an import whose connector is off stops before the first heartbeat', async () => {
+test('an import whose connector is off stops at once', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
@@ -406,6 +406,8 @@ test('a selection that cannot be read stops the import with its error and leaves
     using other = open(join(scratch.path, 'settings.sqlite'));
     other.exec('DROP TABLE selections');
   }
+  // The import reads its selection again at a hint, as this write sends one.
+  store.saveConnectionFailure(notes, 'Notes could not be opened.');
   const reason = await stopped.promise;
 
   assert.ok(Error.isError(reason));

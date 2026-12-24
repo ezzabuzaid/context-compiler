@@ -136,23 +136,25 @@ const background = new BackgroundWatch(
   globalThis,
   process.env,
 );
-const { connectors, broken } = await new Connectors(
-  builtInConnectors,
-  await installation.userFolders(),
-).load(
-  new TerminalHost(
-    () => parsing.parser,
-    warehouse.url,
-    installation.helper('eventkit-helper'),
-    background,
-  ),
+const host = new TerminalHost(
+  () => parsing.parser,
+  warehouse.url,
+  installation.helper('eventkit-helper'),
+  background,
 );
-
-for (const { title, error } of broken)
-  process.stderr.write(`${title} could not be loaded: ${error}\n`);
+async function loadConnectors() {
+  const { connectors, broken } = await new Connectors(
+    builtInConnectors,
+    await installation.userFolders(),
+  ).load(host);
+  for (const { title, error } of broken)
+    process.stderr.write(`${title} could not be loaded: ${error}\n`);
+  return connectors;
+}
 
 const imports = new Imports(
-  connectors,
+  await loadConnectors(),
+  loadConnectors,
   directory,
   warehouse,
   parsing,
