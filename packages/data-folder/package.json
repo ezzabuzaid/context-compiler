@@ -10,8 +10,8 @@
     }
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.734",
-    "@zukhruf/process": "^0.8.734",
-    "@zukhruf/testing": "^0.8.734"
+    "@zukhruf/fs": "^0.8.737",
+    "@zukhruf/process": "^0.8.737",
+    "@zukhruf/testing": "^0.8.737"
   }
 }
