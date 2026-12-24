@@ -180,9 +180,10 @@ export class Settings implements Disposable {
   }
 
   // Tells every process that a pass of the connector started or ended, once
-  // the sync history recorded it. A hint that cannot be sent, as on a full
-  // disk, is a warning: a pass publishes its start and end to a diagnostics
-  // channel, where a throw ends the process and every import it runs.
+  // the sync history recorded it or could not. A hint that cannot be sent, as
+  // on a full disk, is a warning: a pass publishes its start and end to a
+  // diagnostics channel, where a throw ends the process and every import it
+  // runs.
   passChanged(connector: string): void {
     try {
       this.#hints.send({ kind: 'pass', connector });

@@ -60,7 +60,7 @@ function connector(url: string): OpenSooqConnector {
       eventKitHelper: '',
       admission: new SemaphoreSlim(1),
     },
-    { ...manifest.contextCompiler, folder },
+    { ...manifest.contextCompiler, group: 'web', folder },
   );
 }
 

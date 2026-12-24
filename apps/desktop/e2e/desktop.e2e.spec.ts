@@ -260,7 +260,7 @@ describe('the desktop app', { concurrency: true }, () => {
         process: 'undefined',
         require: 'undefined',
         ipcRenderer: 'undefined',
-        bridge: ['status'],
+        bridge: ['onStatus', 'retryStatus'],
         isSecureContext: true,
       });
       const policy = response?.headers()['content-security-policy'] ?? '';
@@ -380,7 +380,7 @@ describe('the desktop app', { concurrency: true }, () => {
 
       // Act
       const call = await page.evaluate(() =>
-        window.desktop.status().then(
+        window.desktop.retryStatus().then(
           () => 'resolved',
           (error: unknown) => String(error),
         ),
@@ -392,8 +392,8 @@ describe('the desktop app', { concurrency: true }, () => {
       );
 
       // Assert
-      assert.match(call, /status refused a call from null\./);
-      assert.match(log, /status refused a call from null\./);
+      assert.match(call, /status:retry refused a call from null\./);
+      assert.match(log, /status:retry refused a call from null\./);
       assert.equal(onScreen, 0);
     });
   });
@@ -433,7 +433,7 @@ describe('the desktop app', { concurrency: true }, () => {
 
   test('SIGTERM stops the CLI, refuses new calls and then ends the app by the signal', async (t) => {
     // Arrange: a connector of the user that never finishes loading holds the
-    // page's status call. It notes its pid and the SIGTERM of the CLI, which
+    // feed of the status. It notes its pid and the SIGTERM of the CLI, which
     // the drain sends; the CLI then ends only at the stop's SIGKILL, 5 s
     // later. An app that does not drain ends at once, before the CLI.
     await using home = await new TemporaryFiles().directory('cc-e2e-', {
@@ -473,7 +473,7 @@ await new Promise(() => setInterval(() => {}, 60_000));
       await appears('stopping');
       const late = await page
         .evaluate(() =>
-          window.desktop.status().then(
+          window.desktop.retryStatus().then(
             () => 'resolved',
             (error: unknown) => String(error),
           ),

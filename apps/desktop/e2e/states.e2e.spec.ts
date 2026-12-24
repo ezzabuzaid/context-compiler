@@ -170,13 +170,17 @@ describe('the page in each named state', { concurrency: true }, () => {
   void test.each([...states], ([name, { kind }]) =>
     test(name, async (t) => {
       // Arrange
-      const known = kind === 'fails' || kind === 'misprints' ? [alertText] : [];
       await withState(t, name, async (page) => {
         const settled =
           kind === 'hangs'
             ? page.getByRole('status')
-            : page.getByRole('list').or(page.getByRole('alert'));
+            : kind === 'follows'
+              ? page.getByRole('list').or(page.getByRole('alert'))
+              : page.getByRole('alert');
         await settled.waitFor();
+        const known = (await page.getByRole('alert').isVisible())
+          ? [alertText]
+          : [];
 
         // Act
         const screenshot = await page.screenshot({

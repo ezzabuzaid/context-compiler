@@ -9,7 +9,8 @@
   },
   "contextCompiler": {
     "name": "notes",
-    "title": "Notes"
+    "title": "Notes",
+    "group": "apple"
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

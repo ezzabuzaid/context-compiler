@@ -13,7 +13,7 @@ Reading those imports to answer something is a different job: the `query-imports
 
 This file ships inside the CLI's checkout, three folders above it (`<repo>/.agents/skills/run-context-compiler/SKILL.md`). Copied anywhere else, the checkout is wherever the user cloned it: ask, and never guess a path or go looking for one on the disk.
 
-From the checkout, `npx nx run cli:start -- --json status` is the cheapest readiness check: it builds and prints every connector. That first build takes minutes.
+From the checkout, `npx nx run cli:start --output-style=static -- status --json` is the cheapest readiness check: it builds and prints every connector. That first build takes minutes.
 
 When there is no checkout, or the command fails because the tree was never installed — `node_modules` missing, or the build failing on elt's exports — installing it is the user's call: where the clone lives is theirs to choose. Say these steps and stop, unless they ask you to run them.
 
@@ -28,10 +28,10 @@ The README's Start section (`../../../README.md#start`) is the canonical copy of
 Run every command as `context-compiler <command>` once `npx nx run cli:install-app` has installed Context Compiler.app, or from the checkout, where the workspace and its linked packages are:
 
 ```sh
-npx nx run cli:start -- <command>
+npx nx run cli:start --output-style=static -- <command>
 ```
 
-`start` builds first, so the first run is slow. A built copy runs as `node apps/cli/dist/main.js <command>`. The CLI refuses to run anywhere but macOS.
+`start` builds first, so the first run is slow. Without `--output-style=static`, Nx can hide what the command printed when an agent runs it. A built copy runs as `node apps/cli/dist/main.js <command>`. The CLI refuses to run anywhere but macOS.
 
 ## Three facts that explain the rest
 
@@ -65,13 +65,13 @@ Do this in order; each step answers what the next one needs.
 **2. Learn what it can be narrowed to.** `options <connector> --json` returns groups of choices, each with the flag that sets it (`--account` or `--collection`) and the IDs. Listing them opens the app on some connectors, so this is where macOS usually asks for access first.
 
 ```sh
-npx nx run cli:start -- --json options mail
+npx nx run cli:start --output-style=static -- options mail --json
 ```
 
 **3. Turn it on.** To resume a connector that was on before, or to import all of a new one, run `enable <connector>`. To narrow it, run `setup` and repeat `--connector` for each connector to change; the ones you do not name stay as they are. `setup` replaces the whole scope of a connector it names, so give every flag it should keep. The narrowing flags belong to the `--connector` before them, in the order typed, so a flag typed before any `--connector` is an error and one after `--connector slack` narrows Slack, not Mail. Dates are `YYYY-MM-DD` on this Mac's clock: `--since` includes that day and `--until` includes the whole of it.
 
 ```sh
-npx nx run cli:start -- setup \
+npx nx run cli:start --output-style=static -- setup \
   --connector mail --collection Inbox --since 2026-01-01 \
   --connector slack --connector calendar \
   --sync
@@ -122,16 +122,20 @@ A watch follows the selections: a connector that `enable` or `setup` turns on st
 | Field                | Meaning                                                                                  |
 | -------------------- | ---------------------------------------------------------------------------------------- |
 | `enabled`            | Whether it is imported.                                                                  |
+| `group`              | What it reads: `apple`, `macos`, `apps`, `web`, or `own` for one the user added.         |
 | `selection`          | The saved selection in words, on or off; null when it was never set up.                  |
 | `scope`              | The same as data: `accountIds`, `collectionIds`, `startAt`, `endAt`; `{}` is everything. |
 | `includeAttachments` | Whether it imports attachment files; null when it was never set up.                      |
 | `state`              | `never`, `running`, `succeeded`, `partial` or `failed`; null when it is off.             |
-| `lastSuccessAt`      | When its last pass loaded.                                                               |
+| `lastSuccessAt`      | When its last pass loaded; null when it is off.                                          |
+| `kept`               | Only when it is off: whether the warehouse still holds its rows.                         |
 | `currentAsOf`        | When what it loaded last matched the app's store: the freshness to quote.                |
 | `error`              | The failure and its remedy, or null when the connector is fine.                          |
 | `streams`            | Each stream's state and freshness, for when only some of them failed.                    |
 
-`status` exits 0 even when a connector failed, so treat `error` and `state` as the answer, not the exit status. It exits 1 when it cannot reach the warehouse: `warehouse` is then `unreachable`, `error` says why, and each connector has only its settings (`enabled`, `selection`, `scope`, `includeAttachments`). A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `never` when there is none. `running` means a live process runs the pass now; the pass of a killed sync reads `failed`. A failed connector keeps `lastSuccessAt`, `currentAsOf` and `streams`, so its older rows are still usable: quote `currentAsOf`.
+`kept` is `{ kind: "data" }` when the views of its streams have rows, and `{ kind: "nothing" }` when they have none, because nothing loaded or a `setup` cleared them. It does not count `<connector>_attachment_text`, which keeps the text of cleared files, so query that view before you say that nothing is stored.
+
+`status` exits 0 even when a connector failed, so treat `error` and `state` as the answer, not the exit status. It exits 1 when it cannot reach the warehouse: `warehouse` is then `unreachable`, `error` says why, and each connector has only its settings (`enabled`, `selection`, `scope`, `includeAttachments`) and its `group`. A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `never` when there is none. `running` means a live process runs the pass now; the pass of a killed sync reads `failed`. A failed connector keeps `lastSuccessAt`, `currentAsOf` and `streams`, so its older rows are still usable: quote `currentAsOf`.
 
 To wait for a pass, read `status --watch --json` instead of running `status` again and again. It prints that object on one line, then a line for each change: `{ type: "connector", status }` with the whole new status of one connector, `{ type: "warehouse", state: "unreachable", error }`, or a new snapshot that replaces everything before it. It runs until it is stopped.
 

@@ -78,11 +78,16 @@ export type ConnectorHost = {
   google?(scopes: readonly string[]): Promise<GoogleRequester>;
 };
 
-// The connector's name and title, as its manifest declares them, and the
+// What a connector reads: an Apple app, macOS itself, another app on this Mac
+// or a website. own is the user's own connector, whatever it reads.
+export type ConnectorGroup = 'apple' | 'macos' | 'apps' | 'web' | 'own';
+
+// The connector's name, title and group, as its manifest gives them, and the
 // folder the manifest was read from.
 export type ConnectorIdentity = {
   readonly name: string;
   readonly title: string;
+  readonly group: ConnectorGroup;
   readonly folder: string;
 };
 
@@ -132,6 +137,7 @@ export type ImportOutcome =
 export abstract class Connector {
   readonly name: string;
   readonly title: string;
+  readonly group: ConnectorGroup;
   // Where the connector keeps its presets, beside its manifest; it may not
   // exist.
   readonly presetsFolder: string;
@@ -167,6 +173,7 @@ export abstract class Connector {
     this.host = host;
     this.name = identity.name;
     this.title = identity.title;
+    this.group = identity.group;
     this.presetsFolder = join(identity.folder, 'presets');
   }
 

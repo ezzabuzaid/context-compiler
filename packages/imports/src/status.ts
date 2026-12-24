@@ -12,6 +12,7 @@ import {
   recordedStreamStatus,
 } from '@eltjs/elt';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
+import type { ConnectorGroup } from '@workspace/connector/connector';
 
 import { describe } from './stop-timeline.ts';
 
@@ -28,10 +29,15 @@ type StreamStatus = {
   readonly currentAsOf: string | null;
 };
 
-// What was saved for a connector.
-export type Configured = {
+// What a connector is, on or off.
+export type Identity = {
   readonly connector: string;
   readonly title: string;
+  readonly group: ConnectorGroup;
+};
+
+// What was saved for a connector.
+export type Configured = Identity & {
   // The saved selection, on or off: in words, and as data. null: never set up.
   readonly selection: string | null;
   readonly scope: ImportScope | null;
@@ -41,7 +47,11 @@ export type Configured = {
 // A connector as the settings alone know it, and whether it is on.
 export type Setting = Configured & { readonly enabled: boolean };
 
-export const off = {
+// Whether the warehouse still holds rows of the streams of a connector that is
+// off.
+type Kept = { readonly kind: 'nothing' } | { readonly kind: 'data' };
+
+const off = {
   enabled: false,
   state: null,
   completedAt: null,
@@ -50,6 +60,8 @@ export const off = {
   error: null,
   streams: [],
 } as const;
+
+type Off = typeof off & { readonly kept: Kept };
 
 type On = {
   readonly enabled: true;
@@ -63,7 +75,7 @@ type On = {
   readonly streams: readonly StreamStatus[];
 };
 
-export type ConnectorStatus = Configured & (typeof off | On);
+export type ConnectorStatus = Configured & (Off | On);
 
 export type Status =
   | {
@@ -92,6 +104,10 @@ export function unreachableReason(error: unknown): string {
 // connector took 2.3 to 3.1 s over the tailnet. elt's own limit is 120 s, for
 // batches of 16 MiB that this read does not send.
 const statementLimit = 30;
+
+export function offStatus(holdsRows: boolean): Off {
+  return { ...off, kept: { kind: holdsRows ? 'data' : 'nothing' } };
+}
 
 // What the warehouse recorded of an enabled connector. Whatever failed, the
 // history still says what loaded before, and when.
@@ -185,13 +201,18 @@ const unrecorded: Recorded = {
 // passes of a connector's connections read as one. The queries and their
 // mapping are those of elt-postgresql's readPassStatus
 // (src/postgres-passes.ts), which reads every connection of a database as one
-// pass, and the newest attempt also when it was cancelled. Once signal aborts,
+// pass, and the newest attempt also when it was cancelled. The same snapshot
+// gives which of the disabled connectors still hold rows. Once signal aborts,
 // the read ends and rejects with its reason.
 export async function recordedPasses(
   url: string,
+  disabled: readonly string[],
   only: readonly string[] | undefined,
   signal: AbortSignal,
-): Promise<ReadonlyMap<string, Recorded>> {
+): Promise<{
+  readonly recorded: ReadonlyMap<string, Recorded>;
+  readonly holding: ReadonlySet<string>;
+}> {
   await using sql = postgres(url, {
     max: 1,
     query_timeout: statementLimit,
@@ -248,7 +269,8 @@ export async function recordedPasses(
       ) latest ${named}`;
         const streams = await tx<Record<string, unknown>[]>`
       SELECT split_part(s.connector, ':', 1) AS name, s.connector, s.stream,
-        c.status, s.last_successful_sync_at, s.current_as_of,
+        c.status, s.last_completed_at, s.last_successful_sync_at,
+        s.current_as_of,
         (SELECT string_agg(f.value->>'error', E'\n' ORDER BY f.ordinality)
           FROM jsonb_array_elements(c.failures) WITH ORDINALITY f) AS error
       FROM marts.stream_status s
@@ -290,19 +312,46 @@ export async function recordedPasses(
                   stream: row.stream,
                   status: row.status,
                   error: row.error,
+                  lastCompletedAt: optionalInstant(row.last_completed_at),
                   lastSucceededAt: optionalInstant(row.last_successful_sync_at),
                   currentAsOf: optionalInstant(row.current_as_of),
                 }),
               ),
           });
         }
-        return recorded;
+        const wanted = disabled.filter((name) => only?.includes(name) ?? true);
+        return { recorded, holding: await holdingRows(tx, wanted) };
       },
     );
   } catch (error) {
     signal.throwIfAborted();
     throw error;
   }
+}
+
+// The connectors among those named that still have rows. extraction_coverage
+// names every table a connector ever loaded, where stream_status names only
+// those of the streams that an install recorded (elt ADR 0055). Only the rows
+// tell, since a clear leaves the history as it is.
+async function holdingRows(
+  tx: postgres.TransactionSql,
+  connectors: readonly string[],
+): Promise<ReadonlySet<string>> {
+  if (connectors.length === 0) return new Set();
+  const tables = await tx<{ readonly name: string; readonly table: string }[]>`
+      SELECT DISTINCT split_part(connector, ':', 1) AS name,
+        target_table AS table
+      FROM marts.extraction_coverage
+      WHERE split_part(connector, ':', 1) = ANY(${[...connectors]}::text[])
+        AND target_exists`;
+  if (tables.length === 0) return new Set();
+  const held = await tx<{ readonly name: string }[]>`
+      SELECT DISTINCT name FROM (${tables.map(
+        ({ name, table }, index) => tx`
+        ${index === 0 ? tx`` : tx`UNION ALL`}
+        (SELECT ${name}::text AS name FROM ${tx(`marts.${table}`)} LIMIT 1)`,
+      )}) held`;
+  return new Set(held.map(({ name }) => name));
 }
 
 function combined(passes: readonly PassStatus[]): PassStatus | null {

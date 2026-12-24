@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path';
 
+import { untilAborted } from '@zukhruf/async';
 import { Shutdown } from '@zukhruf/shutdown';
 import {
   BrowserWindow,
@@ -13,9 +14,11 @@ import {
 import log from 'electron-log/node';
 import { z } from 'zod';
 
+import type { StatusChange } from '../desktop-api.ts';
 import { Cli } from './cli.ts';
 import { hostOrigin, serveHost } from './host-protocol.ts';
 import { Ipc } from './ipc.ts';
+import { StatusFeed } from './status-feed.ts';
 
 // Electron keeps only the last call, so this is the only one.
 protocol.registerSchemesAsPrivileged([
@@ -81,13 +84,19 @@ async function start(): Promise<void> {
   shutdown.signal.addEventListener('abort', () => app.quit(), { once: true });
   secure();
   serveHost(join(app.getAppPath(), 'dist/renderer'));
+  let window: BrowserWindow | undefined;
+  // One channel for the whole status and each change, because one channel
+  // keeps its order.
+  const push = (change: StatusChange) =>
+    window?.webContents.send('status', change);
+  const feed = new StatusFeed(cli, push);
   const ipc = new Ipc(pageOrigins);
-  ipc.handle('status', (signal) => cli.status(signal));
+  ipc.handle('status:follow', async () => push(feed.status));
+  ipc.handle('status:retry', async () => feed.retry());
 
   // An accessory app, as LSUIElement makes the installed one: no Dock icon,
   // and a launch leaves the focus with the app the user is in.
   app.setActivationPolicy('accessory');
-  let window: BrowserWindow | undefined;
   const open = () => openWindow(() => (window = undefined));
   // Only a request of the user brings the window forward: the tray's Open
   // Window, a second launch or a reopen.
@@ -106,17 +115,21 @@ async function start(): Promise<void> {
     ]),
   );
 
-  // The calls in flight stop their CLI processes before the app ends; the
-  // bound covers a process that outlives the stop's grace. A stop's quit
-  // drains as the menu's Quit does. The drain ends with exit(), which emits no
-  // second before-quit; after a stop, the Shutdown then raises its signal again.
+  // The feed and the calls in flight stop their CLI processes before the app
+  // ends; the bound covers a process that outlives the stop's grace. A stop's
+  // quit drains as the menu's Quit does. The drain ends with exit(), which emits
+  // no second before-quit; after a stop, the Shutdown then raises its signal
+  // again.
   let draining = false;
   app.on('before-quit', (event) => {
     event.preventDefault();
     if (draining) return;
     draining = true;
-    void ipc
-      .abort(new Error('The app quit.'), AbortSignal.timeout(10_000))
+    const bound = AbortSignal.timeout(10_000);
+    void Promise.all([
+      ipc.abort(new Error('The app quit.'), bound),
+      untilAborted(feed[Symbol.asyncDispose](), bound),
+    ])
       .catch((error: unknown) => {
         if (!(Error.isError(error) && error.name === 'TimeoutError'))
           throw error;

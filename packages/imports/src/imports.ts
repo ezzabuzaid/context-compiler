@@ -29,9 +29,10 @@ import type { Parsing } from './parsing.ts';
 import { type StatusLine, statusLines } from './status-feed.ts';
 import {
   type Configured,
+  type Identity,
   type Status,
   enabledStatus,
-  off,
+  offStatus,
   recordedPasses,
   unreachableReason,
 } from './status.ts';
@@ -601,22 +602,31 @@ export class Imports {
   }
 
   // Every connector, enabled ones first: disabled connectors have no sync
-  // state, only the selection they kept, if any; enabled ones show their
-  // connection failure, each stream whose latest attempt failed, or else their
-  // import's latest pass, none of them one that was stopped. only names the
-  // connectors to read from a warehouse that can be reached; from one that
-  // cannot, every connector comes as the settings know it. Once signal aborts,
-  // it rejects with its reason.
+  // state, only the selection they kept, if any, and whether they kept data;
+  // enabled ones show their connection failure, each stream whose latest
+  // attempt failed, or else their import's latest pass, none of them one that
+  // was stopped. only names the connectors to read from a warehouse that can be
+  // reached; from one that cannot, every connector comes as the settings know
+  // it. Once signal aborts, it rejects with its reason.
   async status(
     only: readonly string[] | undefined,
     signal: AbortSignal,
   ): Promise<Status> {
     using settings = new Settings(this.root);
     const saved = settings.saved();
+    const disabled = [
+      ...saved.disabled.map((selection) => this.#described(selection)),
+      ...this.#neverSetUp(saved),
+    ];
     const { url } = this.#warehouse;
-    let recorded: Awaited<ReturnType<typeof recordedPasses>>;
+    let passes: Awaited<ReturnType<typeof recordedPasses>>;
     try {
-      recorded = await recordedPasses(url, only, signal);
+      passes = await recordedPasses(
+        url,
+        disabled.map(({ connector }) => connector),
+        only,
+        signal,
+      );
     } catch (error) {
       // elt tells a connection that failed from any other failure.
       if (new PostgresSyncHistory({ url }).failureType(error) !== 'transient')
@@ -629,14 +639,7 @@ export class Imports {
             ...this.#described(selection),
             enabled: true,
           })),
-          ...saved.disabled.map((selection) => ({
-            ...this.#described(selection),
-            enabled: false,
-          })),
-          ...this.#neverSetUp(saved).map((connector) => ({
-            ...connector,
-            enabled: false,
-          })),
+          ...disabled.map((connector) => ({ ...connector, enabled: false })),
         ],
       };
     }
@@ -646,19 +649,15 @@ export class Imports {
         ...saved.enabled.map((selection) => ({
           ...this.#described(selection),
           ...enabledStatus(
-            recorded.get(selection.connector),
+            passes.recorded.get(selection.connector),
             this.#loaded(selection.connector) === undefined
               ? { error: unloaded(selection.connector), failedAt: null }
               : settings.connectionFailure(selection),
           ),
         })),
-        ...saved.disabled.map((selection) => ({
-          ...this.#described(selection),
-          ...off,
-        })),
-        ...this.#neverSetUp(saved).map((connector) => ({
+        ...disabled.map((connector) => ({
           ...connector,
-          ...off,
+          ...offStatus(passes.holding.has(connector.connector)),
         })),
       ].filter(({ connector }) => only?.includes(connector) ?? true),
     };
@@ -688,13 +687,22 @@ export class Imports {
     );
     return this.connectors
       .filter(({ name }) => !saved.has(name))
-      .map(({ name, title }) => ({
-        connector: name,
-        title,
+      .map(({ name }) => ({
+        ...this.#identity(name),
         selection: null,
         scope: null,
         includeAttachments: null,
       }));
+  }
+
+  // A connector that is not loaded is taken for the user's own, as unloaded
+  // takes it: the built-in ones ship with the host.
+  #identity(name: string): Identity {
+    return {
+      connector: name,
+      title: this.title(name),
+      group: this.#loaded(name)?.group ?? 'own',
+    };
   }
 
   // A saved selection as status shows it, on or off.
@@ -705,8 +713,7 @@ export class Imports {
   }: Selection): Configured {
     const connector = this.#loaded(name);
     return {
-      connector: name,
-      title: this.title(name),
+      ...this.#identity(name),
       // A connector that is not loaded cannot describe the saved scope.
       selection:
         connector === undefined

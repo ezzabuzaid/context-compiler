@@ -1,7 +1,10 @@
+import { Readable } from 'node:stream';
+
+import { JsonLinesDecoder } from '@zukhruf/json';
 import { Command, ExitError } from '@zukhruf/process';
 import { z } from 'zod';
 
-import type { ConnectorStatus } from '../desktop-api.ts';
+import type { ConnectorStatus, KnownConnector } from '../desktop-api.ts';
 
 const instant = z.iso.datetime({ offset: true }).nullable();
 const shownState = z.enum([
@@ -12,8 +15,9 @@ const shownState = z.enum([
   'running',
 ]);
 
-const statuses: z.ZodType<readonly ConnectorStatus[]> = z.array(
-  z.discriminatedUnion('enabled', [
+const connectorStatus: z.ZodType<ConnectorStatus> = z.discriminatedUnion(
+  'enabled',
+  [
     z.object({
       connector: z.string(),
       title: z.string(),
@@ -38,20 +42,42 @@ const statuses: z.ZodType<readonly ConnectorStatus[]> = z.array(
         }),
       ),
     }),
-  ]),
+  ],
 );
 
-// What status prints when it exits with 0. When it cannot reach the warehouse
-// it exits with 1, so that snapshot never comes here.
-const snapshot = z.object({
-  type: z.literal('snapshot'),
-  warehouse: z.literal('reachable'),
-  connectors: z.unknown(),
+const knownConnector: z.ZodType<KnownConnector> = z.object({
+  connector: z.string(),
+  title: z.string(),
+  enabled: z.boolean(),
 });
 
-// The context-compiler CLI as the app runs it: one process per call, its
-// --json output parsed by one schema per command. The app never imports CLI
-// code; only this JSON crosses.
+// One line of status --watch --json, as apps/cli/README.md describes them.
+const statusLine = z.discriminatedUnion('type', [
+  z.discriminatedUnion('warehouse', [
+    z.object({
+      type: z.literal('snapshot'),
+      warehouse: z.literal('reachable'),
+      connectors: z.array(connectorStatus),
+    }),
+    z.object({
+      type: z.literal('snapshot'),
+      warehouse: z.literal('unreachable'),
+      error: z.string(),
+      connectors: z.array(knownConnector),
+    }),
+  ]),
+  z.object({ type: z.literal('connector'), status: connectorStatus }),
+  z.object({
+    type: z.literal('warehouse'),
+    state: z.literal('unreachable'),
+    error: z.string(),
+  }),
+]);
+
+export type StatusLine = z.infer<typeof statusLine>;
+
+// The context-compiler CLI as the app runs it: its --json output parsed by one
+// schema per command. The app never imports CLI code; only this JSON crosses.
 export class Cli {
   readonly #argv: readonly [string, ...string[]];
   readonly #env: NodeJS.ProcessEnv;
@@ -63,20 +89,25 @@ export class Cli {
     this.#env = env;
   }
 
-  async status(signal: AbortSignal): Promise<readonly ConnectorStatus[]> {
-    const printed = await this.#run(['status'], signal);
-    return statuses.parse(snapshot.parse(JSON.parse(printed)).connectors);
-  }
-
-  async #run(args: readonly string[], signal: AbortSignal): Promise<string> {
+  // The whole status, then each change, from one process that runs until
+  // signal aborts or the reader leaves. It has no end of its own, so an end of
+  // the process throws.
+  async *watchStatus(signal: AbortSignal): AsyncGenerator<StatusLine, never> {
     const [file, ...leading] = this.#argv;
-    const name = `context-compiler ${args.join(' ')}`;
-    const run = await new Command(file, [...leading, ...args, '--json'], {
-      name,
-      env: this.#env,
-      clock: globalThis,
-    }).run({ signal });
-    if (run.exitCode !== 0) throw new ExitError(name, run);
-    return run.stdout;
+    const name = 'context-compiler status --watch';
+    // stdout as bytes: lines() keeps every line as long as the process runs.
+    await using run = await new Command(
+      file,
+      [...leading, 'status', '--watch', '--json'],
+      { name, env: this.#env, clock: globalThis },
+    ).start({ stdin: 'ignore', stdout: 'stream', signal });
+    const lines = Readable.toWeb(run.stdout).pipeThrough(
+      new JsonLinesDecoder(),
+    );
+    for await (const line of lines) yield statusLine.parse(line);
+    throw new ExitError(name, {
+      ...(await run.ended),
+      stderr: run.stderrTail(),
+    });
   }
 }

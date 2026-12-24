@@ -15,7 +15,8 @@
   "include": [
     "src/renderer/**/*.ts",
     "src/renderer/**/*.tsx",
-    "src/desktop-api.ts"
+    "src/desktop-api.ts",
+    "src/status.ts"
   ],
   "exclude": ["src/**/*.test.ts"]
 }

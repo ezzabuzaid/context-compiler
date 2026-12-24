@@ -1,16 +1,20 @@
 import type { ConnectorStatus } from '../src/desktop-api.ts';
+import type { StatusLine } from '../src/main/cli.ts';
 
-// A named state of the page is what the CLI does when the app asks for the
-// status. misprints is the one kind whose JSON the types do not hold to the
-// contract, because the app's schema must refuse it.
+// A named state of the page is what the CLI does when the app follows the
+// status. follows prints its connectors and then its changes, and fails prints
+// its connectors before it ends. misprints is the one kind whose JSON the types
+// do not hold to the contract, because the app's schema must refuse it.
 type State =
   | {
-      readonly kind: 'prints';
+      readonly kind: 'follows';
       readonly connectors: readonly ConnectorStatus[];
+      readonly changes: readonly Exclude<StatusLine, { type: 'snapshot' }>[];
     }
   | { readonly kind: 'misprints'; readonly json: unknown }
   | {
       readonly kind: 'fails';
+      readonly connectors: readonly ConnectorStatus[];
       readonly stderr: string;
       readonly exitCode: number;
     }
@@ -41,12 +45,19 @@ const synced = (connector: string, title: string) =>
 
 const accounts = notSelected('accounts', 'Accounts');
 const messages = notSelected('messages', 'Messages');
+const allGood = [
+  accounts,
+  synced('calendar', 'Calendar'),
+  synced('mail', 'Mail'),
+  messages,
+  synced('notes', 'Notes'),
+] as const;
 
 export const states: ReadonlyMap<string, State> = new Map<string, State>([
   [
     'new-store',
     {
-      kind: 'prints',
+      kind: 'follows',
       connectors: [
         accounts,
         notSelected('calendar', 'Calendar'),
@@ -54,25 +65,21 @@ export const states: ReadonlyMap<string, State> = new Map<string, State>([
         messages,
         notSelected('notes', 'Notes'),
       ],
+      changes: [],
     },
   ],
   [
     'all-good',
     {
-      kind: 'prints',
-      connectors: [
-        accounts,
-        synced('calendar', 'Calendar'),
-        synced('mail', 'Mail'),
-        messages,
-        synced('notes', 'Notes'),
-      ],
+      kind: 'follows',
+      connectors: allGood,
+      changes: [],
     },
   ],
   [
     'last-sync-failed',
     {
-      kind: 'prints',
+      kind: 'follows',
       connectors: [
         accounts,
         synced('calendar', 'Calendar'),
@@ -86,12 +93,13 @@ export const states: ReadonlyMap<string, State> = new Map<string, State>([
         messages,
         synced('notes', 'Notes'),
       ],
+      changes: [],
     },
   ],
   [
     'syncing',
     {
-      kind: 'prints',
+      kind: 'follows',
       connectors: [
         accounts,
         synced('calendar', 'Calendar'),
@@ -105,12 +113,13 @@ export const states: ReadonlyMap<string, State> = new Map<string, State>([
         messages,
         synced('notes', 'Notes'),
       ],
+      changes: [],
     },
   ],
   [
     'never-synced',
     {
-      kind: 'prints',
+      kind: 'follows',
       connectors: [
         accounts,
         synced('calendar', 'Calendar'),
@@ -124,13 +133,46 @@ export const states: ReadonlyMap<string, State> = new Map<string, State>([
         messages,
         synced('notes', 'Notes'),
       ],
+      changes: [],
     },
   ],
   [
     'warehouse-down',
     {
+      kind: 'follows',
+      connectors: allGood,
+      changes: [
+        {
+          type: 'warehouse',
+          state: 'unreachable',
+          error: 'connect ECONNREFUSED 127.0.0.1:5432',
+        },
+      ],
+    },
+  ],
+  [
+    'status-changes',
+    {
+      kind: 'follows',
+      connectors: allGood,
+      changes: [
+        {
+          type: 'connector',
+          status: {
+            ...synced('mail', 'Mail'),
+            state: 'partial',
+            error: 'attachments: The mailbox is locked.',
+          },
+        },
+      ],
+    },
+  ],
+  [
+    'feed-ends',
+    {
       kind: 'fails',
-      stderr: 'connect ECONNREFUSED 127.0.0.1:5432\n',
+      connectors: allGood,
+      stderr: 'error: The settings are locked by another program.\n',
       exitCode: 1,
     },
   ],

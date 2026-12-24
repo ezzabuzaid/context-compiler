@@ -9,7 +9,8 @@
   },
   "contextCompiler": {
     "name": "dia",
-    "title": "Dia"
+    "title": "Dia",
+    "group": "apps"
   },
   "dependencies": {
     "@workspace/connector-chromium": "0.0.1",

@@ -5,8 +5,17 @@
     "outDir": "out-tsc/main",
     "emitDeclarationOnly": true,
     "rewriteRelativeImportExtensions": false,
-    "tsBuildInfoFile": "out-tsc/main/tsconfig.main.tsbuildinfo"
+    "tsBuildInfoFile": "out-tsc/main/tsconfig.main.tsbuildinfo",
+    // The main process has no DOM, and the DOM's web streams are not Node's.
+    // electron.d.ts names DOM types for its webview tag, so its check is off.
+    "lib": ["ESNext"],
+    "skipLibCheck": true
   },
-  "include": ["src/main/**/*.ts", "src/preload/**/*.ts", "src/desktop-api.ts"],
+  "include": [
+    "src/main/**/*.ts",
+    "src/preload/**/*.ts",
+    "src/desktop-api.ts",
+    "src/status.ts"
+  ],
   "exclude": ["src/**/*.test.ts"]
 }

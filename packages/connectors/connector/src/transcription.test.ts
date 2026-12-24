@@ -137,6 +137,7 @@ class VoiceNoteConnector extends Connector {
     super(host, {
       name: 'voice-note',
       title: 'Voice Note',
+      group: 'own',
       folder: '/nonexistent',
     });
     this.#file = file;

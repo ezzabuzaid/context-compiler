@@ -68,7 +68,7 @@ test('an import that stores no attachments needs no Google session', async (t) =
           ),
         ),
     },
-    { ...manifest.contextCompiler, folder },
+    { ...manifest.contextCompiler, group: 'apple', folder },
   );
 
   await using wiring = await calendar.connections(
@@ -186,7 +186,7 @@ test('an import whose Google session needs a consent nobody can give loads the e
           },
         }),
     },
-    { ...manifest.contextCompiler, folder },
+    { ...manifest.contextCompiler, group: 'apple', folder },
   );
   const root = join(scratch.path, 'Imports');
   {

@@ -180,7 +180,7 @@ class FolderConnector extends Connector {
         eventKitHelper: '',
         admission: new SemaphoreSlim(1),
       },
-      { name: 'folder', title: 'Folder', folder: '/nonexistent' },
+      { name: 'folder', title: 'Folder', group: 'own', folder: '/nonexistent' },
     );
     this.#source = source;
   }

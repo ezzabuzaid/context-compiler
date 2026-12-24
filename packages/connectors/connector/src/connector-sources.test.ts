@@ -173,7 +173,12 @@ class TwoStoreConnector extends Connector {
         eventKitHelper: '',
         admission: new SemaphoreSlim(1),
       },
-      { name: 'two-stores', title: 'Two Stores', folder: '/nonexistent' },
+      {
+        name: 'two-stores',
+        title: 'Two Stores',
+        group: 'own',
+        folder: '/nonexistent',
+      },
     );
     this.#sources = sources;
     this.choices = choices;

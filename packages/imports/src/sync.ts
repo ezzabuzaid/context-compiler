@@ -9,6 +9,7 @@ import {
   PassFailed,
   PassFinished,
   PassStarted,
+  PassUnrecorded,
   type SyncStatus,
   type Target,
   passChannels,
@@ -98,8 +99,9 @@ type ConnectionPass =
 // copy's progress while it runs and each copy its import cleared, and hands
 // how each connection's pass ended, once the import's sync history recorded
 // it, to the subclass. It also tells every process of this Mac that a pass
-// started or ended, through the settings. A connector with several sources
-// runs one connection for each.
+// started or ended, through the settings, also when the history could not
+// record the end. A connector with several sources runs one connection for
+// each.
 abstract class ObservedPasses implements Disposable {
   readonly #settings: Settings;
   protected readonly connector: Connector;
@@ -118,6 +120,8 @@ abstract class ObservedPasses implements Disposable {
       this.ended(message.connection.name, { outcomes: message.outcomes });
       this.#settings.passChanged(this.connector.name);
     }
+    if (message instanceof PassUnrecorded)
+      this.#settings.passChanged(this.connector.name);
     if (message instanceof PassFailed) {
       this.ended(message.connection.name, { error: message.error });
       this.#settings.passChanged(this.connector.name);

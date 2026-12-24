@@ -9,7 +9,8 @@
   },
   "contextCompiler": {
     "name": "edge",
-    "title": "Microsoft Edge"
+    "title": "Microsoft Edge",
+    "group": "apps"
   },
   "dependencies": {
     "@workspace/connector-chromium": "0.0.1",

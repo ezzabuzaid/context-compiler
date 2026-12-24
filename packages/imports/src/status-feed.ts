@@ -125,6 +125,7 @@ function settings({ connectors }: Held): ReadonlyMap<string, Setting> {
       ({
         connector,
         title,
+        group,
         enabled,
         selection,
         scope,
@@ -132,6 +133,7 @@ function settings({ connectors }: Held): ReadonlyMap<string, Setting> {
       }) => ({
         connector,
         title,
+        group,
         enabled,
         selection,
         scope,

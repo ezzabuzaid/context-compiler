@@ -6,11 +6,17 @@ import { z } from 'zod';
 
 import {
   Connector,
+  type ConnectorGroup,
   type ConnectorHost,
   type ConnectorIdentity,
 } from '@workspace/connector/connector';
 
 const entry = z.string().startsWith('./');
+
+const identitySchema = z.strictObject({
+  name: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  title: z.string().min(1),
+});
 
 // A connector package's package.json: an ES module package whose exports
 // names the entry point, relative to the folder, and whose contextCompiler
@@ -29,9 +35,15 @@ const manifestSchema = z.object({
       })
       .transform((exports) => exports['.']),
   ]),
-  contextCompiler: z.strictObject({
-    name: z.string().regex(/^[a-z][a-z0-9-]*$/),
-    title: z.string().min(1),
+  contextCompiler: identitySchema,
+});
+
+// A built-in connector's manifest also says what the connector reads. A
+// user's connector is in the group own because of where it was found, so its
+// manifest names no group.
+const builtInManifestSchema = manifestSchema.extend({
+  contextCompiler: identitySchema.extend({
+    group: z.enum(['apple', 'macos', 'apps', 'web']),
   }),
 });
 
@@ -53,22 +65,25 @@ export class ConnectorManifest {
   readonly name: string;
   readonly title: string;
   readonly folder: string;
+  readonly #group: ConnectorGroup;
   readonly #entry: string;
   readonly #import: (entry: string) => Promise<{ default?: unknown }>;
 
   private constructor(
     folder: string,
     manifest: z.infer<typeof manifestSchema>,
+    group: ConnectorGroup,
     load: (entry: string) => Promise<{ default?: unknown }>,
   ) {
     this.name = manifest.contextCompiler.name;
     this.title = manifest.contextCompiler.title;
     this.folder = folder;
+    this.#group = group;
     this.#entry = join(folder, manifest.exports);
     this.#import = load;
   }
 
-  // The manifest in the text of a folder's package.json, whose entry load
+  // The manifest in the text of a user folder's package.json, whose entry load
   // imports; undefined when it declares no connector.
   static parse(
     folder: string,
@@ -77,13 +92,24 @@ export class ConnectorManifest {
   ): ConnectorManifest | undefined {
     const json = z.record(z.string(), z.unknown()).parse(JSON.parse(text));
     if (!('contextCompiler' in json)) return undefined;
-    return new ConnectorManifest(folder, manifestSchema.parse(json), load);
+    return new ConnectorManifest(
+      folder,
+      manifestSchema.parse(json),
+      'own',
+      load,
+    );
   }
 
   // A built-in connector's manifest. Its entry is imported by package name,
   // which a bundled host resolves without a file.
   static from({ load, folder }: BuiltInConnector, manifest: unknown) {
-    return new ConnectorManifest(folder, manifestSchema.parse(manifest), load);
+    const declared = builtInManifestSchema.parse(manifest);
+    return new ConnectorManifest(
+      folder,
+      declared,
+      declared.contextCompiler.group,
+      load,
+    );
   }
 
   // Runs the entry point and creates its connector for the host, named and
@@ -97,6 +123,7 @@ export class ConnectorManifest {
     return new Exported(host, {
       name: this.name,
       title: this.title,
+      group: this.#group,
       folder: this.folder,
     });
   }

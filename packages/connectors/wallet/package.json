@@ -9,7 +9,8 @@
   },
   "contextCompiler": {
     "name": "wallet",
-    "title": "Wallet"
+    "title": "Wallet",
+    "group": "apple"
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

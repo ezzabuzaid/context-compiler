@@ -199,7 +199,7 @@ class NotesConnector extends Connector {
         eventKitHelper: '',
         admission: new SemaphoreSlim(2),
       },
-      { name, title: name, folder: '/nonexistent' },
+      { name, title: name, group: 'own', folder: '/nonexistent' },
     );
     this.#app = app;
   }
@@ -487,6 +487,8 @@ test('status gives the saved scope as data for a connector that is on, one that 
     error: null,
     streams: [],
   };
+  const group = 'own';
+  const kept = { kind: 'nothing' };
   const neverSetUp = await readStatus(imports);
   {
     using settings = new Settings(root);
@@ -508,6 +510,8 @@ test('status gives the saved scope as data for a connector that is on, one that 
   assert.deepEqual(neverSetUp[0], {
     connector: 'notes',
     title: 'notes',
+    group,
+    kept,
     enabled: false,
     selection: null,
     scope: null,
@@ -519,6 +523,7 @@ test('status gives the saved scope as data for a connector that is on, one that 
     {
       connector: 'notes',
       title: 'notes',
+      group,
       enabled: true,
       selection: '1 account',
       scope,
@@ -529,6 +534,8 @@ test('status gives the saved scope as data for a connector that is on, one that 
     {
       connector: 'gone',
       title: 'gone',
+      group,
+      kept,
       enabled: false,
       selection: 'its saved selection',
       scope: {},
@@ -539,6 +546,8 @@ test('status gives the saved scope as data for a connector that is on, one that 
     {
       connector: 'tasks',
       title: 'tasks',
+      group,
+      kept,
       enabled: false,
       selection: '1 account',
       scope,
@@ -740,6 +749,12 @@ async function record(
       VALUES (${attempt.id}, ${stream}, ${stream}, 'full_refresh',
         'overwrite', ${outcome},
         ${sql.json(outcome === 'failed' ? [{ error: `${stream} is unreadable` }] : [])})`;
+  // As the install of a pipeline records the streams that a connection copies.
+  await sql`
+    INSERT INTO _warehouse.connection_streams AS copied (connector, streams)
+    VALUES (${connection}, ${Object.keys(streams)})
+    ON CONFLICT (connector) DO UPDATE SET streams = ARRAY(
+      SELECT unnest(copied.streams) UNION SELECT unnest(excluded.streams))`;
 }
 
 test('status after a stopped pass is that of the pass before it, for the connector and each stream', async (t) => {

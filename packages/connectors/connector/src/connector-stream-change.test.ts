@@ -91,7 +91,12 @@ class OneSourceConnector extends Connector {
         eventKitHelper: '',
         admission: new SemaphoreSlim(1),
       },
-      { name: 'one-source', title: 'One Source', folder: '/nonexistent' },
+      {
+        name: 'one-source',
+        title: 'One Source',
+        group: 'own',
+        folder: '/nonexistent',
+      },
     );
     this.#source = source;
   }

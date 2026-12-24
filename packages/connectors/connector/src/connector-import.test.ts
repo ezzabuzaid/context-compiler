@@ -203,7 +203,12 @@ class OneSourceConnector extends Connector {
         eventKitHelper: '',
         admission: new SemaphoreSlim(1),
       },
-      { name: 'one-source', title: 'One Source', folder: '/nonexistent' },
+      {
+        name: 'one-source',
+        title: 'One Source',
+        group: 'own',
+        folder: '/nonexistent',
+      },
     );
     this.#source = source;
   }
@@ -367,7 +372,7 @@ test('a pass whose process was killed is recorded failed once the next import be
         unscoped = [];
         storeCopies = [];
         constructor() {
-          super({ documentParser: new MacOSDocumentParser(), eventKitHelper: '', home: '', env: {}, clock: globalThis, admission: new SemaphoreSlim(1), warehouse: process.env.WAREHOUSE }, { name: 'one-source', title: 'One Source', folder: '/nonexistent' });
+          super({ documentParser: new MacOSDocumentParser(), eventKitHelper: '', home: '', env: {}, clock: globalThis, admission: new SemaphoreSlim(1), warehouse: process.env.WAREHOUSE }, { name: 'one-source', title: 'One Source', group: 'own', folder: '/nonexistent' });
         }
         sources() { return [new TwoNotesSource()]; }
       }

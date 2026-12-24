@@ -9,7 +9,8 @@
   },
   "contextCompiler": {
     "name": "safari",
-    "title": "Safari"
+    "title": "Safari",
+    "group": "apple"
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

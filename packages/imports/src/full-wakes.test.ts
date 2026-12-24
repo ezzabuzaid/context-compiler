@@ -219,7 +219,7 @@ class NotesConnector extends Connector {
         eventKitHelper: '',
         admission: new SemaphoreSlim(2),
       },
-      { name: 'notes', title: 'Notes', folder: '/nonexistent' },
+      { name: 'notes', title: 'Notes', group: 'own', folder: '/nonexistent' },
     );
     this.#source = source;
   }

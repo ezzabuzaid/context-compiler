@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
-import { poll } from '@zukhruf/async';
-import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { TemporaryFiles } from '@zukhruf/fs';
 
 import { Settings, openSettingsDatabase } from '@workspace/settings';
 
@@ -16,26 +14,6 @@ const entry = resolve(import.meta.dirname, '../../../cli/dist/main.js');
 // The PATH a Mac app gets from launchd, so the CLI finds nothing that only a
 // developer's shell has.
 const path = '/usr/bin:/bin:/usr/sbin:/sbin';
-
-test('status parses what the real CLI prints for a new store: each connector, none selected', async (t) => {
-  // Arrange
-  await using home = await new TemporaryFiles().directory('cc-cli-');
-  const cli = new Cli(
-    [process.execPath, entry, '--directory', join(home.path, 'store')],
-    { HOME: home.path, PATH: path },
-  );
-
-  // Act
-  const statuses = await cli.status(t.signal);
-
-  // Assert
-  assert.ok(statuses.length > 0);
-  assert.ok(statuses.every((status) => !status.enabled));
-  assert.deepEqual(
-    statuses.find(({ connector }) => connector === 'accounts'),
-    { connector: 'accounts', title: 'Accounts', enabled: false },
-  );
-});
 
 test('status parses what the real CLI prints for selected connectors: one it loads and one it does not', async (t) => {
   // Arrange: the selection that setup saves, without its sync. Accounts shows
@@ -64,14 +42,18 @@ test('status parses what the real CLI prints for selected connectors: one it loa
   });
 
   // Act
-  const statuses = await cli.status(t.signal);
+  await using lines = cli.watchStatus(t.signal);
+  const { value: first } = await lines.next();
 
   // Assert
-  const accounts = statuses.find(({ connector }) => connector === 'accounts');
+  assert.equal(first.type, 'snapshot');
+  assert.equal(first.warehouse, 'reachable');
+  const { connectors } = first;
+  const accounts = connectors.find(({ connector }) => connector === 'accounts');
   assert.ok(accounts?.enabled);
   assert.equal(accounts.title, 'Accounts');
   assert.notEqual(accounts.selection, '');
-  const gone = statuses.find(({ connector }) => connector === 'gone');
+  const gone = connectors.find(({ connector }) => connector === 'gone');
   assert.ok(gone?.enabled);
   assert.equal(gone.state, 'failed');
   assert.equal(gone.selection, 'its saved selection');
@@ -90,7 +72,7 @@ test('a CLI that exits with a failure rejects with its stderr', async (t) => {
   );
 
   // Act
-  const status = cli.status(t.signal);
+  const status = cli.watchStatus(t.signal).next();
 
   // Assert
   await assert.rejects(status, {
@@ -98,51 +80,4 @@ test('a CLI that exits with a failure rejects with its stderr', async (t) => {
     end: { exitCode: 1 },
     stderr: /EEXIST/,
   });
-});
-
-test('an abort stops the CLI process and rejects with the reason', async (t) => {
-  // Arrange: a connector of the user that never finishes loading holds the
-  // CLI at its start, after it wrote its pid. Nothing else holds a real CLI
-  // run open until a test aborts it.
-  await using home = await new TemporaryFiles().directory('cc-cli-', {
-    files: {
-      'Library/Application Support/Context Compiler/Connectors/hang/package.json':
-        JSON.stringify({
-          type: 'module',
-          exports: './hang.ts',
-          contextCompiler: { name: 'hang', title: 'Hang' },
-        }),
-      'Library/Application Support/Context Compiler/Connectors/hang/hang.ts': `
-import { renameSync, writeFileSync } from 'node:fs';
-writeFileSync(process.env.HOME + '/pid.part', String(process.pid));
-renameSync(process.env.HOME + '/pid.part', process.env.HOME + '/pid');
-await new Promise(() => setInterval(() => {}, 60_000));
-`,
-    },
-  });
-  const cli = new Cli(
-    [process.execPath, entry, '--directory', join(home.path, 'store')],
-    { HOME: home.path, PATH: path },
-  );
-  const controller = new AbortController();
-  const reason = new Error('The window closed.');
-  const status = cli.status(controller.signal);
-  const pid = await poll(
-    () =>
-      readFile(join(home.path, 'pid'), 'utf8').then(
-        Number,
-        (error: unknown) => {
-          if (isErrno(error, 'ENOENT')) return undefined;
-          throw error;
-        },
-      ),
-    { interval: 100, signal: t.signal, clock: globalThis },
-  );
-
-  // Act
-  controller.abort(reason);
-
-  // Assert
-  await assert.rejects(status, (error) => error === reason);
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });

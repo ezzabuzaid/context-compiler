@@ -9,7 +9,8 @@
   },
   "contextCompiler": {
     "name": "chrome",
-    "title": "Google Chrome"
+    "title": "Google Chrome",
+    "group": "apps"
   },
   "dependencies": {
     "@workspace/connector-chromium": "0.0.1",

@@ -9,7 +9,8 @@
   },
   "contextCompiler": {
     "name": "opensooq",
-    "title": "OpenSooq"
+    "title": "OpenSooq",
+    "group": "web"
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",
@@ -20,9 +21,9 @@
   "devDependencies": {
     "@eltjs/elt-postgresql": "*",
     "@workspace/settings": "0.0.1",
-    "@zukhruf/async": "^0.8.750",
-    "@zukhruf/fs": "^0.8.750",
-    "@zukhruf/testing": "^0.8.750",
+    "@zukhruf/async": "^0.8.761",
+    "@zukhruf/fs": "^0.8.761",
+    "@zukhruf/testing": "^0.8.761",
     "msw": "^3.0.3",
     "postgres": "^4.2.0"
   }

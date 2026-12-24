@@ -523,21 +523,21 @@ describe('Context Compiler.app', { concurrency: true }, () => {
     });
   });
 
-  test("a status call that the CLI fails is in the profile's log with the CLI's error", async (t) => {
+  test("a status feed that the CLI ends is in the profile's log with the CLI's error", async (t) => {
     // Arrange: the CLI's folder of imports is a file.
     await using copy = await copyApp({
       'home/Library/Application Support/Context Compiler/Imports':
         'not a directory',
     });
     await withApp(t, copy, async ({ page }) => {
-      // Act: the page asks for the status as it opens.
+      // Act: the app starts the feed as it opens.
       await page.getByRole('alert').waitFor();
       const log = await written(join(copy.home, 'user-data/logs/main.log'));
 
       // Assert
       assert.match(
         log ?? '',
-        /\[error\] Error occurred in handler for 'status': ExitError: context-compiler status ended \(exit code 1\): [\s\S]*EEXIST/,
+        /\[error\] The status feed ended: ExitError: context-compiler status --watch ended \(exit code 1\): [\s\S]*EEXIST/,
       );
     });
   });

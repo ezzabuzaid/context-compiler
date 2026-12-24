@@ -9,7 +9,8 @@
   },
   "contextCompiler": {
     "name": "arc",
-    "title": "Arc"
+    "title": "Arc",
+    "group": "apps"
   },
   "dependencies": {
     "@workspace/connector-chromium": "0.0.1",
