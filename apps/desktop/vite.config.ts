@@ -7,13 +7,21 @@ import { defineConfig } from 'vite';
 // every import but electron, which Electron provides.
 export default defineConfig({
   root: import.meta.dirname,
-  // The page loads its assets relative to cc-host://app/index.html.
-  base: './',
+  // From the root of cc-host://app: a page such as /connectors/mail that
+  // reloads would look for relative assets in /connectors.
+  base: '/',
   plugins: [react(), tailwindcss()],
   resolve: { dedupe: ['react', 'react-dom'] },
   // desktop:start loads the page from this server. The page's errors and
   // warnings reach its terminal, whoever started it.
-  server: { port: 5737, strictPort: true, forwardConsole: true },
+  server: {
+    port: 5737,
+    strictPort: true,
+    forwardConsole: true,
+    // Vite sends a file's syntax error to every connected page, and several
+    // sessions work on this server, so one's error would cover all their apps.
+    hmr: { overlay: false },
+  },
   build: { outDir: 'dist' },
   environments: {
     client: {

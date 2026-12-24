@@ -1,6 +1,6 @@
 import type { Command as Declaration } from 'commander';
 
-import type { StatusLine } from '@workspace/imports';
+import type { Fact, Imports, StatusLine } from '@workspace/imports';
 
 import { StatusTable } from '../status-table.ts';
 import { json } from '../table.ts';
@@ -16,6 +16,14 @@ export class StatusCommand extends Command {
   readonly name = 'status';
   readonly summary =
     'List all connectors, whether they are enabled, and their sync status';
+
+  // What --watch says beside the connectors.
+  readonly #facts: readonly Fact[];
+
+  constructor(imports: Imports, signal: AbortSignal, facts: readonly Fact[]) {
+    super(imports, signal);
+    this.#facts = facts;
+  }
 
   protected configure(declaration: Declaration): void {
     declaration.option(
@@ -57,6 +65,7 @@ export class StatusCommand extends Command {
         };
     try {
       for await (const line of this.imports.follow(
+        this.#facts,
         AbortSignal.any([reader.signal, this.signal]),
       ))
         show(line);
@@ -67,7 +76,7 @@ export class StatusCommand extends Command {
 }
 
 // Shows a table for each snapshot, and a row under it for each connector that
-// changed, as kubectl get --watch does.
+// changed, as kubectl get --watch does. The other facts have no row there.
 function rows(): (line: StatusLine) => void {
   let table = new StatusTable([]);
   return (line) => {
@@ -82,6 +91,8 @@ function rows(): (line: StatusLine) => void {
         break;
       case 'warehouse':
         warn(line);
+        break;
+      default:
     }
   };
 }

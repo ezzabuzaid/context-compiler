@@ -2,79 +2,11 @@ import { Readable } from 'node:stream';
 
 import { JsonLinesDecoder } from '@zukhruf/json';
 import { Command, ExitError } from '@zukhruf/process';
-import { z } from 'zod';
+import { ZodError, type z } from 'zod';
 
-import type { ConnectorStatus, KnownConnector } from '../desktop-api.ts';
-
-const instant = z.iso.datetime({ offset: true }).nullable();
-const shownState = z.enum([
-  'never',
-  'succeeded',
-  'partial',
-  'failed',
-  'running',
-]);
-
-const connectorStatus: z.ZodType<ConnectorStatus> = z.discriminatedUnion(
-  'enabled',
-  [
-    z.object({
-      connector: z.string(),
-      title: z.string(),
-      enabled: z.literal(false),
-    }),
-    z.object({
-      connector: z.string(),
-      title: z.string(),
-      enabled: z.literal(true),
-      selection: z.string(),
-      state: shownState,
-      completedAt: instant,
-      lastSuccessAt: instant,
-      currentAsOf: instant,
-      error: z.string().nullable(),
-      streams: z.array(
-        z.object({
-          stream: z.string(),
-          state: shownState,
-          lastSuccessAt: instant,
-          currentAsOf: instant,
-        }),
-      ),
-    }),
-  ],
-);
-
-const knownConnector: z.ZodType<KnownConnector> = z.object({
-  connector: z.string(),
-  title: z.string(),
-  enabled: z.boolean(),
-});
-
-// One line of status --watch --json, as apps/cli/README.md describes them.
-const statusLine = z.discriminatedUnion('type', [
-  z.discriminatedUnion('warehouse', [
-    z.object({
-      type: z.literal('snapshot'),
-      warehouse: z.literal('reachable'),
-      connectors: z.array(connectorStatus),
-    }),
-    z.object({
-      type: z.literal('snapshot'),
-      warehouse: z.literal('unreachable'),
-      error: z.string(),
-      connectors: z.array(knownConnector),
-    }),
-  ]),
-  z.object({ type: z.literal('connector'), status: connectorStatus }),
-  z.object({
-    type: z.literal('warehouse'),
-    state: z.literal('unreachable'),
-    error: z.string(),
-  }),
-]);
-
-export type StatusLine = z.infer<typeof statusLine>;
+import type { StatusLine } from '../contract/feed.ts';
+import { failure, failureLine } from './schemas/answers.ts';
+import { statusLine } from './schemas/lines.ts';
 
 // The context-compiler CLI as the app runs it: its --json output parsed by one
 // schema per command. The app never imports CLI code; only this JSON crosses.
@@ -91,23 +23,74 @@ export class Cli {
 
   // The whole status, then each change, from one process that runs until
   // signal aborts or the reader leaves. It has no end of its own, so an end of
-  // the process throws.
+  // the process throws the error that the CLI printed, or else how the process
+  // ended.
   async *watchStatus(signal: AbortSignal): AsyncGenerator<StatusLine, never> {
-    const [file, ...leading] = this.#argv;
-    const name = 'context-compiler status --watch';
+    const { name, command } = this.#command(['status', '--watch']);
     // stdout as bytes: lines() keeps every line as long as the process runs.
-    await using run = await new Command(
-      file,
-      [...leading, 'status', '--watch', '--json'],
-      { name, env: this.#env, clock: globalThis },
-    ).start({ stdin: 'ignore', stdout: 'stream', signal });
+    await using run = await command.start({
+      stdin: 'ignore',
+      stdout: 'stream',
+      signal,
+    });
     const lines = Readable.toWeb(run.stdout).pipeThrough(
       new JsonLinesDecoder(),
     );
-    for await (const line of lines) yield statusLine.parse(line);
-    throw new ExitError(name, {
+    let failed: string | undefined;
+    try {
+      for await (const line of lines) {
+        const last = failureLine.safeParse(line);
+        if (last.success) failed = last.data.error;
+        else yield statusLine.parse(line);
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof ZodError))
+        throw error;
+      throw new Error(`${name} printed a line that this app cannot read.`, {
+        cause: error,
+      });
+    }
+    const exit = new ExitError(name, {
       ...(await run.ended),
       stderr: run.stderrTail(),
     });
+    throw failed === undefined ? exit : new Error(failed, { cause: exit });
+  }
+
+  // Runs one command to its end and gives what answer reads from that end. An
+  // end that answer does not take throws the error that the CLI printed, or
+  // else how the process ended.
+  async run<T>(
+    args: readonly string[],
+    answer: z.ZodType<T>,
+    signal: AbortSignal,
+  ): Promise<T> {
+    const { name, command } = this.#command(args);
+    const ended = await command.run({ signal });
+    const answered = await answer.safeParseAsync(ended);
+    if (answered.success) return answered.data;
+    if (ended.exitCode === 0)
+      throw new Error(`${name} printed an answer that this app cannot read.`, {
+        cause: answered.error,
+      });
+    const exit = new ExitError(name, ended);
+    const failed = await failure.safeParseAsync(ended);
+    throw failed.success ? new Error(failed.data.error, { cause: exit }) : exit;
+  }
+
+  #command(args: readonly string[]): {
+    readonly name: string;
+    readonly command: Command;
+  } {
+    const [file, ...leading] = this.#argv;
+    const name = ['context-compiler', ...args].join(' ');
+    return {
+      name,
+      command: new Command(file, [...leading, ...args, '--json'], {
+        name,
+        env: this.#env,
+        clock: globalThis,
+      }),
+    };
   }
 }

@@ -494,23 +494,24 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       .connectors.map(({ title }) => title);
     await withApp(t, copy, async ({ pid, page }) => {
       // Act
-      await page.getByRole('listitem').first().waitFor();
-      const listed = await page.getByRole('listitem').allTextContents();
+      const connectors = page.locator('a[href^="/connectors/"]');
+      await connectors.filter({ hasText: titles.at(-1) }).waitFor();
+      const links = await connectors.allTextContents();
       const onScreen = await windowsOnScreen(pid);
       process.kill(pid, 'SIGTERM');
       const end = await launchdEnd(pid, t.signal);
 
       // Assert
-      assert.equal(page.url(), 'cc-host://app/index.html');
+      assert.equal(page.url(), 'cc-host://app/');
       assert.ok(titles.length > 0);
-      assert.equal(listed.length, titles.length);
+      assert.equal(links.length, titles.length);
       const missing = titles.filter(
-        (title) => !listed.some((text) => text.startsWith(title)),
+        (title) => !links.some((text) => text.includes(title)),
       );
       assert.deepEqual(
         missing,
         [],
-        `${missing.join(', ')} not in ${JSON.stringify(listed)}`,
+        `${missing.join(', ')} not in ${JSON.stringify(links)}`,
       );
       assert.equal(onScreen, 0);
       // The app raised the signal again itself after its drain.
@@ -537,7 +538,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       // Assert
       assert.match(
         log ?? '',
-        /\[error\] The status feed ended: ExitError: context-compiler status --watch ended \(exit code 1\): [\s\S]*EEXIST/,
+        /\[error\] The status feed ended: Error: EEXIST: file already exists/,
       );
     });
   });

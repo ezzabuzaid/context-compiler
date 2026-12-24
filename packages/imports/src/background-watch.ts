@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { resolve } from 'node:path';
 
-import type { Clock } from '@zukhruf/async';
+import type { WallClock } from '@zukhruf/async';
 import {
   type AbsolutePath,
   Launchd,
@@ -10,7 +10,10 @@ import {
 } from '@zukhruf/launchd';
 import type { Client } from '@zukhruf/tcc';
 
+import { Settings } from '@workspace/settings';
+
 import type { Installation, Job } from './installation.ts';
+import type { BackgroundSync } from './lines/background-sync.ts';
 
 // What sync watch reads from its environment. launchd passes on none of the
 // starting shell's, so the job gets these as the start saw them: the home
@@ -24,6 +27,7 @@ const inherited = ['HOME', 'XDG_CONFIG_HOME'];
 // another's. macOS charges what the job reads to the program it runs, not to
 // a terminal, so that program needs the access the terminal app had.
 export class BackgroundWatch {
+  readonly #root: AbsolutePath;
   readonly #label: string;
   // Where the job's own errors go; its passes show in status.
   readonly log: AbsolutePath;
@@ -32,19 +36,20 @@ export class BackgroundWatch {
   // Whether this process is the job, which has nobody at the screen.
   readonly runsHere: boolean;
   readonly #job: Job;
-  readonly #clock: Clock;
+  readonly #clock: WallClock;
   readonly #env: NodeJS.ProcessEnv;
 
   // env: the whole environment of this process.
   constructor(
     directory: string,
     installation: Installation,
-    clock: Clock,
+    clock: WallClock,
     env: NodeJS.ProcessEnv,
   ) {
     const root = resolve(directory);
     if (!isAbsolutePath(root))
       throw new Error(`${root} is not an absolute path.`);
+    this.#root = root;
     this.#label = `com.ezzabuzaid.context-compiler.sync-watch.${hash('sha256', root).slice(0, 16)}`;
     // launchd names the job it starts in XPC_SERVICE_NAME.
     this.runsHere = env.XPC_SERVICE_NAME === this.#label;
@@ -55,32 +60,61 @@ export class BackgroundWatch {
     this.#env = env;
   }
 
+  // The job runs in this process: records so in the settings, until disposed.
+  // A record that cannot be written, as on a full disk, is a warning, and the
+  // job goes on.
+  began(): Disposable {
+    const settings = new Settings(this.#root);
+    try {
+      settings.watchRuns.started(process.pid, new Date(this.#clock.Date.now()));
+    } catch (error) {
+      process.emitWarning('The start of the watch could not be recorded', {
+        type: 'WatchRunWarning',
+        code: 'CONTEXT_COMPILER_WATCH_RUN',
+        detail: Error.isError(error) ? error.message : String(error),
+      });
+    }
+    return settings;
+  }
+
+  // How the job is; null: not known. launchd tells no time of it, and does not
+  // tell a run that a signal ended from one that never ended, so it is not
+  // told yet.
+  async state(_signal: AbortSignal): Promise<BackgroundSync | null> {
+    return null;
+  }
+
   // Runs the job now and at each login, in place of a changed one started
   // before; an unchanged job that launchd runs stays as it is.
-  async start(): Promise<void> {
-    await this.#agents().install({
-      Label: this.#label,
-      ...this.#job,
-      EnvironmentVariables: Object.fromEntries(
-        inherited.flatMap((name) => {
-          const value = this.#env[name];
-          return value === undefined ? [] : [[name, value]];
-        }),
-      ),
-      KeepAlive: true,
-      // macOS gives a job 5 s to end, and then kills it. A stop records each
-      // pass in flight as cancelled, which took up to 7 s with Mail and
-      // Calendar; a killed one stays recorded as running.
-      ExitTimeOut: 30,
-      StandardErrorPath: this.log,
-    });
+  async start(signal: AbortSignal): Promise<void> {
+    await this.#agents().install(
+      {
+        Label: this.#label,
+        ...this.#job,
+        EnvironmentVariables: Object.fromEntries(
+          inherited.flatMap((name) => {
+            const value = this.#env[name];
+            return value === undefined ? [] : [[name, value]];
+          }),
+        ),
+        KeepAlive: true,
+        // macOS gives a job 5 s to end, and then kills it. A stop records each
+        // pass in flight as cancelled, which took up to 7 s with Mail and
+        // Calendar; a killed one stays recorded as running.
+        ExitTimeOut: 30,
+        StandardErrorPath: this.log,
+      },
+      { signal },
+    );
   }
 
   // Ends the job's process and runs it again, as after a change of the
   // access its node has.
-  async restart(): Promise<void> {
+  async restart(signal: AbortSignal): Promise<void> {
     try {
-      await this.#agents().service(this.#label).kickstart({ kill: true });
+      await this.#agents()
+        .service(this.#label)
+        .kickstart({ kill: true, signal });
     } catch (error) {
       if (error instanceof ServiceNotFoundError)
         throw new Error(
@@ -92,8 +126,8 @@ export class BackgroundWatch {
   }
 
   // Ends the job and removes it, so nothing runs it at login.
-  async stop(): Promise<void> {
-    await this.#agents().service(this.#label).uninstall();
+  async stop(signal: AbortSignal): Promise<void> {
+    await this.#agents().service(this.#label).uninstall({ signal });
   }
 
   // This user's agents, looked up only by the commands that change the job.

@@ -4,29 +4,38 @@ import type { Clock } from '@zukhruf/async';
 import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Notifications } from '@zukhruf/sqlite-notify';
 
-// Which connectors' status to read again: their settings changed, or a pass of
-// one started or ended. It never says what the status is now, so a hint that
-// comes twice, or late, tells nothing false.
+import { isStrings } from './strings.ts';
+
+// What to read again. It never says what it is now, so a hint that comes
+// twice, or late, tells nothing false.
 export type Hint =
+  // The settings of these connectors changed.
   | { readonly kind: 'settings'; readonly connectors: readonly string[] }
-  | { readonly kind: 'pass'; readonly connector: string };
+  // A pass of the connector started or ended, or, progress, it does something
+  // else now.
+  | { readonly kind: 'pass' | 'progress'; readonly connector: string }
+  // The background watch, what the connectors need set up, or the
+  // notifications of problems changed.
+  | { readonly kind: 'background' | 'setup' | 'alerts' };
 
 const channel = 'connector_status';
 
 function isHint(value: unknown): value is Hint {
   if (typeof value !== 'object' || value === null || !('kind' in value))
     return false;
-  if (value.kind === 'settings')
-    return (
-      'connectors' in value &&
-      Array.isArray(value.connectors) &&
-      value.connectors.every((name) => typeof name === 'string')
-    );
-  return (
-    value.kind === 'pass' &&
-    'connector' in value &&
-    typeof value.connector === 'string'
-  );
+  switch (value.kind) {
+    case 'settings':
+      return 'connectors' in value && isStrings(value.connectors);
+    case 'pass':
+    case 'progress':
+      return 'connector' in value && typeof value.connector === 'string';
+    case 'background':
+    case 'setup':
+    case 'alerts':
+      return true;
+    default:
+      return false;
+  }
 }
 
 function parseHint(payload: string): Hint {

@@ -1,4 +1,6 @@
+export type { NotifyLimit, Problem } from './alerts.ts';
 export type { Hint, Hints } from './hints.ts';
+export type { PassPhases } from './progress.ts';
 export {
   ConnectorRemovedError,
   type SavedSelections,

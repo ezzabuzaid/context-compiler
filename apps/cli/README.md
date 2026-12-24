@@ -15,20 +15,28 @@ The installed app writes its errors and the warnings and errors of its page to `
 
 `npx nx run cli:verify-app` builds the app and checks a copy of it in a temporary folder outside the repository. It checks the Developer ID signature, the hardened runtime and the entitlements of each Mach-O file, that the CLI has the app's designated requirement, the keys of Info.plist, the Electron fuses, and that the archive holds only the desktop build, whose main process imports only `electron` and Node.js. Then LaunchServices starts the copy hidden (`open -j`) with a temporary home, so no window shows and the focus stays where it is, and the test checks that the window lists the same connectors as the CLI in the bundle, that no window of the app is on screen, that the app ends by SIGTERM after its drain, and that the end of the status feed and the page's errors are in the app's log. macOS keeps an app's defaults by its bundle identifier in your real home, so the copy writes the keys of AppKit and Chromium to `~/Library/Preferences/com.ezzabuzaid.context-compiler.plist`, as the installed app does. It needs the team's Developer ID in the login keychain, so it is not part of `test`: its file, `app/app.verify.spec.ts`, does not end in `.test.ts`, which the `test` target selects.
 
-| Command                               | What it does                                                                        |
-| ------------------------------------- | ----------------------------------------------------------------------------------- |
-| `setup`                               | Turns connectors on. Flags narrow each one to accounts, collections or dates.       |
-| `enable <connector...>`               | Turns connectors on with the selection each one had, or with everything.            |
-| `disable <connector...>`              | Stops the import of connectors. Their data and their selections stay.               |
-| `options <connector>`                 | Lists the account and collection IDs for the narrowing flags.                       |
-| `sync`                                | Loads each enabled connector one time. Ctrl-C stops it, and the next sync resumes.  |
-| `sync watch`                          | Loads again each time the store of an app changes, until you stop it.               |
-| `sync watch start`, `restart`, `stop` | Runs `sync watch` in the background as a launchd job of your user.                  |
-| `status`                              | Shows each connector, whether it is enabled, its selection, and its last sync.      |
-| `status --watch`                      | The same, and then each connector whose status changes, until you stop it.          |
-| `approve <folder>`                    | In the app only: approves your connector in a folder of `Connectors`, as it is now. |
+| Command                               | What it does                                                                                         |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `setup`                               | Turns connectors on. Flags narrow each one to accounts, collections or dates.                        |
+| `enable <connector...>`               | Turns connectors on with the selection each one had, or with everything.                             |
+| `disable <connector...>`              | Stops the import of connectors. Their data and their selections stay.                                |
+| `options <connector>`                 | Lists the account and collection IDs for the narrowing flags.                                        |
+| `sync`                                | Loads each enabled connector one time. Ctrl-C stops it, and the next sync resumes.                   |
+| `sync watch`                          | Loads again each time the store of an app changes, until you stop it.                                |
+| `sync watch start`, `restart`, `stop` | Runs `sync watch` in the background as a launchd job of your user.                                   |
+| `status`                              | Shows each connector, whether it is enabled, its selection, and its last sync.                       |
+| `status --watch`                      | The same, and then each connector whose status changes, until you stop it.                           |
+| `speech-model <id>`, `off`            | Transcribes audio with a speech model that is on this Mac, or stops that.                            |
+| `google sign-in`                      | Signs in to Google in the browser. `--client <file>` first saves the OAuth client.                   |
+| `notify after <limit>`                | Saves how long a problem lasts before you hear of it: `1h`, `6h`, `1d` or `never`.                   |
+| `notify snooze <kind> <name>`         | Saves that you hear nothing for a day of a `connector` that fails or a `permission` that is missing. |
+| `approve <folder>`                    | In the app only: approves your connector in a folder of `Connectors`, as it is now.                  |
 
 `--json` prints JSON and never prompts. `--help` gives the flags of each command.
+
+A command that fails exits with 1 and writes the reason to stderr. With `--json`, the last line of stdout is then `{"error":"…"}`. Two commands also exit with 1 when they do not fail as a whole, and then print their usual lines: `sync` when a connector did not load completely, and `status` when it cannot reach the warehouse.
+
+`notify` saves what you chose, and looks for no problem itself.
 
 The first Ctrl-C, SIGTERM or SIGHUP stops the work of a command and its cleanup runs; then the process dies by that signal, so `sync && next` does not run `next`. A second one ends the process at once. While `sync` or `sync watch` shows its progress in a terminal, the progress reads the keys itself, so a typed Ctrl-C ends the process at once, also by SIGINT.
 
@@ -50,21 +58,39 @@ Each command changes only the connectors that you name. The other connectors sta
 
 `status --json` prints one object: `type` is `snapshot`, `warehouse` is `reachable`, and `connectors` has each connector. A connector gives its saved selection, on or off: `selection` in words, and `scope` and `includeAttachments` as data. The three fields are `null` for a connector that was never set up.
 
-Each connector, on or off, also has `group`, which says what the connector reads: `apple` (an Apple app), `macos` (macOS itself), `apps` (another app on this Mac), `web` (a website), or `own` (a connector that you added, or one that is not loaded).
+Each connector also has `group`, which says what the connector reads: `apple` (an Apple app), `macos` (macOS itself), `apps` (another app on this Mac), `web` (a website), or `own` (a connector that you added, or one that is not loaded). `excludes` lists what the connector declares that it leaves out.
 
-A connector that is off has `kept`, which says whether the warehouse still holds rows of its streams: `{ "kind": "data" }`, or `{ "kind": "nothing" }` when nothing loaded or `setup` cleared them. `kept` does not count `marts.<connector>_attachment_text`: that view keeps the text of the files that `setup` cleared.
+`kind` is `on` or `off`. A connector that is off has `kept`, which says whether the warehouse still holds rows of its streams: `{ "kind": "data" }`, or `{ "kind": "nothing" }` when nothing loaded or `setup` cleared them. `kept` does not count `marts.<connector>_attachment_text`: that view keeps the text of the files that `setup` cleared.
 
-When `status` cannot reach the warehouse, or the warehouse does not answer within 30 seconds, it exits with 1 and writes the reason to stderr. `warehouse` is then `unreachable`, `error` is the reason, and each connector has only what the settings know: its name, its title, its `group`, its selection and `enabled`. It has no `kept`.
+A connector that is on has `state`, which says how its newest pass ended:
 
-`status --watch --json` prints one JSON object on each line. The first line is the object of `status --json`. Each later line is one of these:
+| `state.kind` | Meaning                                                   | Other fields                                      |
+| ------------ | --------------------------------------------------------- | ------------------------------------------------- |
+| `waiting`    | It did not load completely yet, and nothing failed.       |                                                   |
+| `synced`     | It loaded completely.                                     | `loaded`                                          |
+| `partial`    | Some of its streams, or one of its sources, did not load. | `loaded`, `failingSince`, `cause`                 |
+| `failed`     | None of its streams loaded, or it could not start.        | `loaded`, `failingSince`, `cause`                 |
+| `syncing`    | A pass runs now.                                          | `before`, one of the states above, and `progress` |
+
+- `loaded` has `lastSuccessAt`, when its last complete pass ended, and `currency`, which says how current the data is by its `kind`, such as `{ "kind": "as-of", "at": … }`. It is `null` while no pass loaded everything. For a connector whose streams no pass recorded yet, `at` is the start of its last complete pass, which can be later than the last write of its app, until its next pass.
+- `failingSince` is the start of the first pass that failed after the last good one. For a connector that could not start, it is the time of the first such failure. For one that `sync` or `sync watch` could not load, for example because its folder is gone, it is the time when they first missed it. Nothing imports such a connector, so each `status` shows this failure until its next import starts. For one that only this `status` does not load, it is the time when a `status` first missed it. When another installation of the CLI, such as a checkout, loads that connector, this second time starts again. Both times start again when you turn the connector off and on.
+- `cause.kind` says why. `streams` has `of`, the number of streams, and `failed`, the name and the error of each stream that failed. `connection` (a source failed with no stream to name), `every-stream` and `not-connected` (it could not start, or its folder is gone) have `error`. A cause that the CLI knows more of has its own `kind`, such as `no-access` with the `permission` that is missing; one that it knows no more of is `every-stream`.
+
+When `status` cannot reach the warehouse, or the warehouse does not answer within 30 seconds, it exits with 1 and writes the reason to stderr. `warehouse` is then `unreachable`, `error` is the reason, and each connector has only what the settings know: its name, its title, its `group`, its `excludes`, its selection and its `kind`. It has no `state` and no `kept`.
+
+`status --watch --json` prints one JSON object on each line. The first line whose `type` is `snapshot` is the object of `status --json`. Each other line is one of these:
 
 - `{ "type": "connector", "status": … }`: the whole new status of one connector.
 - `{ "type": "warehouse", "state": "unreachable", "error": … }`: the warehouse cannot be reached. The last status of each connector can be old.
-- A new `snapshot`, which replaces everything before it. It comes when the warehouse can be reached again, and when a selection changes while it cannot.
+- A new `snapshot`, which replaces the connectors of every line before it. It comes when the warehouse can be reached again, and when a selection changes while it cannot.
+- `background-sync`, `permissions`, `voice-notes`, `google`, `instagram` or `alerts`: the whole new state of that part. A part that the CLI cannot read prints no line, so a missing line means that its state is not known.
+- `{ "type": "bookmark", "read": … }`: the lines before it have all that `status --watch` read again. It also comes when nothing changed or when a part could not be read, so you can stop waiting for a change. `read.kind` is `settings` (with `connectors`), `pass` or `progress` (with `connector`), `background`, `setup`, `alerts`, or `everything`: after the first read, and when a change may have been missed.
 
-A line comes when a command changes the settings, or when a pass starts or ends in any process of this Mac. The processes tell each other through `settings.sqlite`, so nothing asks the warehouse while nothing changes. A pass whose process was killed shows `running` until the next change of its connector. `status --watch` ends by the signal that stops it, and with 0 when the reader of its output is gone. A new one starts with a new snapshot. When you turn on a connector whose folder you added while `status --watch` or `sync watch` runs, each of them loads it then.
+The first `snapshot` can come after a line of such a part, or after a `bookmark`, since no part waits for another.
 
-`status` ignores a pass that was stopped, for example by a restart, a sleep or Ctrl-C. The connector and each stream show their newest pass that was not stopped, and `never` when there is none. When a connector fails to connect, or its folder is gone, `state` is `failed`, and `lastSuccessAt`, `currentAsOf` and `streams` still show what loaded before.
+A line comes when a command changes the settings, or when a pass starts or ends in any process of this Mac. The processes tell each other through `settings.sqlite`, so nothing asks the warehouse while nothing changes. A pass whose process was killed shows `syncing` until the next change of its connector. `status --watch` ends by the signal that stops it, and with 0 when the reader of its output is gone. A new one starts with a new snapshot. When you turn on a connector whose folder you added while `status --watch` or `sync watch` runs, each of them loads it then.
+
+`status` ignores a pass that was stopped, for example by a restart, a sleep or Ctrl-C. The connector shows its newest pass that was not stopped, and `waiting` when there is none. When a connector fails to connect, or its folder is gone, its state is `failed`, and `loaded` still shows what loaded before.
 
 ## Where the data goes
 
@@ -78,7 +104,7 @@ Every import loads into the one Postgres warehouse on devbox: one view for each 
 - `sync watch` loads only while the Mac is fully awake. In a dark wake (Power Nap), the Mac sleeps again within seconds, so the watch starts no pass there. When the Mac leaves its full wake or goes to sleep, the watch stops its passes. At the next full wake, each connector loads again from where it stopped.
 - macOS gives a launchd job's access to the program the job runs, not to the terminal. Started from the app, the job runs Context Compiler.app, so add the app to Full Disk Access; started from a checkout, it runs `node`. `sync watch start` names the program. Then run `sync watch restart`. The app holds two programs: its executable, the Electron app, and the CLI at `Contents/MacOS/context-compiler`, which the job runs. The CLI's JavaScript is embedded in its signed single executable, and the CLI is signed with the app's identifier and team, so the one grant covers both programs, reaches no other program and stays after a rebuild.
 - The app loads a connector of your own from `~/Library/Application Support/Context Compiler/Connectors/<folder>` only after `approve <folder>`. macOS asks you to authenticate. Its code runs with the app's Full Disk Access, so the app runs a module only when it matches your approval, and a changed or new module needs a new approval.
-- Calendar downloads attachments from Google Drive and Gmail. For that, save a Google OAuth client of the type Desktop app as `~/.config/context-compiler/client_secret.json`. The first Calendar sync opens a browser for consent. Google lets the refresh tokens of a client whose consent screen is in 'Testing' expire after 7 days, so publish the consent screen 'In production' ([OAuth 2.0 token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)).
-- `--transcription-model <id>` turns on audio transcription with a speech model that is on this Mac. The id is the store of the model and its id in that store, such as `'Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf:Q8_0'`; an id that is not installed is refused with the ids that are. `off` turns it off. The text of audio goes into the `marts.<connector>_attachment_text` view, such as `whatsapp_attachment_text`.
+- Calendar downloads attachments from Google Drive and Gmail. For that, download a Google OAuth client of the type Desktop app and run `google sign-in --client <file>`, which saves it as `~/.config/context-compiler/client_secret.json` and opens a browser for consent. Without a sign-in, the first Calendar sync in a terminal opens the browser. Google lets the refresh tokens of a client whose consent screen is in 'Testing' expire after 7 days, so publish the consent screen 'In production' ([OAuth 2.0 token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)).
+- `speech-model <id>` turns on audio transcription with a speech model that is on this Mac. The id is the store of the model and its id in that store, such as `'Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf@11a54d6:Q8_0'`; an id that is not installed is refused with the ids that are. `speech-model off` turns it off. The text of audio goes into the `marts.<connector>_attachment_text` view, such as `whatsapp_attachment_text`.
 
 The [root README](../../README.md#permissions) lists the access that each connector needs.

@@ -41,26 +41,29 @@ npx nx run cli:start --output-style=static -- <command>
 
 ## Commands
 
-| Command                         | What it does                                                               |
-| ------------------------------- | -------------------------------------------------------------------------- |
-| `status`                        | Every connector, enabled or not, with its scope, pass state and freshness. |
-| `status --watch`                | The same, then each connector whose status changes, until stopped.         |
-| `options <connector>`           | The account and collection IDs that `setup` can narrow to.                 |
-| `setup`                         | Turn connectors on and narrow them; prompts unless `--connector` is given. |
-| `enable <connector...>`         | Turn connectors on with the selection each one had, or with everything.    |
-| `disable <connector...>`        | Stop importing connectors; their rows, selections and checkpoints stay.    |
-| `sync`                          | Run one pass of each enabled connector, or of the `--connector` ones.      |
-| `sync watch`                    | The same, again on each change the apps report, until stopped.             |
-| `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.        |
-| `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.  |
+| Command                         | What it does                                                                |
+| ------------------------------- | --------------------------------------------------------------------------- |
+| `status`                        | Every connector, enabled or not, with its scope, pass state and freshness.  |
+| `status --watch`                | The same, then each connector whose status changes, until stopped.          |
+| `options <connector>`           | The account and collection IDs that `setup` can narrow to.                  |
+| `setup`                         | Turn connectors on and narrow them; prompts unless `--connector` is given.  |
+| `enable <connector...>`         | Turn connectors on with the selection each one had, or with everything.     |
+| `disable <connector...>`        | Stop importing connectors; their rows, selections and checkpoints stay.     |
+| `sync`                          | Run one pass of each enabled connector, or of the `--connector` ones.       |
+| `sync watch`                    | The same, again on each change the apps report, until stopped.              |
+| `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.         |
+| `speech-model <id>`, `off`      | Transcribe audio with a speech model on this Mac, or stop.                  |
+| `google sign-in`                | Sign in to Google in the browser; `--client <file>` saves the client first. |
+| `notify after`, `notify snooze` | Save when the user hears of a problem that lasts.                           |
+| `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.   |
 
-Every command takes `--json`, which prints JSON and never prompts. Two options belong to the program, not to a command, and must come before the command name: `--directory <path>` picks another store, and `--transcription-model <id|off>` sets the speech model used for audio, by its id, such as `Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf:Q8_0`; a missing id is refused with the installed ids. After the command name they fail as unknown options.
+Every command takes `--json`, which prints JSON and never prompts; one that fails then prints `{"error":"…"}` as its last line and exits 1. `--directory <path>` picks another store. It belongs to the program, not to a command, so it must come before the command name; after it, it fails as an unknown option. `speech-model` takes the id of a model, such as `Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf@11a54d6:Q8_0`; a missing id is refused with the installed ids. `google sign-in` opens the user's browser, so run it only when they ask.
 
 ## Set up a connector
 
 Do this in order; each step answers what the next one needs.
 
-**1. Learn the names.** `status --json` lists every connector the CLI knows, with `enabled` saying which are imported and `scope` what each is narrowed to: `accounts`, `activity`, `arc`, `books`, `calendar`, `call-history`, `chrome`, `clock`, `contacts`, `dia`, `edge`, `instagram`, `mail`, `messages`, `notes`, `notification-center`, `opensooq`, `reminders`, `safari`, `slack`, `teams`, `wallet`, `whatsapp`.
+**1. Learn the names.** `status --json` lists every connector the CLI knows, with `kind` (`on` or `off`) saying which are imported and `scope` what each is narrowed to: `accounts`, `activity`, `arc`, `books`, `calendar`, `call-history`, `chrome`, `clock`, `contacts`, `dia`, `edge`, `instagram`, `mail`, `messages`, `notes`, `notification-center`, `opensooq`, `reminders`, `safari`, `slack`, `teams`, `wallet`, `whatsapp`.
 
 **2. Learn what it can be narrowed to.** `options <connector> --json` returns groups of choices, each with the flag that sets it (`--account` or `--collection`) and the IDs. Listing them opens the app on some connectors, so this is where macOS usually asks for access first.
 
@@ -117,27 +120,34 @@ A watch follows the selections: a connector that `enable` or `setup` turns on st
 
 ## Read status
 
-`status --json` returns `{ type: "snapshot", warehouse: "reachable", connectors }`, with one object per connector in `connectors`, enabled ones first. The fields that matter:
+`status --json` returns `{ type: "snapshot", warehouse: "reachable", connectors }`, with one object per connector in `connectors`, those that are on first. The fields that matter:
 
 | Field                | Meaning                                                                                  |
 | -------------------- | ---------------------------------------------------------------------------------------- |
-| `enabled`            | Whether it is imported.                                                                  |
+| `kind`               | `on` when it is imported, or `off`.                                                      |
 | `group`              | What it reads: `apple`, `macos`, `apps`, `web`, or `own` for one the user added.         |
+| `excludes`           | What it declares that it leaves out; say so when an answer depends on it.                |
 | `selection`          | The saved selection in words, on or off; null when it was never set up.                  |
 | `scope`              | The same as data: `accountIds`, `collectionIds`, `startAt`, `endAt`; `{}` is everything. |
 | `includeAttachments` | Whether it imports attachment files; null when it was never set up.                      |
-| `state`              | `never`, `running`, `succeeded`, `partial` or `failed`; null when it is off.             |
-| `lastSuccessAt`      | When its last pass loaded; null when it is off.                                          |
+| `state`              | Only when it is on: how its newest pass ended, below.                                    |
 | `kept`               | Only when it is off: whether the warehouse still holds its rows.                         |
-| `currentAsOf`        | When what it loaded last matched the app's store: the freshness to quote.                |
-| `error`              | The failure and its remedy, or null when the connector is fine.                          |
-| `streams`            | Each stream's state and freshness, for when only some of them failed.                    |
+
+`state` of a connector that is on, by its `kind`:
+
+- `waiting`: it did not load completely yet, and nothing failed.
+- `synced`: its newest pass loaded.
+- `partial`: some of its streams, or one of its sources, did not load.
+- `failed`: none of its streams loaded, or it could not start.
+- `syncing`: a live process runs a pass now. `before` is one of the states above: how the pass before it ended.
+
+`synced`, `partial` and `failed` have `loaded`: `lastSuccessAt`, when the last complete pass ended, and `currency.at`, when what it loaded last matched the app's store, which is the freshness to quote. `loaded` is null while no pass loaded everything. `partial` and `failed` have `failingSince` and `cause`, whose `kind` says why and whose `error`, or the `error` of each stream in `cause.failed`, has the failure and its remedy. A `kind` with no `error` says it all, such as `no-access` with its `permission`.
 
 `kept` is `{ kind: "data" }` when the views of its streams have rows, and `{ kind: "nothing" }` when they have none, because nothing loaded or a `setup` cleared them. It does not count `<connector>_attachment_text`, which keeps the text of cleared files, so query that view before you say that nothing is stored.
 
-`status` exits 0 even when a connector failed, so treat `error` and `state` as the answer, not the exit status. It exits 1 when it cannot reach the warehouse: `warehouse` is then `unreachable`, `error` says why, and each connector has only its settings (`enabled`, `selection`, `scope`, `includeAttachments`) and its `group`. A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `never` when there is none. `running` means a live process runs the pass now; the pass of a killed sync reads `failed`. A failed connector keeps `lastSuccessAt`, `currentAsOf` and `streams`, so its older rows are still usable: quote `currentAsOf`.
+`status` exits 0 even when a connector failed, so treat `state` as the answer, not the exit status. It exits 1 when it cannot reach the warehouse: `warehouse` is then `unreachable`, `error` says why, and each connector has only its settings (`kind`, `selection`, `scope`, `includeAttachments`), its `group` and its `excludes`. A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `waiting` when there is none. The pass of a killed sync reads `failed`. A failed connector keeps `loaded`, so its older rows are still usable: quote `loaded.currency.at`.
 
-To wait for a pass, read `status --watch --json` instead of running `status` again and again. It prints that object on one line, then a line for each change: `{ type: "connector", status }` with the whole new status of one connector, `{ type: "warehouse", state: "unreachable", error }`, or a new snapshot that replaces everything before it. It runs until it is stopped.
+To wait for a pass, read `status --watch --json` instead of running `status` again and again. It prints one JSON object on each line. The first line whose `type` is `snapshot` is that object; a line of another part or a bookmark can come before it. Then it prints a line for each change: `{ type: "connector", status }` with the whole new status of one connector, `{ type: "warehouse", state: "unreachable", error }`, or a new snapshot that replaces the connectors before it. The lines of another `type` each have the whole state of a part beside the connectors: `background-sync`, `permissions`, `voice-notes`, `google`, `instagram` or `alerts`. A line `{ type: "bookmark", read }` says that the lines before it have all that was read again, also when nothing changed. `read.kind` says what: `settings` with `connectors`, `pass` or `progress` with `connector`, `background`, `setup`, `alerts` or `everything`. A pass gives one at its start and one at its end, for each source of its connector, so read the connector's state to know that it ended. A part that the CLI cannot read prints no line, so say that its state is not known, and never that nothing is wrong. It runs until it is stopped.
 
 ## Where everything lives
 
@@ -147,7 +157,7 @@ The local store defaults to `~/Library/Application Support/Context Compiler/Impo
 
 ```text
 Imports/
-  settings.sqlite                 each connector's selection, on or off
+  settings.sqlite                 each connector's selection, on or off, and the other choices of the user
   settings.sqlite.listeners/      a file for each process that waits for a change
   sync-watch.log                  the background job's errors and its stop timeline
   <connector>/<16 hex>/           the locks of one import, folded from its scope
@@ -160,12 +170,12 @@ The 16 hex digits are the first characters of the SHA-256 of the scope, so the f
 - Turn a connector on again with `enable`, never with a bare `setup --connector <name>`: no narrowing flag means everything, so it clears a narrowed connector and loads it again. Read `scope` in `status --json` before you run `setup` on a connector that has one.
 - To stop an import, use `disable`. It deletes nothing.
 - A `setup` that changes a scope clears that connector's rows, so the next sync starts from nothing. Tell the user before doing it, and expect the next pass to be long: widening a date range is the common case.
-- Prefer `sync` for a one-off question, and neither when a watch already keeps the data current: check `currentAsOf` before syncing.
+- Prefer `sync` for a one-off question, and neither when a watch already keeps the data current: check `loaded.currency.at` before syncing.
 - Everything here can be rebuilt by syncing again, so a broken import has one fix: sync it, or set it up again. Do not repair its files by hand.
 - Reply with what changed for the user, not with the raw lines: which connectors are now imported, how fresh each one is, and what the user must do about any failure.
 
 ## Done when
 
 - The selections in `status` are the ones the user asked for, and nothing they wanted is missing from them.
-- Every connector the question depends on has a `currentAsOf` that can be stated, or a failure whose remedy was passed on.
+- Every connector the question depends on has a `loaded.currency.at` that can be stated, or a failure whose remedy was passed on.
 - Anything left unsynced, unwatched or narrowed is named as such, in terms the user can act on.

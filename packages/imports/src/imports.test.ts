@@ -480,15 +480,8 @@ test('status gives the saved scope as data for a connector that is on, one that 
   await using cli = await openImports({ notes, tasks }, t.signal);
   const { imports, root } = cli;
   const scope = { accountIds: ['work'] };
-  const idle = {
-    completedAt: null,
-    lastSuccessAt: null,
-    currentAsOf: null,
-    error: null,
-    streams: [],
-  };
-  const group = 'own';
-  const kept = { kind: 'nothing' };
+  const own = { group: 'own', excludes: [] };
+  const off = { kind: 'off', kept: { kind: 'nothing' } };
   const neverSetUp = await readStatus(imports);
   {
     using settings = new Settings(root);
@@ -510,50 +503,40 @@ test('status gives the saved scope as data for a connector that is on, one that 
   assert.deepEqual(neverSetUp[0], {
     connector: 'notes',
     title: 'notes',
-    group,
-    kept,
-    enabled: false,
+    ...own,
+    ...off,
     selection: null,
     scope: null,
     includeAttachments: null,
-    state: null,
-    ...idle,
   });
   assert.deepEqual(statuses, [
     {
       connector: 'notes',
       title: 'notes',
-      group,
-      enabled: true,
+      ...own,
+      kind: 'on',
       selection: '1 account',
       scope,
       includeAttachments: false,
-      state: 'never',
-      ...idle,
+      state: { kind: 'waiting' },
     },
     {
       connector: 'gone',
       title: 'gone',
-      group,
-      kept,
-      enabled: false,
+      ...own,
+      ...off,
       selection: 'its saved selection',
       scope: {},
       includeAttachments: true,
-      state: null,
-      ...idle,
     },
     {
       connector: 'tasks',
       title: 'tasks',
-      group,
-      kept,
-      enabled: false,
+      ...own,
+      ...off,
       selection: '1 account',
       scope,
       includeAttachments: true,
-      state: null,
-      ...idle,
     },
   ]);
 });
@@ -677,15 +660,13 @@ test('a sync or a watch of a connector that is off is refused, and so is a name 
   });
 });
 
-// What status says of the notes connector's passes.
-async function notesStatus(imports: Imports) {
-  const notes = (await readStatus(imports)).find(
-    ({ connector }) => connector === 'notes',
+// What status says of the passes of a connector that is on.
+async function syncState(imports: Imports, name = 'notes') {
+  const found = (await readStatus(imports)).find(
+    ({ connector }) => connector === name,
   );
-  assert.ok(notes);
-  const { state, completedAt, lastSuccessAt, currentAsOf, error, streams } =
-    notes;
-  return { state, completedAt, lastSuccessAt, currentAsOf, error, streams };
+  assert.strictEqual(found?.kind, 'on');
+  return found.state;
 }
 
 // Starts a sync that reads app until during ended, and then stops it, as
@@ -757,37 +738,29 @@ async function record(
       SELECT unnest(copied.streams) UNION SELECT unnest(excluded.streams))`;
 }
 
-test('status after a stopped pass is that of the pass before it, for the connector and each stream', async (t) => {
+test('status after a stopped pass is that of the pass before it', async (t) => {
   const notes = new App({ home: ['groceries'] });
   const tasks = new App({ home: ['call'] });
   await using cli = await openImports({ notes, tasks }, t.signal);
   const { imports, url } = cli;
   await imports.select([everything('notes')], t.signal);
   await imports.sync(undefined, new Quiet(), t.signal);
-  const succeeded = await notesStatus(imports);
+  const succeeded = await syncState(imports);
 
   await syncStopped(imports, notes);
   await syncStopped(imports, notes);
-  const stopped = await notesStatus(imports);
+  const stopped = await syncState(imports);
 
   assert.deepEqual(await storedPasses(url), [
     'succeeded',
     'cancelled',
     'cancelled',
   ]);
-  assert.equal(succeeded.state, 'succeeded');
-  assert.notEqual(succeeded.completedAt, null);
-  assert.deepEqual(
-    succeeded.streams.map(({ stream, state }) => ({ stream, state })),
-    [
-      { stream: 'accounts', state: 'succeeded' },
-      { stream: 'notes', state: 'succeeded' },
-    ],
-  );
+  assert.equal(succeeded.kind, 'synced');
   assert.deepEqual(stopped, succeeded);
 });
 
-test('status after a failed pass and a stopped one is failed, with the error and the times of the failed one', async (t) => {
+test('status after a failed pass and a stopped one is failed, with the error and the time of the failed one', async (t) => {
   const notes = new App({ home: ['groceries'] });
   const tasks = new App({ home: ['call'] });
   await using cli = await openImports({ notes, tasks }, t.signal);
@@ -795,43 +768,34 @@ test('status after a failed pass and a stopped one is failed, with the error and
   await imports.select([everything('notes')], t.signal);
   notes.broken = ['accounts', 'notes'];
   const loaded = await imports.sync(undefined, new Quiet(), t.signal);
-  const failed = await notesStatus(imports);
+  const failed = await syncState(imports);
   notes.broken = [];
 
   await syncStopped(imports, notes);
-  const stopped = await notesStatus(imports);
+  const stopped = await syncState(imports);
 
   assert.deepEqual(await storedPasses(url), ['failed', 'cancelled']);
   assert.equal(loaded, false);
-  assert.equal(failed.state, 'failed');
-  assert.match(String(failed.error), /notes is unreadable/);
+  assert.strictEqual(failed.kind, 'failed');
+  assert.strictEqual(failed.cause.kind, 'every-stream');
+  assert.match(failed.cause.error, /notes is unreadable/);
   assert.deepEqual(stopped, failed);
 });
 
-test('status of a connector whose passes were all stopped is never, and so is each of its streams', async (t) => {
+test('status of a connector whose passes were all stopped is waiting', async (t) => {
   const notes = new App({ home: ['groceries'] });
   const tasks = new App({ home: ['call'] });
   await using cli = await openImports({ notes, tasks }, t.signal);
   const { imports, url } = cli;
   await imports.select([everything('notes')], t.signal);
-  const none = { lastSuccessAt: null, currentAsOf: null };
 
   await syncStopped(imports, notes);
 
   assert.deepEqual(await storedPasses(url), ['cancelled']);
-  assert.deepEqual(await notesStatus(imports), {
-    state: 'never',
-    completedAt: null,
-    ...none,
-    error: null,
-    streams: [
-      { stream: 'accounts', state: 'never', ...none },
-      { stream: 'notes', state: 'never', ...none },
-    ],
-  });
+  assert.deepEqual(await syncState(imports), { kind: 'waiting' });
 });
 
-test('status counts what a stopped pass did to a stream before the stop: a load moves its last success, a failure shows', async (t) => {
+test('status counts what a stopped pass did to a stream before the stop: a failure shows, with when it began, and a load does not change when everything loaded', async (t) => {
   const notes = new App({ home: [] });
   const tasks = new App({ home: [] });
   await using cli = await openImports({ notes, tasks }, t.signal);
@@ -841,46 +805,32 @@ test('status counts what a stopped pass did to a stream before the stop: a load 
   const stopped = { ...both, notes: 'cancelled' };
   await record(url, 'notes:notes', 1, 'succeeded', both);
   await record(url, 'notes:notes', 2, 'cancelled', stopped);
-  const loaded = await notesStatus(imports);
+  const synced = await syncState(imports);
   await record(url, 'notes:notes', 3, 'cancelled', {
     ...stopped,
     accounts: 'failed',
   });
 
-  const failed = await notesStatus(imports);
+  const failed = await syncState(imports);
 
-  const times = {
-    completedAt: january(1, 1),
+  const loaded = {
     lastSuccessAt: january(1, 1),
-    currentAsOf: january(1),
+    currency: { kind: 'as-of', at: january(1) },
   };
-  const accounts = {
-    stream: 'accounts',
-    state: 'succeeded',
-    lastSuccessAt: january(2, 1),
-    currentAsOf: january(2),
-  };
-  const first = {
-    stream: 'notes',
-    state: 'succeeded',
-    lastSuccessAt: january(1, 1),
-    currentAsOf: january(1),
-  };
-  assert.deepEqual(loaded, {
-    state: 'succeeded',
-    ...times,
-    error: null,
-    streams: [accounts, first],
-  });
+  assert.deepEqual(synced, { kind: 'synced', loaded });
   assert.deepEqual(failed, {
-    state: 'partial',
-    ...times,
-    error: 'accounts: accounts is unreadable',
-    streams: [{ ...accounts, state: 'failed' }, first],
+    kind: 'partial',
+    loaded,
+    failingSince: january(3),
+    cause: {
+      kind: 'streams',
+      of: 2,
+      failed: [{ stream: 'accounts', error: 'accounts is unreadable' }],
+    },
   });
 });
 
-test('status takes the newest pass that was not stopped of each connection of a connector, and has no last success while one of them never loaded', async (t) => {
+test('status takes the newest pass that was not stopped of each connection of a connector, and waits for its first load while one of them never loaded', async (t) => {
   const notes = new App({ home: [] });
   const tasks = new App({ home: [] });
   await using cli = await openImports({ notes, tasks }, t.signal);
@@ -889,30 +839,35 @@ test('status takes the newest pass that was not stopped of each connection of a 
   await record(url, 'notes:first', 1, 'failed');
   await record(url, 'notes:first', 2, 'cancelled');
   await record(url, 'notes:second', 3, 'succeeded');
-  const oneStopped = await notesStatus(imports);
+  const oneStopped = await syncState(imports);
   await record(url, 'notes:first', 4, 'succeeded');
   await record(url, 'notes:third', 5, 'cancelled');
 
-  const oneNeverLoaded = await notesStatus(imports);
+  const oneNeverLoaded = await syncState(imports);
 
-  assert.equal(oneStopped.state, 'partial');
-  assert.equal(oneStopped.completedAt, january(3, 1));
-  assert.equal(oneNeverLoaded.state, 'succeeded');
-  assert.equal(oneNeverLoaded.completedAt, january(4, 1));
-  assert.equal(oneNeverLoaded.lastSuccessAt, null);
-  assert.equal(oneNeverLoaded.currentAsOf, null);
+  assert.deepEqual(oneStopped, {
+    kind: 'partial',
+    loaded: null,
+    failingSince: january(1),
+    cause: {
+      kind: 'streams',
+      of: 2,
+      failed: [{ stream: 'notes', error: 'notes is unreadable' }],
+    },
+  });
+  assert.deepEqual(oneNeverLoaded, { kind: 'waiting' });
 });
 
-test('status of a pass whose session ended is failed at once, also when a newer pass was stopped, and of a pass that lives is running', async (t) => {
+test('status of a pass whose session ended is failed at once, also when a newer pass was stopped, and of a pass that lives is syncing', async (t) => {
   const notes = new App({ home: ['groceries'] });
   const tasks = new App({ home: ['call'] });
   await using cli = await openImports({ notes, tasks }, t.signal);
   const { imports, url } = cli;
   await imports.select([everything('notes')], t.signal);
-  const seen: Awaited<ReturnType<typeof notesStatus>>[] = [];
+  const seen: Awaited<ReturnType<typeof syncState>>[] = [];
   const stored: unknown[][] = [];
   const look = async () => {
-    seen.push(await notesStatus(imports));
+    seen.push(await syncState(imports));
     stored.push(await storedPasses(url));
   };
 
@@ -938,12 +893,13 @@ test('status of a pass whose session ended is failed at once, also when a newer 
     ['running', 'cancelled'],
   ]);
   assert.deepEqual(
-    seen.map(({ state }) => state),
-    ['running', 'failed', 'failed', 'running'],
+    seen.map(({ kind }) => kind),
+    ['syncing', 'failed', 'failed', 'syncing'],
   );
   const [, ended, underStopped] = seen;
-  assert.match(String(ended?.error), /session running this pass ended/);
-  assert.notEqual(ended?.completedAt, null);
+  assert.strictEqual(ended?.kind, 'failed');
+  assert.strictEqual(ended.cause.kind, 'every-stream');
+  assert.match(ended.cause.error, /session running this pass ended/);
   assert.deepEqual(underStopped, ended);
 });
 
@@ -955,7 +911,7 @@ test('status of a connector that cannot connect, or whose folder is gone, is fai
   await imports.select([everything('notes')], t.signal);
   await imports.sync(undefined, new Quiet(), t.signal);
   await record(url, 'gone:gone', 1, 'succeeded');
-  const { state, ...loaded } = await notesStatus(imports);
+  const synced = await syncState(imports);
   {
     using settings = new Settings(root);
     settings.select([everything('notes'), everything('gone')], {
@@ -964,31 +920,21 @@ test('status of a connector that cannot connect, or whose folder is gone, is fai
     settings.saveConnectionFailure(everything('notes'), 'access was denied');
   }
 
-  const refused = await notesStatus(imports);
-  const gone = (await readStatus(imports)).find(
-    ({ connector }) => connector === 'gone',
-  );
+  const refused = await syncState(imports);
+  const gone = await syncState(imports, 'gone');
 
-  assert.equal(state, 'succeeded');
-  assert.notEqual(loaded.lastSuccessAt, null);
-  assert.notEqual(refused.completedAt, null);
-  assert.deepEqual(refused, {
-    ...loaded,
-    state: 'failed',
-    completedAt: refused.completedAt,
+  assert.strictEqual(synced.kind, 'synced');
+  assert.strictEqual(refused.kind, 'failed');
+  assert.deepEqual(refused.loaded, synced.loaded);
+  assert.deepEqual(refused.cause, {
+    kind: 'not-connected',
     error: 'access was denied',
   });
-  assert.equal(gone?.state, 'failed');
-  assert.match(String(gone.error), /gone/);
-  assert.equal(gone.completedAt, null);
-  assert.equal(gone.lastSuccessAt, january(1, 1));
-  assert.equal(gone.currentAsOf, january(1));
-  assert.deepEqual(gone.streams, [
-    {
-      stream: 'notes',
-      state: 'succeeded',
-      lastSuccessAt: january(1, 1),
-      currentAsOf: january(1),
-    },
-  ]);
+  assert.strictEqual(gone.kind, 'failed');
+  assert.strictEqual(gone.cause.kind, 'not-connected');
+  assert.match(gone.cause.error, /gone/);
+  assert.deepEqual(gone.loaded, {
+    lastSuccessAt: january(1, 1),
+    currency: { kind: 'as-of', at: january(1) },
+  });
 });

@@ -14,8 +14,7 @@
   "include": [
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
-    "src/desktop-api.ts",
-    "src/status.ts"
+    "src/contract/**/*.ts"
   ],
   "exclude": ["src/**/*.test.ts"]
 }

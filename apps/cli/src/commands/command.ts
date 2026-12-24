@@ -1,10 +1,10 @@
-import { isatty } from 'node:tty';
 import { inspect } from 'node:util';
 
 import type { Command as Declaration } from 'commander';
 
 import type { Imports } from '@workspace/imports';
 
+import { isInteractive } from '../interactive.ts';
 import { SyncReport } from '../sync-report.ts';
 import { json } from '../table.ts';
 
@@ -16,9 +16,9 @@ export type Output = {
 };
 
 // The skeleton every command shares. A subclass declares its arguments and
-// options and runs; this decides once whether a person is at the terminal,
-// shows the output for that audience, and reports a failure as commander
-// reports its own, with exit status 1.
+// options and runs; this shows the output for a person at the terminal or for
+// a script, and reports a failure as commander reports its own, with exit
+// status 1.
 export abstract class Command {
   abstract readonly name: string;
   abstract readonly summary: string;
@@ -66,10 +66,7 @@ export abstract class Command {
       .option('--json', 'print JSON and never prompt');
     this.configure(declaration);
     declaration.action(async () => {
-      const interactive =
-        declaration.opts().json !== true &&
-        isatty(process.stdin.fd) &&
-        isatty(process.stdout.fd);
+      const interactive = isInteractive();
       try {
         const output = await this.run(declaration, interactive);
         if (output !== undefined)

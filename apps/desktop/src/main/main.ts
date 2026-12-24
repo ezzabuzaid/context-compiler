@@ -9,14 +9,21 @@ import { logFile } from './profile.ts';
 // LaunchServices starts the installed app with stderr on /dev/null, so its
 // errors go to a file: 1 MB, and one older file. The log writes nothing to the
 // terminal, which gets each error once without it: a failed handler from
-// Electron, the page's from Vite, and the start's and the status feed's from
-// the code that logs them. electron-log/node, because electron-log/main opens
-// IPC channels of its own.
+// Electron, the page's from Vite, and the start's, the status feed's and a
+// command's from the code that logs them. electron-log/node, because
+// electron-log/main opens IPC channels of its own.
 log.transports.file.resolvePathFn = () => logFile;
 // The log needs a name for the app, and finds none for an unpackaged app that
 // LaunchServices starts.
 log.transports.file.setAppName(app.getName());
 log.transports.console.level = false;
+// The log writes only the stack of an error, which has no cause.
+log.hooks.push((message) => ({
+  ...message,
+  data: message.data.map((part: unknown) =>
+    Error.isError(part) ? inspect(part, { depth: Infinity }) : part,
+  ),
+}));
 // A listener replaces Electron's report of a crash before the Shutdown of
 // app.ts, so development, whose terminal shows it, has none.
 if (app.isPackaged) log.errorHandler.startCatching({ showDialog: false });

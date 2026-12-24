@@ -260,7 +260,26 @@ describe('the desktop app', { concurrency: true }, () => {
         process: 'undefined',
         require: 'undefined',
         ipcRenderer: 'undefined',
-        bridge: ['onStatus', 'retryStatus'],
+        bridge: [
+          'chooseGoogleClient',
+          'chooseSpeechModel',
+          'disable',
+          'enable',
+          'notifyAfter',
+          'onFeed',
+          'onOpen',
+          'openApp',
+          'openBackgroundLog',
+          'openPermissionSettings',
+          'openSite',
+          'restartBackgroundSync',
+          'retryFeed',
+          'signInToGoogle',
+          'startBackgroundSync',
+          'stopBackgroundSync',
+          'sync',
+          'syncAll',
+        ],
         isSecureContext: true,
       });
       const policy = response?.headers()['content-security-policy'] ?? '';
@@ -270,7 +289,7 @@ describe('the desktop app', { concurrency: true }, () => {
       assert.equal(injected, undefined);
       assert.equal(evaluated, 'blocked');
       assert.equal(popup, true);
-      assert.equal(page.url(), 'cc-host://app/index.html');
+      assert.equal(page.url(), 'cc-host://app/');
       assert.equal(windows, 1);
       assert.deepEqual(permission, { checked: 'denied', requested: 'denied' });
       assert.match(outside, /ERR_BLOCKED_BY_CLIENT/);
@@ -304,8 +323,8 @@ describe('the desktop app', { concurrency: true }, () => {
     });
     await withApp(t, home.path, async ({ page, main, pid, launchAgain }) => {
       // Act
-      await page.getByRole('listitem').filter({ hasText: 'Photos' }).waitFor();
-      const titles = await page.getByRole('listitem').allTextContents();
+      await page.getByRole('link').filter({ hasText: 'Photos' }).waitFor();
+      const links = await page.getByRole('link').allTextContents();
       const launched = {
         front: await frontPid(t.signal),
         onScreen: await windowsOnScreen(pid, t.signal),
@@ -338,8 +357,8 @@ describe('the desktop app', { concurrency: true }, () => {
       });
 
       // Assert
-      assert.ok(titles.some((title) => title.startsWith('Photos')));
-      assert.ok(titles.some((title) => title.startsWith('Accounts')));
+      assert.ok(links.some((text) => text.includes('Photos')));
+      assert.ok(links.some((text) => text.includes('Accounts')));
       assert.notEqual(launched.front, pid);
       assert.equal(launched.onScreen, 0);
       assert.deepEqual(launched.window, { windows: 1, focused: false });
@@ -380,7 +399,7 @@ describe('the desktop app', { concurrency: true }, () => {
 
       // Act
       const call = await page.evaluate(() =>
-        window.desktop.retryStatus().then(
+        window.desktop.retryFeed().then(
           () => 'resolved',
           (error: unknown) => String(error),
         ),
@@ -392,8 +411,8 @@ describe('the desktop app', { concurrency: true }, () => {
       );
 
       // Assert
-      assert.match(call, /status:retry refused a call from null\./);
-      assert.match(log, /status:retry refused a call from null\./);
+      assert.match(call, /retryFeed refused a call from null\./);
+      assert.match(log, /retryFeed refused a call from null\./);
       assert.equal(onScreen, 0);
     });
   });
@@ -473,7 +492,7 @@ await new Promise(() => setInterval(() => {}, 60_000));
       await appears('stopping');
       const late = await page
         .evaluate(() =>
-          window.desktop.retryStatus().then(
+          window.desktop.retryFeed().then(
             () => 'resolved',
             (error: unknown) => String(error),
           ),

@@ -8,6 +8,6 @@ export class SyncWatchRestartCommand extends Command {
   protected configure(): void {}
 
   protected async run(): Promise<undefined> {
-    await this.imports.restartWatch();
+    await this.imports.restartWatch(this.signal);
   }
 }

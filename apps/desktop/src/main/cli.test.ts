@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
+import { ExitError } from '@zukhruf/process';
 
 import { Settings, openSettingsDatabase } from '@workspace/settings';
 
@@ -43,22 +44,21 @@ test('status parses what the real CLI prints for selected connectors: one it loa
 
   // Act
   await using lines = cli.watchStatus(t.signal);
-  const { value: first } = await lines.next();
+  // The CLI prints each part of the status as soon as it has read it.
+  let line = await lines.next();
+  while (line.value.type !== 'snapshot') line = await lines.next();
 
   // Assert
-  assert.equal(first.type, 'snapshot');
-  assert.equal(first.warehouse, 'reachable');
-  const { connectors } = first;
+  assert.equal(line.value.warehouse, 'reachable');
+  const { connectors } = line.value;
   const accounts = connectors.find(({ connector }) => connector === 'accounts');
-  assert.ok(accounts?.enabled);
+  assert.equal(accounts?.kind, 'on');
   assert.equal(accounts.title, 'Accounts');
-  assert.notEqual(accounts.selection, '');
   const gone = connectors.find(({ connector }) => connector === 'gone');
-  assert.ok(gone?.enabled);
-  assert.equal(gone.state, 'failed');
-  assert.equal(gone.selection, 'its saved selection');
-  assert.match(gone.error ?? '', /No connector named gone is loaded/);
-  assert.deepEqual(gone.streams, []);
+  assert.equal(gone?.kind, 'on');
+  assert.equal(gone.state.kind, 'failed');
+  assert.equal(gone.state.cause.kind, 'not-connected');
+  assert.match(gone.state.cause.error, /No connector named gone is loaded/);
 });
 
 test('a CLI that exits with a failure rejects with its stderr', async (t) => {
@@ -75,9 +75,12 @@ test('a CLI that exits with a failure rejects with its stderr', async (t) => {
   const status = cli.watchStatus(t.signal).next();
 
   // Assert
-  await assert.rejects(status, {
-    name: 'ExitError',
-    end: { exitCode: 1 },
-    stderr: /EEXIST/,
+  await assert.rejects(status, (error) => {
+    assert.ok(Error.isError(error));
+    assert.match(error.message, /EEXIST/);
+    assert.ok(error.cause instanceof ExitError);
+    assert.deepEqual(error.cause.end, { exitCode: 1 });
+    assert.match(error.cause.stderr, /EEXIST/);
+    return true;
   });
 });

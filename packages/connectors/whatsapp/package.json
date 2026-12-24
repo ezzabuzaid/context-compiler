@@ -10,7 +10,8 @@
   "contextCompiler": {
     "name": "whatsapp",
     "title": "WhatsApp",
-    "group": "apps"
+    "group": "apps",
+    "voiceNotes": true
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

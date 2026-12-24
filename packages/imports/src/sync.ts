@@ -23,6 +23,8 @@ import {
 } from '@workspace/connector/connector';
 import type { Settings } from '@workspace/settings';
 
+import { keepCause } from './pass-causes.ts';
+
 // How one pass of one connector ended, as sync reports it.
 export type PassSummary = {
   readonly connector: string;
@@ -112,19 +114,22 @@ abstract class ObservedPasses implements Disposable {
     if (running.getStore() !== this) return;
     if (message instanceof PassStarted) {
       this.#started.set(message.connection.name, this.clock.performance.now());
-      this.#settings.passChanged(this.connector.name);
+      this.#passChanged();
     }
     if (message instanceof CopyProgress)
       this.report.progress(this.connector, message);
     if (message instanceof PassFinished) {
+      for (const { failures } of message.outcomes)
+        for (const { error } of failures)
+          keepCause(this.#settings, this.connector, error);
       this.ended(message.connection.name, { outcomes: message.outcomes });
-      this.#settings.passChanged(this.connector.name);
+      this.#passChanged();
     }
-    if (message instanceof PassUnrecorded)
-      this.#settings.passChanged(this.connector.name);
+    if (message instanceof PassUnrecorded) this.#passChanged();
     if (message instanceof PassFailed) {
+      keepCause(this.#settings, this.connector, message.error);
       this.ended(message.connection.name, { error: message.error });
-      this.#settings.passChanged(this.connector.name);
+      this.#passChanged();
     }
     if (message instanceof CopyCleared)
       this.report.cleared(this.connector, message);
@@ -141,6 +146,10 @@ abstract class ObservedPasses implements Disposable {
     this.report = report;
     this.clock = clock;
     for (const channel of channels) channel.subscribe(this.#hear);
+  }
+
+  #passChanged(): void {
+    this.#settings.tell({ kind: 'pass', connector: this.connector.name });
   }
 
   run<T>(load: () => Promise<T>): Promise<T> {

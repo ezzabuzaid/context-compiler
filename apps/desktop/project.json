@@ -43,15 +43,20 @@
           "ELECTRON_RENDERER_URL": "http://localhost:5737",
           "CONTEXT_COMPILER_CLI": "[\"node\",\"../cli/dist/main.js\"]"
         }
-      },
-      "configurations": {
-        "hidden": {
-          "command": "set -o pipefail; printf all-good > /tmp/context-compiler-hidden-state; ELECTRON_APP=\"$PWD/../../node_modules/electron/dist/Electron.app\" CONTEXT_COMPILER_CLI=\"[\\\"node\\\",\\\"$PWD/states/cli.ts\\\",\\\"--state-file\\\",\\\"/tmp/context-compiler-hidden-state\\\"]\" scripts/hidden-electron.sh \"$PWD\" --user-data-dir=/tmp/context-compiler-hidden --remote-debugging-port=5738 2>&1 | tee -ai dev.log"
-        }
+      }
+    },
+    "hidden": {
+      "dependsOn": ["dev"],
+      "command": "scripts/hidden-app.sh '{args.name}'",
+      "options": {
+        "cwd": "apps/desktop"
       }
     },
     "state": {
-      "command": "node apps/desktop/e2e/show-state.ts /tmp/context-compiler-hidden-state http://127.0.0.1:5738"
+      "command": "node apps/desktop/e2e/show-state.ts '{args.app}' '{args.name}'"
+    },
+    "own": {
+      "command": "node apps/desktop/scripts/own.ts '{args.files}'"
     },
     "e2e": {
       "dependsOn": ["build"],

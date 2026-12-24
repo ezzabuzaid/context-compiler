@@ -32,6 +32,8 @@ export class Parsing implements AsyncDisposable {
   readonly #installation: Installation;
   readonly #clock: WallClock;
   readonly #env: NodeJS.ProcessEnv;
+  // The speech models on this Mac. Only a list of them searches for them.
+  readonly models: SpeechModels;
   #state: Idle | Started = new Idle();
 
   // env: the whole environment of the helpers.
@@ -45,6 +47,12 @@ export class Parsing implements AsyncDisposable {
     this.#installation = installation;
     this.#clock = clock;
     this.#env = env;
+    this.models = new SpeechModels({
+      hub: join(homedir(), '.cache/huggingface/hub'),
+      home: homedir(),
+      clock,
+      env,
+    });
   }
 
   get parser(): DocumentParser {
@@ -64,6 +72,7 @@ export class Parsing implements AsyncDisposable {
     if (this.#state instanceof Started) return this.#state.transcription;
     const started = new Started(
       this.#directory,
+      this.models,
       this.#installation,
       this.#clock,
       this.#env,
@@ -94,6 +103,7 @@ class Started implements AsyncDisposable {
 
   constructor(
     directory: string,
+    models: SpeechModels,
     installation: Installation,
     clock: WallClock,
     env: NodeJS.ProcessEnv,
@@ -124,12 +134,7 @@ class Started implements AsyncDisposable {
     this.#ocr = new Pool({ kind: visionKind, store, clock });
     this.transcription = new Transcription(
       directory,
-      new SpeechModels({
-        hub: join(homedir(), '.cache/huggingface/hub'),
-        home: homedir(),
-        clock,
-        env,
-      }),
+      models,
       this.#ocr,
       installation.helper('transcribe-local'),
       store,

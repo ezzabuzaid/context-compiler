@@ -10,7 +10,7 @@ export class SyncWatchStartCommand extends Command {
   protected configure(): void {}
 
   protected async run(): Promise<Output> {
-    const watch = await this.imports.startWatch();
+    const watch = await this.imports.startWatch(this.signal);
     const { grantee, log } = watch;
     return {
       data: { grantee: grantee.path, log },

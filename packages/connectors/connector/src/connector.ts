@@ -82,12 +82,23 @@ export type ConnectorHost = {
 // or a website. own is the user's own connector, whatever it reads.
 export type ConnectorGroup = 'apple' | 'macos' | 'apps' | 'web' | 'own';
 
-// The connector's name, title and group, as its manifest gives them, and the
-// folder the manifest was read from.
+// What macOS asks the user for before a program may read an app's store.
+export type Permission =
+  'full-disk-access' | 'contacts' | 'calendars' | 'reminders';
+
+// The connector as its manifest gives it, and the folder the manifest was read
+// from.
 export type ConnectorIdentity = {
   readonly name: string;
   readonly title: string;
   readonly group: ConnectorGroup;
+  // What the connector leaves out, each in a person's words; none by default.
+  readonly excludes?: readonly string[];
+  // The permissions it cannot read without; none by default.
+  readonly permissions?: readonly Permission[];
+  // Whether people send each other voice notes in what it reads, whose words a
+  // speech model gives; not by default.
+  readonly voiceNotes?: boolean;
   readonly folder: string;
 };
 
@@ -138,6 +149,9 @@ export abstract class Connector {
   readonly name: string;
   readonly title: string;
   readonly group: ConnectorGroup;
+  readonly excludes: readonly string[];
+  readonly permissions: readonly Permission[];
+  readonly voiceNotes: boolean;
   // Where the connector keeps its presets, beside its manifest; it may not
   // exist.
   readonly presetsFolder: string;
@@ -174,6 +188,9 @@ export abstract class Connector {
     this.name = identity.name;
     this.title = identity.title;
     this.group = identity.group;
+    this.excludes = identity.excludes ?? [];
+    this.permissions = identity.permissions ?? [];
+    this.voiceNotes = identity.voiceNotes ?? false;
     this.presetsFolder = join(identity.folder, 'presets');
   }
 

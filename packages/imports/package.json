@@ -12,7 +12,10 @@
   "dependencies": {
     "@eltjs/elt": "*",
     "@eltjs/elt-postgresql": "*",
+    "@eltjs/sdk-apple-eventkit": "0.0.1",
+    "@eltjs/sdk-macos-app-database": "0.0.1",
     "@eltjs/sdk-macos-speech-models": "0.0.1",
+    "@eltjs/sdk-web-crawler": "*",
     "@eltjs/source-apple-macos": "0.0.1",
     "@workspace/connector": "0.0.1",
     "@workspace/connector-manifest": "0.0.1",

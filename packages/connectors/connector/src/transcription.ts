@@ -91,7 +91,7 @@ export class Transcription implements AsyncDisposable {
   // identity and text agree. A model not installed on this Mac reads no
   // audio, as when transcription is off.
   #reload(): void {
-    const chosen = this.#settings.transcription();
+    const chosen = this.#settings.transcription.model();
     const choice = this.#choice;
     // After a failed search, the next read searches again, and refresh
     // reports the failure.
@@ -172,7 +172,7 @@ export class Transcription implements AsyncDisposable {
         );
       await TranscriptionWorker.check(this.#helper, { env: this.#env });
     }
-    this.#settings.setTranscription(id);
+    this.#settings.transcription.choose(id);
     await this.refresh();
   }
 

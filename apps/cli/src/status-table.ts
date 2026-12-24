@@ -1,11 +1,19 @@
-import type { ConnectorStatus, Status } from '@workspace/imports';
+import {
+  type ConnectorStatus,
+  type Status,
+  streamFailures,
+} from '@workspace/imports';
 
 import { Table } from './table.ts';
 
 const relativeTime = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
 
-function ago(instant: string | null): string {
-  if (instant === null) return 'never';
+type Listed = Status['connectors'][number];
+type On = Extract<ConnectorStatus, { kind: 'on' }>;
+type Settled = Exclude<On['state'], { kind: 'syncing' }>;
+type Failing = Extract<Settled, { kind: 'partial' | 'failed' }>;
+
+function ago(instant: string): string {
   const seconds = Math.round((Date.parse(instant) - Date.now()) / 1000);
   for (const [unit, size] of [
     ['day', 86_400],
@@ -26,19 +34,63 @@ const headers = [
   'Scope',
 ];
 
-// The cells of a connector; one whose passes are not known has no sync cells.
-function cells(
-  connector: Status['connectors'][number],
-): readonly (string | null)[] {
-  const synced = 'state' in connector && connector.enabled;
+// How the newest pass of a connector ended, also while the next one runs.
+function settled(state: On['state']): Settled {
+  return state.kind === 'syncing' ? state.before : state;
+}
+
+// A connector that is off, or whose passes are not known, has no state.
+function syncCells(connector: Listed): readonly string[] {
+  if (!('state' in connector)) return ['—', '—', '—'];
+  const newest = settled(connector.state);
+  const loaded = newest.kind === 'waiting' ? null : newest.loaded;
+  if (loaded === null) return [connector.state.kind, 'never', 'never'];
+  const { lastSuccessAt, currency } = loaded;
+  return [
+    connector.state.kind,
+    ago(lastSuccessAt),
+    currency.kind === 'live' ? 'now' : ago(currency.at),
+  ];
+}
+
+function cells(connector: Listed): readonly (string | null)[] {
   return [
     connector.title,
-    connector.enabled ? 'enabled' : 'disabled',
-    synced ? connector.state : '—',
-    synced ? ago(connector.lastSuccessAt) : '—',
-    synced ? ago(connector.currentAsOf) : '—',
+    connector.kind,
+    ...syncCells(connector),
     connector.selection,
   ];
+}
+
+const permissions = {
+  'full-disk-access': 'Full Disk Access',
+  contacts: 'Contacts',
+  calendars: 'Calendars',
+  reminders: 'Reminders',
+} as const;
+
+function reason({ cause }: Failing): string {
+  switch (cause.kind) {
+    case 'no-access':
+      return `it has no access; turn on ${permissions[cause.permission]} for it in System Settings`;
+    case 'no-data':
+      return 'it has no data on this Mac';
+    case 'site-unreachable':
+      return `${cause.site} cannot be reached: ${cause.error}`;
+    case 'streams':
+      return streamFailures(cause.failed);
+    case 'every-stream':
+    case 'not-connected':
+    case 'connection':
+      return cause.error;
+  }
+}
+
+// The line that says why a connector does not load completely.
+function failure(connector: Listed): readonly string[] {
+  if (!('state' in connector)) return [];
+  const newest = settled(connector.state);
+  return 'cause' in newest ? [`${connector.title}: ${reason(newest)}`] : [];
 }
 
 // The status for a person at a terminal, and each connector that changes later
@@ -56,18 +108,11 @@ export class StatusTable {
     if (this.#connectors.length === 0) return 'No connectors are available.';
     return [
       this.#table.text(),
-      ...this.#connectors.flatMap((connector) =>
-        'error' in connector && connector.error !== null
-          ? [`\n${connector.title}: ${connector.error}`]
-          : [],
-      ),
+      ...this.#connectors.flatMap(failure).map((line) => `\n${line}`),
     ].join('\n');
   }
 
   changed(status: ConnectorStatus): string {
-    const row = this.#table.row(cells(status));
-    return status.error === null
-      ? row
-      : `${row}\n${status.title}: ${status.error}`;
+    return [this.#table.row(cells(status)), ...failure(status)].join('\n');
   }
 }

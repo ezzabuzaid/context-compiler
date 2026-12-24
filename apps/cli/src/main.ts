@@ -6,7 +6,7 @@ import { isSea } from 'node:sea';
 
 import { PowerHelper } from '@zukhruf/powerd';
 import { Shutdown } from '@zukhruf/shutdown';
-import { CommanderError, Command as Program } from 'commander';
+import { Command as Program } from 'commander';
 
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
@@ -25,11 +25,20 @@ import { CheckoutInstallation } from './checkout-installation.ts';
 import { ApproveCommand } from './commands/approve.ts';
 import { DisableCommand } from './commands/disable.ts';
 import { EnableCommand } from './commands/enable.ts';
+import { GoogleSignInCommand } from './commands/google-sign-in.ts';
+import { NotifyAfterCommand } from './commands/notify-after.ts';
 import { OptionsCommand } from './commands/options.ts';
 import { SetupCommand } from './commands/setup.ts';
+import { SnoozeCommand } from './commands/snooze.ts';
+import { SpeechModelCommand } from './commands/speech-model.ts';
 import { StatusCommand } from './commands/status.ts';
 import { SyncCommand } from './commands/sync.ts';
+import { GoogleFact } from './facts/google.ts';
+import { InstagramFact } from './facts/instagram.ts';
+import { PermissionsFact } from './facts/permissions.ts';
+import { VoiceNotesFact } from './facts/voice-notes.ts';
 import { HostWarehouse } from './host-warehouse.ts';
+import { reportFailure } from './report-failure.ts';
 import { TerminalHost } from './terminal-host.ts';
 
 if (process.platform !== 'darwin')
@@ -72,118 +81,124 @@ process.traceProcessWarnings = true;
 // RFC 8305 allows such an attempt 2 seconds at most.
 setDefaultAutoSelectFamilyAttemptTimeout(2_000);
 
-// Context Compiler.app embeds this CLI in a Node single executable; a
-// checkout runs it with node.
-const installation = isSea()
-  ? new AppInstallation()
-  : new CheckoutInstallation(import.meta.filename);
+try {
+  // Context Compiler.app embeds this CLI in a Node single executable; a
+  // checkout runs it with node.
+  const installation = isSea()
+    ? new AppInstallation()
+    : new CheckoutInstallation(import.meta.filename);
 
-// The user's own connectors import elt and Connector from this CLI's copies.
-provideHostModules((module) => installation.hostModule(module));
+  // The user's own connectors import elt and Connector from this CLI's copies.
+  provideHostModules((module) => installation.hostModule(module));
 
-const program = new Program('context-compiler')
-  .description('Import the apps on this Mac and keep them current.')
-  .option(
-    '--directory <path>',
-    'directory for settings and imports',
-    join(homedir(), 'Library/Application Support/Context Compiler/Imports'),
-  )
-  .option(
-    '--transcription-model <id>',
-    "id of a speech model installed on this Mac, such as 'Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf:Q8_0', or off",
-  )
-  .showHelpAfterError('(add --help for additional information)')
-  // Each command reads its own options, so sync watch --connector reaches
-  // watch rather than sync.
-  .enablePositionalOptions()
-  .passThroughOptions();
+  const program = new Program('context-compiler')
+    .description('Import the apps on this Mac and keep them current.')
+    .option(
+      '--directory <path>',
+      'directory for settings and imports',
+      join(homedir(), 'Library/Application Support/Context Compiler/Imports'),
+    )
+    .showHelpAfterError('(add --help for additional information)')
+    // Each command reads its own options, so sync watch --connector reaches
+    // watch rather than sync.
+    .enablePositionalOptions()
+    .passThroughOptions()
+    // Commander throws where it would call process.exit, here and in each command
+    // attached below, which copies the setting: a failed command and a usage
+    // error reject the parse, so the disposals of this block run before the
+    // process exits with commander's exit code (#9521).
+    .exitOverride();
 
-// Read the storage option before constructing the commands' shared imports.
-// Commander leaves the command and its arguments for the full parse below.
-const { operands, unknown } = program.parseOptions(process.argv.slice(2));
-const { directory, transcriptionModel } = program.opts<{
-  directory: string;
-  transcriptionModel?: string;
-}>();
-// The settings only check their tables; the CLI makes them at start
-// (#6879). The selection is the user's, so a changed declaration keeps the
-// rows.
-{
-  using database = openSettingsDatabase(directory);
-  Settings.declaration.apply(database, { rows: 'keep' });
+  // Read the storage option before constructing the commands' shared imports.
+  // Commander leaves the command and its arguments for the full parse below.
+  const { operands, unknown } = program.parseOptions(process.argv.slice(2));
+  const { directory } = program.opts<{ directory: string }>();
+  // The one database every import loads into, on devbox, which trusts this
+  // Mac's tailnet address for the role.
+  const warehouse = new HostWarehouse(
+    'postgres://context_compiler@devbox.tailf1764a.ts.net:5432/context_compiler',
+  );
+  await using parsing = new Parsing(
+    directory,
+    installation,
+    globalThis,
+    process.env,
+  );
+  const background = new BackgroundWatch(
+    directory,
+    installation,
+    globalThis,
+    process.env,
+  );
+  // The settings only check their tables; the CLI makes them (#6879). The
+  // selection is the user's, so a changed declaration keeps the rows.
+  const makeStore = () => {
+    using database = openSettingsDatabase(directory);
+    Settings.declaration.apply(database, { rows: 'keep' });
+  };
+  // The background watch makes them at once and records its run before the
+  // connectors load, so a load that fails leaves a record too. It records each
+  // start over the one before. For anyone else a command that runs makes them:
+  // help and a usage error leave the store as it is.
+  if (background.runsHere) makeStore();
+  else program.hook('preAction', makeStore);
+  using _run = background.runsHere ? background.began() : undefined;
+  const host = new TerminalHost(
+    directory,
+    () => parsing.parser,
+    warehouse.url,
+    installation.helper('eventkit-helper'),
+    background,
+  );
+  async function loadConnectors() {
+    const { connectors, broken } = await new Connectors(
+      builtInConnectors,
+      await installation.userFolders(),
+    ).load(host);
+    for (const { title, error } of broken)
+      process.stderr.write(`${title} could not be loaded: ${error}\n`);
+    return connectors;
+  }
+
+  const imports = new Imports(
+    await loadConnectors(),
+    loadConnectors,
+    directory,
+    warehouse,
+    parsing,
+    background,
+    new PowerHelper(installation.helper('power-events')),
+    globalThis,
+  );
+
+  for (const command of [
+    new SetupCommand(imports, shutdown.signal),
+    new EnableCommand(imports, shutdown.signal),
+    new DisableCommand(imports, shutdown.signal),
+    new OptionsCommand(imports, shutdown.signal),
+    new SyncCommand(imports, shutdown.signal),
+    new StatusCommand(imports, shutdown.signal, [
+      new PermissionsFact(imports),
+      new VoiceNotesFact(imports, parsing),
+      new GoogleFact(imports),
+      new InstagramFact(imports),
+    ]),
+    new SpeechModelCommand(imports, shutdown.signal, parsing),
+    // Only the app gates the user's connectors on an approval.
+    ...(installation instanceof AppInstallation
+      ? [new ApproveCommand(imports, shutdown.signal, installation.approvals)]
+      : []),
+  ])
+    command.attach(program);
+  new GoogleSignInCommand(imports, shutdown.signal, host).attach(
+    program.command('google').description("The user's Google account"),
+  );
+  const notify = program
+    .command('notify')
+    .description('When you hear of a problem');
+  new NotifyAfterCommand(imports, shutdown.signal).attach(notify);
+  new SnoozeCommand(imports, shutdown.signal).attach(notify);
+  await program.parseAsync([...operands, ...unknown], { from: 'user' });
+} catch (error) {
+  reportFailure(error);
 }
-// The one database every import loads into, on devbox, which trusts this
-// Mac's tailnet address for the role.
-const warehouse = new HostWarehouse(
-  'postgres://context_compiler@devbox.tailf1764a.ts.net:5432/context_compiler',
-);
-await using parsing = new Parsing(
-  directory,
-  installation,
-  globalThis,
-  process.env,
-);
-if (transcriptionModel !== undefined)
-  await parsing
-    .configure(transcriptionModel === 'off' ? null : transcriptionModel)
-    .catch((error: unknown) =>
-      program.error(Error.isError(error) ? error.message : String(error)),
-    );
-
-const background = new BackgroundWatch(
-  directory,
-  installation,
-  globalThis,
-  process.env,
-);
-const host = new TerminalHost(
-  () => parsing.parser,
-  warehouse.url,
-  installation.helper('eventkit-helper'),
-  background,
-);
-async function loadConnectors() {
-  const { connectors, broken } = await new Connectors(
-    builtInConnectors,
-    await installation.userFolders(),
-  ).load(host);
-  for (const { title, error } of broken)
-    process.stderr.write(`${title} could not be loaded: ${error}\n`);
-  return connectors;
-}
-
-const imports = new Imports(
-  await loadConnectors(),
-  loadConnectors,
-  directory,
-  warehouse,
-  parsing,
-  background,
-  new PowerHelper(installation.helper('power-events')),
-  globalThis,
-);
-
-// Commander throws where it would call process.exit, here and in each command
-// attached below, which copies the setting: a failed command and a usage
-// error reject the parse, so the disposals above run before the process
-// exits with commander's exit code (#9521).
-program.exitOverride();
-for (const command of [
-  new SetupCommand(imports, shutdown.signal),
-  new EnableCommand(imports, shutdown.signal),
-  new DisableCommand(imports, shutdown.signal),
-  new OptionsCommand(imports, shutdown.signal),
-  new SyncCommand(imports, shutdown.signal),
-  new StatusCommand(imports, shutdown.signal),
-  // Only the app gates the user's connectors on an approval.
-  ...(installation instanceof AppInstallation
-    ? [new ApproveCommand(imports, shutdown.signal, installation.approvals)]
-    : []),
-])
-  command.attach(program);
-await program
-  .parseAsync([...operands, ...unknown], { from: 'user' })
-  .catch((error: unknown) => {
-    if (!(error instanceof CommanderError)) throw error;
-    process.exitCode = error.exitCode;
-  });

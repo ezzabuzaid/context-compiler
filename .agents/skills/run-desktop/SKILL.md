@@ -7,13 +7,13 @@ description: Starts the real desktop app of Context Compiler with no window on s
 
 A test reads text; it does not see a page that is white on white.
 
-1. Run `npx nx run desktop:start:hidden` in the background. It starts the real app with no window on screen, and stopping it ends the app. It runs beside a `desktop:start` that the user has open, and shares its dev server. Its CLI is the stand-in `apps/desktop/states/cli.ts`, so it never reads or changes the user's connectors.
-2. Attach with `agent-browser --session <name> connect 5738`, then look with `snapshot` and `screenshot <path>`. The page reloads when you save a file of `src/renderer`. After a change in `src/main`, `src/preload` or `src/status.ts`, start the command again.
-3. Show a state with `npx nx run desktop:state --output-style=static --name=<state>`, and look at each state that your change touches. Without a name the command fails and lists the states. They are in `apps/desktop/states/states.ts`, each as what the CLI does; give a new look of the page a state there.
-4. Read `apps/desktop/dev.log`: the page's errors with their file and line, Vite's errors and the main process's stderr. It starts empty with each dev server. `The status feed ended: … (exit code 0)` is no error: `desktop:state` ends the stand-in to show the next state.
-5. Then run `npx nx run-many -t test e2e typecheck -p desktop --output-style=static`, and `npx nx run cli:verify-app` after a change to the packaging.
-
-Port 5738 is taken when another session looks at its own change: wait for it, and do not stop it.
+1. Start your own app: `npx nx run desktop:hidden --name=<your-name>`, in the background. It is the real app with no window on screen, and stopping it ends the app. It runs beside a `desktop:start` that the user has open and beside the apps of other sessions. Its CLI is the stand-in `apps/desktop/states/cli.ts`, so it never reads or changes the user's connectors. All of them share one dev server: when several sessions work, `npx nx run desktop:dev` runs already, so do not stop it. It is a copy of the last build, so run `npx nx run desktop:build` first when there is none.
+2. Attach with `agent-browser --session <your-name> connect $(head -1 /tmp/context-compiler-hidden/<your-name>/profile/DevToolsActivePort)`, then look with `snapshot` and `screenshot <path>`. The page reloads when you save a file of `src/renderer`.
+3. Show a state with `npx nx run desktop:state --output-style=static --app=<your-name> --name=<state>`, and look at each state that your change touches. Without a state the command fails and lists them. They are in `apps/desktop/states/<area>.ts`, each as what the CLI does and how to get there; give a new look of the page a state there.
+4. Read `/tmp/context-compiler-hidden/<your-name>/profile/logs/main.log`: the errors of your page with their file and line. `app.log` in the same folder has the main process's stderr. Vite's errors are in `apps/desktop/dev.log`, which every session shares, so read only the lines about your files; it starts empty with each dev server. `The status feed ended: … (exit code 0)` is no error: `desktop:state` ends the stand-in to show the next state.
+5. After a change in `src/main`, `src/preload` or `src/contract`, run `npx nx run desktop:build`, then start your app again. Only one session may build at a time.
+6. While other sessions change the app, check your files alone: `npx nx run desktop:own --output-style=static --files='<path or glob> <path or glob>'`. It runs prettier, eslint, tsc and knip, writes no file and fails only for a finding in those files.
+7. When no other session changes the app, run `npx nx run-many -t test e2e typecheck -p desktop --output-style=static`, and `npx nx run cli:verify-app` after a change to the packaging.
 
 ## Baselines
 

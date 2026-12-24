@@ -1,19 +1,28 @@
 import { ClockProvider } from '@zukhruf/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { RouterProvider } from 'react-router/dom';
 
-import { ConnectorsPage } from './connectors-page.tsx';
-import { store } from './status-store.ts';
+import type { Desktop } from '../contract/desktop.ts';
+import { store } from './feed-store.ts';
+import { router } from './router.tsx';
 import './styles.css';
+
+declare global {
+  interface Window {
+    // What the preload exposes.
+    desktop: Desktop;
+  }
+}
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('index.html has no #root.');
 // Once, outside React, for as long as the page lives.
-window.desktop.onStatus(store.take);
+window.desktop.onFeed(store.take);
 createRoot(root).render(
   <StrictMode>
     <ClockProvider clock={globalThis}>
-      <ConnectorsPage />
+      <RouterProvider router={router} />
     </ClockProvider>
   </StrictMode>,
 );

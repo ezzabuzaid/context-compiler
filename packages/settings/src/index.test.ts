@@ -437,23 +437,23 @@ test('the transcription choice persists independently of connector selections an
   install(directory.path);
   {
     using settings = new Settings(directory.path);
-    assert.equal(settings.transcription(), null);
+    assert.equal(settings.transcription.model(), null);
     settings.select(
       [{ connector: 'notes', scope: {}, includeAttachments: true }],
       options,
     );
-    settings.setTranscription('cohere-transcribe-arabic-07-2026-Q8_0.gguf');
+    settings.transcription.choose('cohere-transcribe-arabic-07-2026-Q8_0.gguf');
   }
   {
     using settings = new Settings(directory.path);
     assert.equal(
-      settings.transcription(),
+      settings.transcription.model(),
       'cohere-transcribe-arabic-07-2026-Q8_0.gguf',
     );
     assert.equal(settings.enabled()[0]?.connector, 'notes');
-    settings.setTranscription(null);
+    settings.transcription.choose(null);
   }
   using settings = new Settings(directory.path);
-  assert.equal(settings.transcription(), null);
+  assert.equal(settings.transcription.model(), null);
   assert.equal(settings.enabled()[0]?.connector, 'notes');
 });

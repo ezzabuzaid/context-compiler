@@ -2,23 +2,19 @@ import { dirname, join } from 'node:path';
 
 import { untilAborted } from '@zukhruf/async';
 import { Shutdown } from '@zukhruf/shutdown';
-import {
-  BrowserWindow,
-  Menu,
-  Tray,
-  app,
-  nativeImage,
-  protocol,
-  session,
-} from 'electron';
-import log from 'electron-log/node';
+import { app, protocol } from 'electron';
 import { z } from 'zod';
 
-import type { StatusChange } from '../desktop-api.ts';
+import type { Feed } from '../contract/feed.ts';
 import { Cli } from './cli.ts';
-import { hostOrigin, serveHost } from './host-protocol.ts';
+import { Commands } from './commands.ts';
+import { StatusFeed } from './feed.ts';
+import { serveHost } from './host-protocol.ts';
 import { Ipc } from './ipc.ts';
-import { StatusFeed } from './status-feed.ts';
+import { Notifications } from './notifications/notifications.ts';
+import { notifyLimit, permission } from './schemas/lines.ts';
+import { Tray } from './tray/tray.ts';
+import { MainWindow, pageOrigins, secure } from './window.ts';
 
 // Electron keeps only the last call, so this is the only one.
 protocol.registerSchemesAsPrivileged([
@@ -26,19 +22,6 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'cc-host',
     privileges: { standard: true, secure: true, supportFetchAPI: true },
   },
-]);
-
-// Read only in development: a packaged app never loads a page from a server. An
-// empty variable names no server.
-const { ELECTRON_RENDERER_URL: rendererUrl } = process.env;
-const devServer =
-  app.isPackaged || rendererUrl === '' ? undefined : rendererUrl;
-const devOrigin =
-  devServer === undefined ? undefined : new URL(devServer).origin;
-// The origins the page may load from and call main from.
-const pageOrigins: ReadonlySet<string> = new Set([
-  hostOrigin,
-  ...(devOrigin === undefined ? [] : [devOrigin]),
 ]);
 
 // The packaged CLI is the single executable beside the app's.
@@ -84,50 +67,41 @@ async function start(): Promise<void> {
   shutdown.signal.addEventListener('abort', () => app.quit(), { once: true });
   secure();
   serveHost(join(app.getAppPath(), 'dist/renderer'));
-  let window: BrowserWindow | undefined;
-  // One channel for the whole status and each change, because one channel
-  // keeps its order.
-  const push = (change: StatusChange) =>
-    window?.webContents.send('status', change);
-  const feed = new StatusFeed(cli, push);
-  const ipc = new Ipc(pageOrigins);
-  ipc.handle('status:follow', async () => push(feed.status));
-  ipc.handle('status:retry', async () => feed.retry());
-
   // An accessory app, as LSUIElement makes the installed one: no Dock icon,
   // and a launch leaves the focus with the app the user is in.
   app.setActivationPolicy('accessory');
-  const open = () => openWindow(() => (window = undefined));
-  // Only a request of the user brings the window forward: the tray's Open
-  // Window, a second launch or a reopen.
-  const bringForward = () => {
-    window ??= open();
-    if (window.isMinimized()) window.restore();
-    window.show();
-    app.focus({ steal: true });
-  };
-  const tray = new Tray(nativeImage.createEmpty());
-  tray.setTitle('CC');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Open Window', click: bringForward },
-      { label: 'Quit', click: () => app.quit() },
-    ]),
-  );
 
-  // The feed and the calls in flight stop their CLI processes before the app
+  const quit = new AbortController();
+  const feed = new StatusFeed(cli);
+  const commands = new Commands(cli, feed, quit.signal);
+  // macOS tells nobody that the user gave a permission. It is given in System
+  // Settings, so the feed reads again when the user comes back from there. Once
+  // the app quits, a new process would outlive the drain.
+  const window = new MainWindow(() => {
+    if (!quit.signal.aborted && lacksPermission(feed.current))
+      void feed.restart();
+  });
+  const host = { feed, commands, window };
+  answerPage(new Ipc(pageOrigins, quit.signal), host);
+  const tray = new Tray(host);
+  const notifications = new Notifications();
+  feed.on('change', (change) => {
+    window.send('feed', change);
+    notifications.update(host);
+  });
+
+  // The feed and the commands that run stop their CLI processes before the app
   // ends; the bound covers a process that outlives the stop's grace. A stop's
   // quit drains as the menu's Quit does. The drain ends with exit(), which emits
   // no second before-quit; after a stop, the Shutdown then raises its signal
   // again.
-  let draining = false;
   app.on('before-quit', (event) => {
     event.preventDefault();
-    if (draining) return;
-    draining = true;
+    if (quit.signal.aborted) return;
+    quit.abort(new Error('The app quit.'));
     const bound = AbortSignal.timeout(10_000);
     void Promise.all([
-      ipc.abort(new Error('The app quit.'), bound),
+      commands.settled({ signal: bound }),
       untilAborted(feed[Symbol.asyncDispose](), bound),
     ])
       .catch((error: unknown) => {
@@ -135,76 +109,69 @@ async function start(): Promise<void> {
           throw error;
       })
       .finally(() => {
-        tray.destroy();
+        tray[Symbol.dispose]();
         app.exit(0);
       });
   });
   // The tray keeps the app when its window closes.
   app.on('window-all-closed', () => {});
-  app.on('second-instance', bringForward);
-  app.on('activate', bringForward);
-  window = open();
+  app.on('second-instance', () => window.bringForward());
+  app.on('activate', () => window.bringForward());
   window.showInactive();
 }
 
-// The page gets no permission, no download and no request outside its own
-// origin.
-function secure(): void {
-  const { defaultSession } = session;
-  defaultSession.setPermissionRequestHandler((_contents, _name, callback) =>
-    callback(false),
-  );
-  defaultSession.setPermissionCheckHandler(() => false);
-  defaultSession.on('will-download', (event) => event.preventDefault());
-  const allowed = [
-    ...[...pageOrigins].map((origin) => `${origin}/`),
-    ...(devOrigin === undefined
-      ? []
-      : [`${devOrigin.replace(/^http/, 'ws')}/`]),
-  ];
-  defaultSession.webRequest.onBeforeRequest(({ url }, callback) =>
-    callback({ cancel: !allowed.some((prefix) => url.startsWith(prefix)) }),
+function lacksPermission(feed: Feed): boolean {
+  return (
+    feed.kind === 'open' &&
+    feed.permissions.kind === 'read' &&
+    feed.permissions.all.some(({ granted }) => !granted)
   );
 }
 
-function openWindow(closed: () => void): BrowserWindow {
-  const window = new BrowserWindow({
-    title: 'Context Compiler',
-    width: 1100,
-    height: 720,
-    // The caller shows it: inactive at launch, forward on request.
-    show: false,
-    webPreferences: {
-      preload: join(app.getAppPath(), 'dist/preload/preload.cjs'),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      nodeIntegrationInSubFrames: false,
-      webSecurity: true,
-      webviewTag: false,
-    },
-  });
-  const { webContents } = window;
-  webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  // The page may reload itself, as Vite's full reload does in development;
-  // it never leaves its origins. Node's URL gives cc-host an origin of null,
-  // so the check compares the prefix of the URL Chromium normalized.
-  const leave = (event: { url: string; preventDefault(): void }) => {
-    if (![...pageOrigins].some((origin) => event.url.startsWith(`${origin}/`)))
-      event.preventDefault();
-  };
-  webContents.on('will-navigate', leave);
-  webContents.on('will-frame-navigate', leave);
-  webContents.on('will-attach-webview', (event) => event.preventDefault());
-  webContents.on(
-    'console-message',
-    ({ level, message, sourceId, lineNumber }) => {
-      const line = `${message} (${sourceId}:${lineNumber})`;
-      if (level === 'error') log.error(line);
-      else if (level === 'warning') log.warn(line);
-    },
+const none = z.undefined();
+// The CLI cannot take it for an option.
+const word = z.string().regex(/^[^-]/);
+
+function answerPage(
+  ipc: Ipc,
+  {
+    feed,
+    commands,
+    window,
+  }: {
+    readonly feed: StatusFeed;
+    readonly commands: Commands;
+    readonly window: MainWindow;
+  },
+): void {
+  ipc.handle('followFeed', none, async () =>
+    window.send('feed', { kind: 'whole', feed: feed.current }),
   );
-  window.on('closed', closed);
-  void window.loadURL(devServer ?? `${hostOrigin}/index.html`);
-  return window;
+  ipc.handle('followOpen', none, async () => window.listens());
+  ipc.handle('retryFeed', none, () => commands.retryFeed());
+  ipc.handle('enable', word, (connector) => commands.enable(connector));
+  ipc.handle('disable', word, (connector) => commands.disable(connector));
+  ipc.handle('sync', word, (connector) => commands.sync(connector));
+  ipc.handle('syncAll', none, () => commands.syncAll());
+  ipc.handle('startBackgroundSync', none, () => commands.startBackgroundSync());
+  ipc.handle('stopBackgroundSync', none, () => commands.stopBackgroundSync());
+  ipc.handle('restartBackgroundSync', none, () =>
+    commands.restartBackgroundSync(),
+  );
+  ipc.handle('openBackgroundLog', none, () => commands.openBackgroundLog());
+  ipc.handle('openApp', word, (connector) => commands.openApp(connector));
+  ipc.handle('openPermissionSettings', permission, (name) =>
+    commands.openPermissionSettings(name),
+  );
+  ipc.handle('openSite', z.enum(['google-cloud', 'instagram']), (site) =>
+    commands.openSite(site),
+  );
+  ipc.handle('chooseSpeechModel', word.nullable(), (model) =>
+    commands.chooseSpeechModel(model),
+  );
+  ipc.handle('chooseGoogleClient', none, () => commands.chooseGoogleClient());
+  ipc.handle('signInToGoogle', none, () => commands.signInToGoogle());
+  ipc.handle('notifyAfter', notifyLimit, (limit) =>
+    commands.notifyAfter(limit),
+  );
 }

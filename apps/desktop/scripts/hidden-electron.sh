@@ -3,7 +3,7 @@
 # it (open -j), so it puts no window on screen and takes no focus. The app's
 # stderr, where Electron names its debugging endpoints, comes through a pipe,
 # and the app and this process end together. Playwright runs it as its
-# Electron executable, and desktop:start:hidden as its command.
+# Electron executable, and hidden-app.sh for each session.
 pipe=$(mktemp -u)
 mkfifo "$pipe" || exit 1
 

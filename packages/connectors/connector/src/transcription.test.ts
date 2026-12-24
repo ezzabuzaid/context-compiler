@@ -249,7 +249,7 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
     )[0]?.status;
   await pipeline.run();
   assert.equal(await status(), 'empty');
-  other.setTranscription('Hugging Face:ggerganov/whisper.cpp:small');
+  other.transcription.choose('Hugging Face:ggerganov/whisper.cpp:small');
   await host.refresh();
   // The stored voice note as the attachment text rule gives it to the parser.
   const stored = {
@@ -263,10 +263,10 @@ test('an existing import pipeline reads audio with a model saved or disabled by 
   await pipeline.run();
   assert.equal(await status(), 'failed');
   // A model not installed on this Mac reads no audio.
-  other.setTranscription('missing');
+  other.transcription.choose('missing');
   await host.refresh();
   assert.notEqual(await host.parser.identityFor(stored), identity);
-  other.setTranscription(null);
+  other.transcription.choose(null);
   await host.refresh();
   await pipeline.run();
   assert.equal(await status(), 'empty');
@@ -358,5 +358,5 @@ test('a model that is not installed is refused with the ids of the installed mod
     message: `No speech model ggml-small.bin is installed on this Mac. Installed: Hex:ggml-large-v3-turbo, Hugging Face:ggerganov/whisper.cpp:small. Problems: {"kind":"spotlight-off","discoverer":"spotlight","volume":"${volume}"}.`,
   });
   using settings = new Settings(directory.path);
-  assert.equal(settings.transcription(), null);
+  assert.equal(settings.transcription.model(), null);
 });

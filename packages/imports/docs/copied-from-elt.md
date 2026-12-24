@@ -8,10 +8,10 @@ The path on the left is in `../elt/packages/elt/src`. The path on the right is i
 
 ## Copied with changes
 
-**`core/copy.ts` `describeFailures()` → `status.ts` `streamFailures()`.**
+**`core/copy.ts` `describeFailures()` → `status/stream-failures.ts` `streamFailures()`.**
 Both group failures by their exact error text, in the order each text first appears, and write `a, b: <error>; c: <other>`.
 
-- `streamFailures()` takes each failed stream's error from `recordedPasses()` of `status.ts`, which passes over a stopped attempt, not the copies' failures of one pass.
+- `streamFailures()` takes each failed stream's error from `readStreamFailures()` of `status/cause.ts`, which passes over a stopped attempt, not the copies' failures of one pass.
 - It writes no `The following copies did not load completely:` lead.
 
 Why: status shows a connector's state from the newest attempt of each stream that was not stopped (#4378, #9854), and `never` when each one was, which no single pass describes.

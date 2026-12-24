@@ -7,6 +7,6 @@ export class SyncWatchStopCommand extends Command {
   protected configure(): void {}
 
   protected async run(): Promise<undefined> {
-    await this.imports.stopWatch();
+    await this.imports.stopWatch(this.signal);
   }
 }

@@ -10,12 +10,23 @@ import { open } from '@zukhruf/sqlite-open';
 
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 
-import { Hints, warn } from './hints.ts';
+import { AlertSettings, alertsDeclaration } from './alerts.ts';
+import { FailureCauses, causesDeclaration } from './causes.ts';
+import { type Hint, Hints, warn } from './hints.ts';
+import { PassProgress, progressDeclaration } from './progress.ts';
 import {
   type ConnectorFacts,
   type Selection,
   selectionProblems,
 } from './selection.ts';
+import { isStrings } from './strings.ts';
+import {
+  TranscriptionChoice,
+  transcriptionDeclaration,
+} from './transcription.ts';
+import { UnimportedConnectors, unimportedDeclaration } from './unimported.ts';
+import { UnloadedConnectors, unloadedDeclaration } from './unloaded.ts';
+import { WatchRuns, watchRunsDeclaration } from './watch-runs.ts';
 
 // How long a connection waits out another process writing the settings.
 const writerWaitMs = 30_000;
@@ -31,7 +42,13 @@ const settingsTables = new SqliteDeclaration(
   [
     'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)))',
     'CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failed_at TEXT NOT NULL)',
-    'CREATE TABLE transcription (id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL)',
+    ...transcriptionDeclaration.statements,
+    ...watchRunsDeclaration.statements,
+    ...alertsDeclaration.statements,
+    ...causesDeclaration.statements,
+    ...progressDeclaration.statements,
+    ...unloadedDeclaration.statements,
+    ...unimportedDeclaration.statements,
   ],
   { name: '@workspace/settings/settings' },
 );
@@ -82,10 +99,10 @@ function rowValues(selection: Selection): [string, string, number, string] {
 
 // Why a connector's import failed in a way its sync history in the warehouse
 // cannot record: the import never connected, or the history itself could not
-// install or record.
+// install or record. since: when the first of such failures in a row came.
 type ConnectionFailure = {
-  error: string;
-  failedAt: string;
+  readonly error: string;
+  readonly since: string;
 };
 
 // What the user chose for each connector: the ones whose imports run, and the
@@ -96,16 +113,12 @@ export type SavedSelections = {
   readonly disabled: readonly Selection[];
 };
 
-function isIds(value: unknown): value is readonly string[] {
-  return Array.isArray(value) && value.every((id) => typeof id === 'string');
-}
-
 function isImportScope(value: unknown): value is ImportScope {
   return (
     typeof value === 'object' &&
     value !== null &&
-    (!('accountIds' in value) || isIds(value.accountIds)) &&
-    (!('collectionIds' in value) || isIds(value.collectionIds)) &&
+    (!('accountIds' in value) || isStrings(value.accountIds)) &&
+    (!('collectionIds' in value) || isStrings(value.collectionIds)) &&
     (!('startAt' in value) || typeof value.startAt === 'string') &&
     (!('endAt' in value) || typeof value.endAt === 'string')
   );
@@ -142,16 +155,24 @@ export class ConnectorRemovedError extends Error {
   }
 }
 
-// One host's settings under root: settings.sqlite holds the selections and each
-// import's connection failure; each import keeps its locks in its own
-// directory beside it. Each change of what status shows of a connector sends a
-// hint in its own transaction.
+// One host's settings under root: settings.sqlite holds the selections, each
+// import's connection failure and what the files beside this one keep; each
+// import keeps its locks in its own directory beside it. Each change of what
+// status shows sends a hint in its own transaction, but for unloaded, which
+// says why it sends none.
 export class Settings implements Disposable {
   readonly root: string;
   private readonly settings: DatabaseSync;
   readonly #database: SqliteDatabase;
   // Sends only; each listener has its own.
   readonly #hints: Hints;
+  readonly transcription: TranscriptionChoice;
+  readonly watchRuns: WatchRuns;
+  readonly alerts: AlertSettings;
+  readonly causes: FailureCauses;
+  readonly progress: PassProgress;
+  readonly unloaded: UnloadedConnectors;
+  readonly unimported: UnimportedConnectors;
 
   // The tables of settings.sqlite, which the host applies with the rows it
   // chooses before it opens a Settings on root.
@@ -171,6 +192,13 @@ export class Settings implements Disposable {
     }
     this.#database = new SqliteDatabase(this.settings);
     this.#hints = this.hints(globalThis);
+    this.transcription = new TranscriptionChoice(this.#database, this.#hints);
+    this.watchRuns = new WatchRuns(this.#database, this.#hints);
+    this.alerts = new AlertSettings(this.#database, this.#hints);
+    this.causes = new FailureCauses(this.#database);
+    this.progress = new PassProgress(this.#database, this.#hints);
+    this.unloaded = new UnloadedConnectors(this.#database);
+    this.unimported = new UnimportedConnectors(this.#database, this.#hints);
   }
 
   // The hints of every process that uses this store, once listen() resolves,
@@ -179,14 +207,14 @@ export class Settings implements Disposable {
     return new Hints(this.#database, clock);
   }
 
-  // Tells every process that a pass of the connector started or ended, once
-  // the sync history recorded it or could not. A hint that cannot be sent, as
-  // on a full disk, is a warning: a pass publishes its start and end to a
-  // diagnostics channel, where a throw ends the process and every import it
-  // runs.
-  passChanged(connector: string): void {
+  // Tells every process what to read again after a change outside these
+  // settings, such as a pass that the sync history recorded or could not. A
+  // hint that cannot be sent, as on a full disk, is a warning: a pass
+  // publishes its start and end to a diagnostics channel, where a throw ends
+  // the process and every import it runs.
+  tell(hint: Hint): void {
     try {
-      this.#hints.send({ kind: 'pass', connector });
+      this.#hints.send(hint);
     } catch (error) {
       warn(error);
     }
@@ -212,28 +240,6 @@ export class Settings implements Disposable {
   // The selections whose imports run.
   enabled(): readonly Selection[] {
     return this.saved().enabled;
-  }
-
-  // The transcription model the user chose, by its id (its store and its id
-  // in that store): the hosts find it on whichever Mac reads the store.
-  transcription(): string | null {
-    const row = this.settings
-      .prepare('SELECT model FROM transcription WHERE id = 1')
-      .get();
-    if (row === undefined) return null;
-    if (typeof row.model !== 'string')
-      throw new TypeError('Invalid stored transcription model');
-    return row.model;
-  }
-
-  setTranscription(model: string | null): void {
-    if (model === null) this.settings.exec('DELETE FROM transcription');
-    else
-      this.settings
-        .prepare(
-          'INSERT INTO transcription VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET model = excluded.model',
-        )
-        .run(model);
   }
 
   // Saves selections that have no problems, turns their connectors on, and
@@ -276,14 +282,17 @@ export class Settings implements Disposable {
   }
 
   // Turns connectors off. Each keeps its selection, its import and that
-  // import's connection failure; one with no selection is off already. Gives
-  // the selections kept.
+  // import's connection failure, but not the time since when a process missed
+  // the connector; one with no selection is off already. Gives the selections
+  // kept.
   disable(connectors: readonly string[]): readonly Selection[] {
     return this.#database.transaction(() => {
       const turnOff = this.settings.prepare(
         'UPDATE selections SET enabled = 0 WHERE connector = ?',
       );
       for (const connector of connectors) turnOff.run(connector);
+      this.unloaded.forget(connectors);
+      this.unimported.forget(connectors);
       this.#changed(connectors);
       return this.saved().disabled.filter(({ connector }) =>
         connectors.includes(connector),
@@ -378,18 +387,20 @@ export class Settings implements Disposable {
       ? undefined
       : {
           error: String(row.error),
-          failedAt: String(row.failed_at),
+          since: String(row.failed_at),
         };
   }
 
+  // A failure after another one keeps the time of the first, and the same one
+  // again changes nothing.
   saveConnectionFailure(selection: Selection, error: string) {
     this.#database.transaction(() => {
-      this.settings
+      const { changes } = this.settings
         .prepare(
-          "INSERT INTO connection_failures (directory, error, failed_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(directory) DO UPDATE SET error=excluded.error, failed_at=excluded.failed_at",
+          "INSERT INTO connection_failures (directory, error, failed_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(directory) DO UPDATE SET error=excluded.error WHERE error<>excluded.error",
         )
         .run(importFolder(selection), error);
-      this.#changed([selection.connector]);
+      if (changes > 0) this.#changed([selection.connector]);
     });
   }
 

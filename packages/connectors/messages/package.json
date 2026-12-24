@@ -10,7 +10,8 @@
   "contextCompiler": {
     "name": "messages",
     "title": "Messages",
-    "group": "apple"
+    "group": "apple",
+    "voiceNotes": true
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

@@ -16,11 +16,18 @@ const entry = z.string().startsWith('./');
 const identitySchema = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9-]*$/),
   title: z.string().min(1),
+  excludes: z.array(z.string().min(1)).optional(),
+  permissions: z
+    .array(z.enum(['full-disk-access', 'contacts', 'calendars', 'reminders']))
+    .optional(),
+  voiceNotes: z.boolean().optional(),
 });
 
 // A connector package's package.json: an ES module package whose exports
 // names the entry point, relative to the folder, and whose contextCompiler
-// field holds the connector's name and title. npm's other fields are its own.
+// field holds the connector's name and title and, when it has any, what it
+// leaves out, the permissions it needs and that it has voice notes. npm's
+// other fields are its own.
 // The exports is the entry alone, as a user connector's folder holds it, or
 // the entry beside the package.json, which a built-in connector exports so
 // that its manifest imports by package name.
@@ -64,8 +71,7 @@ type ConnectorClass = new (
 export class ConnectorManifest {
   readonly name: string;
   readonly title: string;
-  readonly folder: string;
-  readonly #group: ConnectorGroup;
+  readonly #identity: ConnectorIdentity;
   readonly #entry: string;
   readonly #import: (entry: string) => Promise<{ default?: unknown }>;
 
@@ -77,8 +83,7 @@ export class ConnectorManifest {
   ) {
     this.name = manifest.contextCompiler.name;
     this.title = manifest.contextCompiler.title;
-    this.folder = folder;
-    this.#group = group;
+    this.#identity = { ...manifest.contextCompiler, group, folder };
     this.#entry = join(folder, manifest.exports);
     this.#import = load;
   }
@@ -112,20 +117,15 @@ export class ConnectorManifest {
     );
   }
 
-  // Runs the entry point and creates its connector for the host, named and
-  // titled by this manifest.
+  // Runs the entry point and creates its connector for the host, as this
+  // manifest declares it.
   async load(host: ConnectorHost): Promise<Connector> {
     const { default: Exported } = await this.#import(this.#entry);
     if (!isConnectorClass(Exported))
       throw new TypeError(
         `${this.#entry} does not export a Connector class by default.`,
       );
-    return new Exported(host, {
-      name: this.name,
-      title: this.title,
-      group: this.#group,
-      folder: this.folder,
-    });
+    return new Exported(host, this.#identity);
   }
 }
 

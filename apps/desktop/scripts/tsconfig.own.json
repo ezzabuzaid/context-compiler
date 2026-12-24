@@ -1,0 +1,16 @@
+{
+  // The states and tests of tsconfig.spec.json for desktop:own. extends takes
+  // over no references, so tsc reads the sources of main and the page as they
+  // are now, not their last build in out-tsc.
+  "extends": "../tsconfig.spec.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "composite": false,
+    "incremental": false,
+    "tsBuildInfoFile": null,
+    "emitDeclarationOnly": false,
+    "noEmit": true,
+    // As tsconfig.main.json, for electron.d.ts.
+    "skipLibCheck": true
+  }
+}
