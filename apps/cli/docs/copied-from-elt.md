@@ -2,7 +2,7 @@
 
 The CLI's status and elt's pass error both name each distinct failure once, with every stream that failed with it. The CLI keeps its own copy of that rule, separate from elt.
 
-The rule is copied, not imported, because elt keeps its version internal (`describeFailures` is not exported) and the two texts describe different things: elt's describes one pass, the CLI's describes the latest attempt of each stream. Shared code is extracted when a third place needs the rule. Until then, a fix in one copy is made in the other copy too, and the commit names both files.
+The rule is copied, not imported, because elt keeps its version internal (`describeFailures` is not exported) and the two texts describe different things: elt's describes one pass, the CLI's describes the newest attempt of each stream that was not stopped. Shared code is extracted when a third place needs the rule. Until then, a fix in one copy is made in the other copy too, and the commit names both files.
 
 The path on the left is in `../elt/packages/elt/src`. The path on the right is in `apps/cli/src`.
 
@@ -11,7 +11,7 @@ The path on the left is in `../elt/packages/elt/src`. The path on the right is i
 **`core/copy.ts` `describeFailures()` → `imports.ts` `streamFailures()`.**
 Both group failures by their exact error text, in the order each text first appears, and write `a, b: <error>; c: <other>`.
 
-- `streamFailures()` takes each failed stream's latest error from `readPassStatus`, not the copies' failures of one pass.
+- `streamFailures()` takes each failed stream's error from `recordedPasses()` of `imports.ts`, which passes over a stopped attempt, not the copies' failures of one pass.
 - It writes no `The following copies did not load completely:` lead.
 
-Why: status shows a connector's state from the latest attempt of each stream (#4378), which no single pass describes.
+Why: status shows a connector's state from the newest attempt of each stream that was not stopped (#4378, #9854), and `never` when each one was, which no single pass describes.
