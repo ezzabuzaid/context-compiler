@@ -38,6 +38,14 @@ const strictTypeChecked = tseslint.configs.strictTypeChecked.map(
   }),
 );
 
+// The projects with the strictest checks; the others still have findings. Each
+// also extends tsconfig.strict.json.
+const strictProjects = [
+  'apps/desktop',
+  'packages/connectors/!(connector|mail|manifest)',
+];
+const strictFiles = strictProjects.map((project) => `${project}/**/*.{ts,tsx}`);
+
 export default defineConfig(
   nx.configs['flat/base'],
   nx.configs['flat/typescript'],
@@ -56,11 +64,10 @@ export default defineConfig(
       'packages/connectors/manifest/src/fixtures',
     ],
   },
-  // The strictest checks start with one project, because the rest of the
-  // repository still has findings. These presets come before zukhruf's configs,
-  // which then set their own options for the rules that both configure.
+  // These presets come before zukhruf's configs, which then set their own
+  // options for the rules that both configure.
   {
-    files: ['apps/desktop/**/*.{ts,tsx}'],
+    files: strictFiles,
     extends: [strictTypeChecked, regexp.configs.recommended],
   },
   {
@@ -197,7 +204,7 @@ export default defineConfig(
   // agent silences the compiler with `any` and `!`, and reads a missing value
   // as a false one; each of these rules makes it handle the real type instead.
   {
-    files: ['apps/desktop/**/*.{ts,tsx}'],
+    files: strictFiles,
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-non-null-assertion': 'error',
@@ -232,14 +239,14 @@ export default defineConfig(
   },
   // The isolation test in e2e calls eval to prove that the page refuses it.
   {
-    files: ['apps/desktop/**/*.{ts,tsx}'],
+    files: strictFiles,
     ignores: ['apps/desktop/e2e/**'],
     rules: { 'no-eval': 'error' },
   },
   // A test can pass without checking anything, such as one with an assertion in
   // a branch that never runs.
   {
-    files: ['apps/desktop/**/*.{test,spec}.ts'],
+    files: strictProjects.map((project) => `${project}/**/*.{test,spec}.ts`),
     extends: [nodeTest.configs.recommended],
     // The repository's tests assert with node:assert, not with t.assert.
     rules: { 'node-test/prefer-test-context-assert': 'off' },

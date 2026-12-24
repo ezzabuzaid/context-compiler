@@ -1,13 +1,13 @@
 {
-  "extends": "../../../tsconfig.base.json",
+  "extends": "../../../tsconfig.strict.json",
   "compilerOptions": {
-    "rootDir": "src",
+    "rootDir": ".",
     "outDir": "dist/spec",
     "tsBuildInfoFile": "dist/spec/tsconfig.spec.tsbuildinfo",
     "emitDeclarationOnly": true,
     "rewriteRelativeImportExtensions": false
   },
-  "include": ["src/**/*.test.ts"],
+  "include": ["src/**/*.test.ts", "package.json"],
   "references": [
     {
       "path": "./tsconfig.lib.json"

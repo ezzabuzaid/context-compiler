@@ -5,6 +5,9 @@ import { ChromiumSource } from '@eltjs/source-chromium-browser/chromium-source';
 import { type Choice, byId } from '@workspace/connector/choice';
 import { Connector } from '@workspace/connector/connector';
 
+// A row of ChromiumSource's profiles stream.
+type ProfileRow = { readonly id: string; readonly name: string | null };
+
 // A Chromium browser on this Mac. Its history, downloads, searches and
 // bookmarks are in the profile files every Chromium browser keeps, which
 // ChromiumSource reads; what the browser keeps of its own, its own sources
@@ -18,7 +21,7 @@ export abstract class ChromiumConnector extends Connector {
       title: 'profiles',
       id: byId,
       // A profile folder that Local State does not list has no name.
-      label: (row) => (row.name === null ? String(row.id) : String(row.name)),
+      label: (row: ProfileRow) => row.name ?? row.id,
     },
   ];
   protected readonly unscoped = [];

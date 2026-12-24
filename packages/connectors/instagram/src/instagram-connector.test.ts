@@ -32,6 +32,7 @@ import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-pa
 import { VisionWorker } from '@eltjs/source-apple-macos/vision';
 import { visionKind } from '@eltjs/source-apple-macos/vision-kind';
 
+import manifest from '../package.json' with { type: 'json' };
 import InstagramConnector from './instagram-connector.ts';
 
 const msw = new Msw();
@@ -62,9 +63,6 @@ function connector(
   home: string,
   url: string,
 ): InstagramConnector {
-  const { contextCompiler } = JSON.parse(
-    readFileSync(join(folder, 'package.json'), 'utf8'),
-  );
   // Instagram reads nothing through EventKit.
   return new InstagramConnector(
     {
@@ -76,7 +74,7 @@ function connector(
       eventKitHelper: '',
       admission: new SemaphoreSlim(1),
     },
-    { name: contextCompiler.name, title: contextCompiler.title, folder },
+    { ...manifest.contextCompiler, folder },
   );
 }
 
@@ -140,10 +138,12 @@ async function renderedText(path: string, text: string | null) {
 }
 
 const cdn = 'https://scontent.cdninstagram.com';
-const imageOf = (id: string) => `${cdn}/v/t51.2885-15/${id}_n.jpg?oh=signature`;
-const images = (id: string) => ({
-  candidates: [{ url: imageOf(id), width: 640, height: 160 }],
+const image = (id: string) => ({
+  url: `${cdn}/v/t51.2885-15/${id}_n.jpg?oh=signature`,
+  width: 640,
+  height: 160,
 });
+const images = (id: string) => ({ candidates: [image(id)] });
 
 const hive = { pk: '44555906095', username: 'hivefitnationgym' };
 const tokens = `<html><script>s.handle({"define":[["DTSGInitialData",[],{"token":"dtsg-token"},258],["LSD",[],{"token":"lsd-token"},323]]})</script></html>`;
@@ -189,10 +189,7 @@ function instagram(slides: ReadonlyMap<string, Buffer>) {
       accessibility_caption: null,
     })),
   };
-  const answers: Record<
-    string,
-    (variables: Record<string, unknown>) => unknown
-  > = {
+  const answers: Record<string, () => unknown> = {
     PolarisProfilePageContentQuery: () => ({
       data: {
         user: {
@@ -211,7 +208,7 @@ function instagram(slides: ReadonlyMap<string, Buffer>) {
           total_clips_count: 0,
           city_name: 'Amman',
           address_street: null,
-          hd_profile_pic_url_info: { url: imageOf('avatar') },
+          hd_profile_pic_url_info: { url: image('avatar').url },
         },
       },
     }),
@@ -267,7 +264,7 @@ function instagram(slides: ReadonlyMap<string, Buffer>) {
                   full_name: 'Hive Fit Nation',
                   is_private: false,
                   is_verified: false,
-                  profile_pic_url: imageOf('avatar'),
+                  profile_pic_url: image('avatar').url,
                 },
                 {
                   pk: '555',
@@ -275,7 +272,7 @@ function instagram(slides: ReadonlyMap<string, Buffer>) {
                   full_name: '',
                   is_private: false,
                   is_verified: false,
-                  profile_pic_url: imageOf('pp'),
+                  profile_pic_url: image('pp').url,
                 },
               ],
               has_more: false,
@@ -294,7 +291,7 @@ function instagram(slides: ReadonlyMap<string, Buffer>) {
           answer === undefined
         )
           return new HttpResponse(null, { status: 403 });
-        return Response.json(answer(JSON.parse(form.get('variables') ?? '{}')));
+        return Response.json(answer());
       },
     ),
     http.get(`${cdn}/*`, ({ request }) => {
@@ -334,7 +331,7 @@ test('an everything import keeps each followed profile once across overlapping p
     full_name: 'Before rename',
     is_private: false,
     is_verified: false,
-    profile_pic_url: imageOf('repeated'),
+    profile_pic_url: image('repeated').url,
   };
   // Instagram controls which accounts repeat in its live following pages.
   // Replay that overlap over HTTP, including a repeat within one page;
@@ -475,7 +472,7 @@ test('an import that keeps attachments, as setup does by default, makes the text
     derived,
   }).run();
 
-  const sql = postgres(database.connectionString, {
+  await using sql = postgres(database.connectionString, {
     max: 1,
     onnotice: () => {},
   });
@@ -485,10 +482,10 @@ test('an import that keeps attachments, as setup does by default, makes the text
     JOIN marts.instagram_posts p
       ON p.id = m."postId" AND p."profileId" = m."profileId"
     JOIN marts.instagram_attachment_text t ON t.ref = m."attachmentRef"
-    ORDER BY m.position`.finally(() => sql.end());
+    ORDER BY m.position`;
   assert.equal(found.length, 2);
   assert.equal(found[0]?.code, 'DeEQ0U9kau9');
-  assert.equal(found[0]?.status, 'computed');
-  assert.match(String(found[0]?.content), /BodyPump 06:30 Hasan/);
+  assert.equal(found[0].status, 'computed');
+  assert.match(String(found[0].content), /BodyPump 06:30 Hasan/);
   assert.equal(found[1]?.status, 'empty');
 });

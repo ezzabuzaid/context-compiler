@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ import { postgresSession, warehouse } from '@eltjs/elt-postgresql';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
+import manifest from '../package.json' with { type: 'json' };
 import OpenSooqConnector from './opensooq-connector.ts';
 
 const msw = new Msw();
@@ -48,9 +49,6 @@ async function query(
 }
 
 function connector(url: string): OpenSooqConnector {
-  const { contextCompiler } = JSON.parse(
-    readFileSync(join(folder, 'package.json'), 'utf8'),
-  );
   // OpenSooq reads nothing through EventKit.
   return new OpenSooqConnector(
     {
@@ -62,7 +60,7 @@ function connector(url: string): OpenSooqConnector {
       eventKitHelper: '',
       admission: new SemaphoreSlim(1),
     },
-    { name: contextCompiler.name, title: contextCompiler.title, folder },
+    { ...manifest.contextCompiler, folder },
   );
 }
 

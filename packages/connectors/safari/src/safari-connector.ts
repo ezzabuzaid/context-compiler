@@ -1,4 +1,8 @@
-import { safariContainer, safariDirectory } from '@eltjs/sdk-apple-safari';
+import {
+  type SafariProfile,
+  safariContainer,
+  safariDirectory,
+} from '@eltjs/sdk-apple-safari';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { AppleSafariSource } from '@eltjs/source-apple-safari/apple-safari-source';
 import { type Choice, byId } from '@workspace/connector/choice';
@@ -16,8 +20,10 @@ export default class SafariConnector extends Connector {
       id: byId,
       // Safari stores no name (a NULL title) for the profile it starts with,
       // DefaultProfile.
-      label: (row) =>
-        row.title === null ? 'Default profile' : String(row.title),
+      label: ({ title }: Pick<SafariProfile, 'title'>) => {
+        if (title === null) return 'Default profile';
+        return title;
+      },
     },
   ];
   // Bookmarks, the Reading List and iCloud Tabs belong to no profile or date.

@@ -65,16 +65,40 @@
         }
       ]
     },
-    "lint": {
-      "dependsOn": ["generate", "^sdk", "^build", "..."],
-      "inputs": [
-        "...",
-        "{workspaceRoot}/tsconfig.base.json",
-        {
-          "dependentTasksOutputFiles": "**/*.ts"
+    "lint": [
+      {
+        "dependsOn": ["generate", "^sdk", "^build", "..."],
+        "inputs": [
+          "...",
+          "{workspaceRoot}/tsconfig.base.json",
+          {
+            "dependentTasksOutputFiles": "**/*.ts"
+          },
+          {
+            "externalDependencies": ["eslint-node-test", "eslint-plugin-regexp"]
+          }
+        ],
+        "options": {
+          "max-warnings": 0
         }
-      ]
-    },
+      },
+      {
+        "filter": {
+          "projects": [
+            "cli",
+            "connector-manifest",
+            "ipay",
+            "model-calls",
+            "settings",
+            "startup-credits",
+            "websets"
+          ]
+        },
+        "options": {
+          "max-warnings": -1
+        }
+      }
+    ],
     "dev": {
       "dependsOn": ["generate", "^sdk", "..."]
     }

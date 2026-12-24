@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector } from '@workspace/connector/connector';
 
+import manifest from '../package.json' with { type: 'json' };
 import WhatsAppConnector from './whatsapp-connector.ts';
 
 // This package's folder, which holds its manifest.
@@ -42,9 +43,6 @@ const warehouses = new Postgres({ environment: process.env }).template({
 // The connector as a host builds it, with the test's folder as the home its
 // stores are under, loading into the warehouse at url.
 function connectorUnder(home: string, url: string): Connector {
-  const { contextCompiler } = JSON.parse(
-    readFileSync(join(folder, 'package.json'), 'utf8'),
-  );
   // WhatsApp reads nothing through EventKit.
   return new WhatsAppConnector(
     {
@@ -56,7 +54,7 @@ function connectorUnder(home: string, url: string): Connector {
       eventKitHelper: '',
       admission: new SemaphoreSlim(1),
     },
-    { name: contextCompiler.name, title: contextCompiler.title, folder },
+    { ...manifest.contextCompiler, folder },
   );
 }
 

@@ -1,9 +1,12 @@
-import { teamsDirectory } from '@eltjs/sdk-microsoft-teams';
+import {
+  type TeamsConversation,
+  teamsDirectory,
+} from '@eltjs/sdk-microsoft-teams';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { TeamsSource } from '@eltjs/source-microsoft-teams/teams-source';
 import {
   type Choice,
-  type Row,
+  type Rows,
   accounts,
   byId,
 } from '@workspace/connector/choice';
@@ -16,25 +19,31 @@ const account: Choice['label'] = (row) => {
 };
 
 // A team or chat that Teams stores no name for, by its kind and id.
-const unnamed = (name: unknown, kind: unknown, row: Row): string =>
-  name === null || name === undefined
-    ? `${String(kind)} ${byId(row)}`
-    : String(name);
+const unnamed = (name: string | null, kind: string, id: string): string => {
+  if (name === null) return `${kind} ${id}`;
+  return name;
+};
+
+// The rows of the streams a label reads, with TeamsSource's conversations
+// typed as the SDK reads them.
+type TeamsRows = {
+  get(stream: 'conversations'): readonly TeamsConversation[] | undefined;
+} & Rows;
 
 // A conversation as Teams' chat list names it: a channel after its team, a
 // team by its name, a chat by its topic or, without one, its members.
-const conversation: Choice['label'] = (row, rows) => {
+const conversation = (row: TeamsConversation, rows: TeamsRows): string => {
   if (row.type === 'Topic') {
     const team = rows.get('conversations')?.find(({ id }) => id === row.teamId);
-    const channel = String(row.topic ?? 'channel');
+    const channel = row.topic ?? 'channel';
     return team === undefined
       ? channel
-      : `${String(team.teamName ?? team.topic ?? 'team')} / ${channel}`;
+      : `${team.teamName ?? team.topic ?? 'team'} / ${channel}`;
   }
   if (row.type === 'Space')
-    return unnamed(row.teamName ?? row.topic, 'team', row);
+    return unnamed(row.teamName ?? row.topic, 'team', row.id);
   if (row.type === 'StreamOfNotes') return 'Notes';
-  return unnamed(row.topic ?? row.title, row.type, row);
+  return unnamed(row.topic ?? row.title, row.type, row.id);
 };
 
 export default class TeamsConnector extends Connector {

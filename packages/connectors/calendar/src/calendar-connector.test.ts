@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +14,7 @@ import { StubEventKitHelper } from '@eltjs/sdk-apple-eventkit/testing';
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
+import manifest from '../package.json' with { type: 'json' };
 import CalendarConnector from './calendar-connector.ts';
 
 // This package's folder, which holds its manifest.
@@ -49,9 +49,6 @@ test('an import that stores no attachments needs no Google session', async (t) =
   await using directory = await new TemporaryFiles().directory(
     'calendar-connector-',
   );
-  const { contextCompiler } = JSON.parse(
-    readFileSync(join(folder, 'package.json'), 'utf8'),
-  );
   // The CLI's host with no Google client file: asking it for a Google session
   // throws. Setting up an import reads nothing through EventKit and connects
   // to no warehouse.
@@ -71,7 +68,7 @@ test('an import that stores no attachments needs no Google session', async (t) =
           ),
         ),
     },
-    { name: contextCompiler.name, title: contextCompiler.title, folder },
+    { ...manifest.contextCompiler, folder },
   );
 
   await using wiring = await calendar.connections(
@@ -165,9 +162,6 @@ test('an import whose Google session needs a consent nobody can give loads the e
   const consent =
     'Google asks for your consent, which this import cannot show.';
   const asked: string[] = [];
-  const { contextCompiler } = JSON.parse(
-    readFileSync(join(folder, 'package.json'), 'utf8'),
-  );
   // A Google client with no stored grant, whose consent page cannot be
   // shown, as in the background watch.
   const calendar = new CalendarConnector(
@@ -192,7 +186,7 @@ test('an import whose Google session needs a consent nobody can give loads the e
           },
         }),
     },
-    { name: contextCompiler.name, title: contextCompiler.title, folder },
+    { ...manifest.contextCompiler, folder },
   );
   const root = join(scratch.path, 'Imports');
   {

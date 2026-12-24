@@ -20,6 +20,7 @@ import {
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import type { Connector, Preset } from '@workspace/connector/connector';
 
+import manifest from '../package.json' with { type: 'json' };
 import ActivityConnector from './activity-connector.ts';
 
 // This package's folder, which holds its manifest and presets.
@@ -42,9 +43,6 @@ const warehouses = new Postgres({ environment: process.env }).template({
 // The connector as a host builds it, with the test's folder as the home its
 // stores are under, loading into the warehouse at url.
 function connectorUnder(home: string, url: string): Connector {
-  const { contextCompiler } = JSON.parse(
-    readFileSync(join(folder, 'package.json'), 'utf8'),
-  );
   // Activity reads nothing through EventKit.
   return new ActivityConnector(
     {
@@ -56,7 +54,7 @@ function connectorUnder(home: string, url: string): Connector {
       eventKitHelper: '',
       admission: new SemaphoreSlim(1),
     },
-    { name: contextCompiler.name, title: contextCompiler.title, folder },
+    { ...manifest.contextCompiler, folder },
   );
 }
 
@@ -392,10 +390,10 @@ test('Activity presets pair each start with its end into sessions, visits and sp
       'web_visits',
     ],
   );
-  for (const preset of presets)
-    assert.deepEqual(
-      described(preset),
-      [
+  assert.deepEqual(
+    presets.map(described),
+    await Promise.all(
+      presets.map(async (preset) => [
         preset.name,
         ...(
           await read(
@@ -404,9 +402,10 @@ test('Activity presets pair each start with its end into sessions, visits and sp
             preset,
           )
         ).columns,
-      ],
-      `${preset.file} describes its query and every column, in order`,
-    );
+      ]),
+    ),
+    'each preset describes its query and every column, in order',
+  );
   const span = (from: number, to: number | null) => ({
     started_at: at(from),
     ended_at: to === null ? null : at(to),

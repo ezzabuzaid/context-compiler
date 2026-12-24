@@ -15,15 +15,6 @@
     "typecheck": {
       "dependsOn": ["...", "knip"]
     },
-    "lint": {
-      "inputs": [
-        "...",
-        { "externalDependencies": ["eslint-node-test", "eslint-plugin-regexp"] }
-      ],
-      "options": {
-        "args": "--max-warnings 0"
-      }
-    },
     "knip": {
       "cache": true,
       "inputs": [

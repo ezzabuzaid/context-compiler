@@ -146,15 +146,15 @@ test('subscription evidence combines the warehouse views of three connectors in 
   assert.match(String(row('notes', '2').text), /Membership expires in June/);
   assert.match(String(row('notes', '2').text), /تجديد الاشتراك/);
 
-  for (const file of files) {
-    const described = readFileSync(file, 'utf8')
-      .matchAll(/^-- (\w+): /gm)
-      .drop(1)
-      .toArray()
-      .map(([, column]) => column);
-    assert.deepEqual(
-      described,
-      result.columns.map(({ name }) => name),
-    );
-  }
+  const columns = result.columns.map(({ name }) => name);
+  assert.deepEqual(
+    files.map((file) =>
+      readFileSync(file, 'utf8')
+        .matchAll(/^-- (\w+): /gm)
+        .drop(1)
+        .toArray()
+        .map(([, column]) => column),
+    ),
+    files.map(() => columns),
+  );
 });
