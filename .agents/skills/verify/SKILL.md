@@ -21,7 +21,7 @@ node apps/cli/dist/main.js --directory "$store" status --json
 
 ## Desktop app
 
-Follow "Look at the desktop app while you change it" in `AGENTS.md`. Look at each state that the change touches, and at one that must fail, such as `warehouse-down`.
+Follow "Look at the desktop app while you change it" in `AGENTS.md`. When port 5738 is taken, another session looks at its own change: wait for it, and do not stop it. Look at each state that the change touches, and at one that must fail, such as `warehouse-down`.
 
 ## Connector or load
 
