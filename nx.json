@@ -87,9 +87,6 @@
           "{workspaceRoot}/tsconfig.base.json",
           {
             "dependentTasksOutputFiles": "**/*.ts"
-          },
-          {
-            "externalDependencies": ["eslint-node-test", "eslint-plugin-regexp"]
           }
         ],
         "options": {
