@@ -145,5 +145,7 @@ vite.config.ts.timestamp-*
 
 .nx
 outputs/
+# Source that sdk-it generates, not the output of a tool
+!packages/websets-client/src/outputs/
 # Test reporter output
 test-results.xml
