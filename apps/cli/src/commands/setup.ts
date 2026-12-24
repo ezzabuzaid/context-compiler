@@ -31,12 +31,12 @@ type Narrowed = {
 
 // setup --connector notes --collection <id> --since 2025-01-01 --connector
 // mail: commander reads flags in order, so each narrowing flag applies to the
-// --connector before it. Without --connector, a person at a terminal answers
-// prompts instead.
+// --connector before it. Connectors it does not name stay as they are. Without
+// --connector, a person at a terminal answers prompts instead.
 export class SetupCommand extends Command {
   readonly name = 'setup';
   readonly summary =
-    'Choose the connectors to import, and narrow any of them; prompts when no --connector is given';
+    'Turn connectors on and narrow any of them, leaving the others as they are; prompts when no --connector is given';
   readonly #flagged: Narrowed[] = [];
 
   protected configure(declaration: Declaration): void {
@@ -70,7 +70,7 @@ export class SetupCommand extends Command {
       .addOption(
         new Option(
           '--connector <connector>',
-          'a connector to import; repeat for more',
+          'a connector to turn on, with everything unless the flags after it narrow it; repeat for more',
         ).choices(this.imports.names),
       )
       .addOption(
@@ -156,12 +156,19 @@ export class SetupCommand extends Command {
 
   // Which connectors, then which of them to narrow and how. Each chosen
   // connector is opened first, so macOS asks for access now and a refusal is
-  // named. Cancelling saves nothing; once saved, declining only skips the sync.
+  // named. A connector that is unticked is turned off and keeps its import; one
+  // that was off starts from the selection it kept. Cancelling saves nothing;
+  // once saved, declining only skips the sync.
   async #fromPrompts(): Promise<void> {
+    const { enabled, disabled } = this.imports.saved();
     const previous = new Map(
-      this.imports
-        .selections()
-        .map((selection) => [selection.connector, selection]),
+      [...enabled, ...disabled].map((selection) => [
+        selection.connector,
+        selection,
+      ]),
+    );
+    const ticked = this.imports.connectors.filter(({ name }) =>
+      enabled.some(({ connector }) => connector === name),
     );
     intro('Context Compiler setup');
     const chosen = await multiselect<Connector>({
@@ -171,9 +178,7 @@ export class SetupCommand extends Command {
         value: connector,
         label: connector.title,
       })),
-      initialValues: this.imports.connectors.filter(({ name }) =>
-        previous.has(name),
-      ),
+      initialValues: ticked,
       required: true,
     });
     if (isCancel(chosen)) return cancelled();
@@ -240,6 +245,11 @@ export class SetupCommand extends Command {
       selections.push({ connector: connector.name, scope, includeAttachments });
     }
     await this.imports.select(selections, this.signal);
+    this.imports.disable(
+      ticked
+        .filter((connector) => !chosen.includes(connector))
+        .map(({ name }) => name),
+    );
 
     const sync = await confirm({
       message: 'Sync now?',

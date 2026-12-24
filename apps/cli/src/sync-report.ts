@@ -105,7 +105,7 @@ export class SyncReport implements SyncObserver {
         );
       else
         log.info(
-          `${title.padEnd(10)} stopped · removed from the selection by another setup`,
+          `${title.padEnd(10)} stopped · turned off or given another selection`,
         );
     });
   }

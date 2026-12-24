@@ -30,9 +30,11 @@ import {
   postgresSession,
   warehouse as warehouseDeclaration,
 } from '@eltjs/elt-postgresql';
+import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { userConnectors } from '@workspace/connector-manifest/user-connectors';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
 import {
+  type SavedSelections,
   type Selection,
   Settings,
   selectionProblems,
@@ -53,9 +55,9 @@ import {
 
 // Shows a sync from its start to its finish or interruption, each pass in
 // between, each import whose pass another sync runs, which this one waits for,
-// and each import it did not finish: removed, another setup removed its
-// connector while it ran; interrupted, the sync it waited for stopped first;
-// watched, a sync watch keeps it current.
+// and each import it did not finish: removed, its connector was turned off or
+// given another selection while it ran; interrupted, the sync it waited for
+// stopped first; watched, a sync watch keeps it current.
 export type SyncObserver = PassReport & {
   start(): void;
   joined(connector: Connector): void;
@@ -69,17 +71,17 @@ export type SyncObserver = PassReport & {
 
 // Shows a watch as a sync, and also each import it waits to own while another
 // process does, each import whose watch stopped on its own, and each time it
-// has nothing to watch until a setup selects a connector.
+// has nothing to watch until a connector is turned on.
 export type WatchObserver = SyncObserver & {
   waiting(connector: Connector): void;
   stopped(connector: Connector): void;
   unselected(): void;
 };
 
-// How soon a watch hears that a setup selected a connector.
+// How soon a watch hears that a connector was turned on.
 const followMs = 1_000;
 
-// One selected connector's import, as a sync or a watch runs it, and where it
+// One enabled connector's import, as a sync or a watch runs it, and where it
 // shows each line.
 type ImportRun = {
   readonly settings: Settings;
@@ -95,7 +97,10 @@ export type ConnectorStatus = {
   readonly connector: string;
   readonly title: string;
   readonly enabled: boolean;
+  // The saved selection, on or off: in words, and as data. null: never set up.
   readonly selection: string | null;
+  readonly scope: ImportScope | null;
+  readonly includeAttachments: boolean | null;
   // null: disabled. never: enabled, not synced yet.
   readonly state: 'never' | PassState | null;
   readonly completedAt: string | null;
@@ -113,7 +118,7 @@ export type ConnectorStatus = {
 };
 
 // The CLI's imports: the mediator every command goes through. It knows the
-// connectors and keeps their selection in settings.sqlite in the chosen
+// connectors and keeps their selections in settings.sqlite in the chosen
 // directory, with each selection's folder for the locks of its import, and
 // every import loads into the one warehouse, which keeps their rows, files,
 // checkpoints and sync history. Everything there can be rebuilt by syncing
@@ -162,19 +167,20 @@ export class Imports {
     return this.connector(name).listChoices(signal);
   }
 
-  selections(): Selection[] {
+  saved(): SavedSelections {
     using settings = new Settings(this.root);
-    return settings.selections();
+    return settings.saved();
   }
 
-  // Replaces the selection. A connector that left it, or whose scope changed,
-  // loses its import: what it loaded into the warehouse is cleared first, so
-  // the next sync reads it again from the start; a sync importing it now
-  // stops, and the next setup or sync removes that import's folder. A clear
-  // that fails, as when Google or Instagram cannot be reached to build the
-  // import's copies, fails the setup and saves nothing. A connector that is
-  // no longer loaded cannot name its copies, so its rows stay. signal stops
-  // the discovery of the copies to clear.
+  // Saves the selections of the connectors it names and turns them on; every
+  // other connector stays as it is. A connector whose selection changed, on
+  // or off, loses its import: what it loaded into the warehouse is cleared
+  // first, so the next sync reads it again from the start, since its
+  // checkpoints do not say which selection they are of; a sync importing it
+  // now stops, and the next setup or sync removes that import's folder. A
+  // clear that fails, as when Google or Instagram cannot be reached to build
+  // the import's copies, fails the setup and saves nothing. signal stops the
+  // discovery of the copies to clear.
   async select(
     selections: readonly Selection[],
     signal: AbortSignal,
@@ -185,16 +191,17 @@ export class Imports {
     const problems = selectionProblems(selections, facts);
     if (problems.length > 0) throw new Error(problems.join('\n'));
     await this.#declare();
-    const kept = new Set(
-      selections.map((selection) => settings.directory(selection)),
-    );
-    for (const selection of settings.selections()) {
-      const directory = settings.directory(selection);
-      const connector = this.#loaded(selection.connector);
-      if (kept.has(directory) || connector === undefined) continue;
-      await using wiring = await connector.connections(
+    const { enabled, disabled } = settings.saved();
+    for (const previous of [...enabled, ...disabled]) {
+      const directory = settings.directory(previous);
+      const next = selections.find(
+        ({ connector }) => connector === previous.connector,
+      );
+      if (next === undefined || settings.directory(next) === directory)
+        continue;
+      await using wiring = await this.connector(previous.connector).connections(
         directory,
-        selection,
+        previous,
         signal,
       );
       await new Pipeline({
@@ -211,6 +218,44 @@ export class Imports {
     await removeStale(settings, flights);
   }
 
+  // Turns connectors on with the selection each one kept, or with everything
+  // when it never had one, and gives those selections. Its checkpoints resume
+  // its import. It changes only the settings, so it needs no warehouse.
+  enable(names: readonly string[]): readonly Selection[] {
+    using settings = new Settings(this.root);
+    this.#checkKnown(settings, names);
+    return settings.enable(names);
+  }
+
+  // Turns connectors off: a sync or a watch importing one stops within a
+  // second, and its rows, its selection and its checkpoints stay. Gives the
+  // selections kept. It changes only the settings, so it needs no warehouse.
+  disable(names: readonly string[]): readonly Selection[] {
+    using settings = new Settings(this.root);
+    this.#checkKnown(settings, names);
+    return settings.disable(names);
+  }
+
+  // The app's name, or the connector's own when it is not loaded.
+  title(name: string): string {
+    return this.#loaded(name)?.title ?? name;
+  }
+
+  // A connector with a saved selection is known also when it is not loaded,
+  // so a user connector whose folder is gone can be turned off.
+  #checkKnown(settings: Settings, names: readonly string[]): void {
+    const { enabled, disabled } = settings.saved();
+    const known = new Set([
+      ...this.names,
+      ...[...enabled, ...disabled].map(({ connector }) => connector),
+    ]);
+    const unknown = names.filter((name) => !known.has(name));
+    if (unknown.length > 0)
+      throw new Error(
+        `Unknown connector ${unknown.join(', ')}. The connectors are ${[...known].join(', ')}.`,
+      );
+  }
+
   // Where every setup and sync of these imports meets the others: a pass of
   // an import runs in one of them at a time, and the rest wait for its lines.
   #flightStore(): SocketStore<readonly SyncLine[]> {
@@ -220,19 +265,19 @@ export class Imports {
     });
   }
 
-  // One pass of each selected connector, or only of those named, shown through
-  // the observer, once the imports no longer selected are removed. A sync that
-  // finds another sync running an import's pass waits for that pass and shows
-  // it instead of running its own; one that finds a sync watch keeping an
-  // import current leaves it to the watch. Once signal aborts, as Ctrl-C or
-  // SIGTERM abort it, each pass it runs stops and is recorded as cancelled,
-  // each wait for another sync's pass ends, and the sync rejects with the
-  // signal's reason: what it committed stays and its checkpoints resume it. A
-  // pass that did not load completely, or one it waited for whose sync
-  // stopped first, leaves exit status 1; a connector another setup removed
-  // meanwhile does not. An error no pass recorded, as when an import's sync
-  // history cannot install itself, fails only its connector: the others
-  // finish and show their passes, then the sync names it and exits 1.
+  // One pass of each enabled connector, or only of those named, shown through
+  // the observer, once the imports that a new selection replaced are removed.
+  // A sync that finds another sync running an import's pass waits for that
+  // pass and shows it instead of running its own; one that finds a sync watch
+  // keeping an import current leaves it to the watch. Once signal aborts, as
+  // Ctrl-C or SIGTERM abort it, each pass it runs stops and is recorded as
+  // cancelled, each wait for another sync's pass ends, and the sync rejects
+  // with the signal's reason: what it committed stays and its checkpoints
+  // resume it. A pass that did not load completely, or one it waited for whose
+  // sync stopped first, leaves exit status 1; a connector turned off meanwhile
+  // does not. An error no pass recorded, as when an import's sync history
+  // cannot install itself, fails only its connector: the others finish and
+  // show their passes, then the sync names it and exits 1.
   async sync(
     only: readonly string[] | undefined,
     observer: SyncObserver,
@@ -317,7 +362,7 @@ export class Imports {
       );
   }
 
-  // Keeps each selected connector's import current, or only those named: a pass
+  // Keeps each enabled connector's import current, or only those named: a pass
   // at once, then one for each change its source reports, until signal aborts,
   // as Ctrl-C or SIGTERM abort it, or until an EscalatedFailure of elt ends it
   // (a newer revision of the Vision pool started) or the helper that reports
@@ -327,12 +372,12 @@ export class Imports {
   // Imports are watched only in a full wake: a dark wake or a sleep stops each
   // import's watch, its pass in flight recorded as cancelled, and the next full
   // wake watches it again, from a first pass. Each second it reads the
-  // selection and starts a watch for each import it does not watch yet; with
-  // nothing selected it waits for a setup. One process owns an import at a
+  // enabled connectors and starts a watch for each import it does not watch
+  // yet; with none enabled it waits for one. One process owns an import at a
   // time: a watch that finds another owner, a sync running a pass or another
   // watch, waits and owns the import once that one ends or dies. An import's
-  // watch ends on its own once a setup removes or narrows its connector, and a
-  // setup that selects it again starts a new one; or once its source's change
+  // watch ends on its own once its connector is turned off or narrowed, and
+  // turning it on again starts a new one; or once its source's change
   // signals cannot be declared or break the contract. Any other failure, as
   // when an import's sync history cannot install itself, ends only that
   // import's watch: it shows the failure, status names it, the other imports
@@ -345,8 +390,8 @@ export class Imports {
   ): Promise<void> {
     using settings = new Settings(this.root);
     for (const name of only ?? [])
-      if (!settings.selections().some(({ connector }) => connector === name))
-        throw new Error(`${name} is not set up; run: setup`);
+      if (!settings.enabled().some(({ connector }) => connector === name))
+        throw new Error(notEnabled(name));
     await this.#parsing.prepare();
     {
       await using store = this.#flightStore();
@@ -376,7 +421,7 @@ export class Imports {
     observer.start();
     while (!ended.aborted) {
       const wanted = settings
-        .selections()
+        .enabled()
         .filter(({ connector }) => only?.includes(connector) ?? true);
       if (wanted.length === 0 && !idle) observer.unselected();
       idle = wanted.length === 0;
@@ -385,7 +430,7 @@ export class Imports {
         if (watched.has(directory)) continue;
         watched.add(directory);
         const connector = this.#loaded(selection.connector);
-        // A selected connector that is not loaded cannot be watched; status
+        // An enabled connector that is not loaded cannot be watched; status
         // says so, and the others are still watched.
         if (connector === undefined)
           settings.saveConnectionFailure(
@@ -436,7 +481,7 @@ export class Imports {
     throw ended.reason;
   }
 
-  // Keeps every selected connector current with no terminal, as watch does:
+  // Keeps every enabled connector current with no terminal, as watch does:
   // from now on, from each login on, and again whenever that watch dies.
   async startWatch(): Promise<BackgroundWatch> {
     await this.#declare();
@@ -456,8 +501,9 @@ export class Imports {
   // The destination only checks the warehouse's objects; the host applies
   // them before the first pass and again after each upgrade (elt-postgresql
   // ADR 0014). So the commands that deploy apply them, as a migration runs
-  // before the new code: setup, sync, and sync watch start and restart, which
-  // install-app runs after it installs the app. The sync history and the
+  // before the new code: setup, sync, and sync watch start and restart.
+  // install-app stops the watch before it replaces the app, and runs sync
+  // watch start after it when the watch ran before. The sync history and the
   // checkpoints are progress, so a changed declaration keeps the rows. Then
   // agent_reader, the role agents read marts as, may read the warehouse as of
   // a position.
@@ -467,7 +513,7 @@ export class Imports {
     await grantReading(postgresSession(sql), 'agent_reader');
   }
 
-  // The selection, less the imports it no longer names; each selected
+  // Removes the imports that a new selection replaced; then each enabled
   // connector, or each one named, run side by side and shown through the
   // observer, which hears when signal aborts; and the exit status. Once signal
   // aborts, it rejects with its reason after every import ended.
@@ -478,7 +524,9 @@ export class Imports {
     each: (run: ImportRun) => Promise<void>,
   ): Promise<void> {
     using settings = new Settings(this.root);
-    const selections = selected(settings);
+    const selections = settings.enabled();
+    if (selections.length === 0)
+      throw new Error('No connector is enabled; run: setup');
     await this.#declare();
     // Syncs and watches read the files they store.
     await this.#parsing.prepare();
@@ -486,13 +534,12 @@ export class Imports {
     const flights = new SingleFlight(store);
     await removeStale(settings, flights);
     const imports = [];
-    // A selected connector that is not loaded cannot sync; status says so,
+    // An enabled connector that is not loaded cannot sync; status says so,
     // and the others still sync.
     let unsynced = false;
     for (const name of only ?? selections.map(({ connector }) => connector)) {
       const selection = selections.find(({ connector }) => connector === name);
-      if (selection === undefined)
-        throw new Error(`${name} is not set up; run: setup`);
+      if (selection === undefined) throw new Error(notEnabled(name));
       const connector = this.#loaded(name);
       if (connector === undefined) {
         settings.saveConnectionFailure(selection, unloaded(name));
@@ -531,23 +578,18 @@ export class Imports {
   }
 
   // Every connector, enabled ones first: disabled connectors have no sync
-  // state; enabled ones show their connection failure, each stream whose
-  // latest attempt failed, or else their import's latest pass.
+  // state, only the selection they kept, if any; enabled ones show their
+  // connection failure, each stream whose latest attempt failed, or else their
+  // import's latest pass.
   async status(): Promise<ConnectorStatus[]> {
     using settings = new Settings(this.root);
-    const selections = settings.selections();
+    const { enabled, disabled } = settings.saved();
     const recorded = await recordedPasses(this.#warehouse);
-    const statuses: ConnectorStatus[] = selections.map((selection) => {
+    const statuses: ConnectorStatus[] = enabled.map((selection) => {
       const connector = this.#loaded(selection.connector);
       const base = {
-        connector: selection.connector,
-        title: connector?.title ?? selection.connector,
+        ...this.#described(selection),
         enabled: true,
-        // A connector that is not loaded cannot describe the saved scope.
-        selection:
-          connector === undefined
-            ? 'its saved selection'
-            : connector.describe(selection.scope),
       };
       const never = {
         ...base,
@@ -605,24 +647,51 @@ export class Imports {
         ),
       };
     });
-    const enabled = new Set(selections.map(({ connector }) => connector));
+    const off = {
+      enabled: false,
+      state: null,
+      completedAt: null,
+      lastSuccessAt: null,
+      currentAsOf: null,
+      error: null,
+      streams: [],
+    };
+    const saved = new Set(
+      [...enabled, ...disabled].map(({ connector }) => connector),
+    );
     return [
       ...statuses,
+      ...disabled.map((selection) => ({
+        ...this.#described(selection),
+        ...off,
+      })),
       ...this.connectors
-        .filter(({ name }) => !enabled.has(name))
+        .filter(({ name }) => !saved.has(name))
         .map(({ name, title }) => ({
           connector: name,
           title,
-          enabled: false,
           selection: null,
-          state: null,
-          completedAt: null,
-          lastSuccessAt: null,
-          currentAsOf: null,
-          error: null,
-          streams: [],
+          scope: null,
+          includeAttachments: null,
+          ...off,
         })),
     ];
+  }
+
+  // A saved selection as status shows it, on or off.
+  #described({ connector: name, scope, includeAttachments }: Selection) {
+    const connector = this.#loaded(name);
+    return {
+      connector: name,
+      title: this.title(name),
+      // A connector that is not loaded cannot describe the saved scope.
+      selection:
+        connector === undefined
+          ? 'its saved selection'
+          : connector.describe(scope),
+      scope,
+      includeAttachments,
+    };
   }
 }
 
@@ -753,11 +822,11 @@ function shown(observer: SyncObserver, connector: Connector) {
 }
 
 // Owns the import once no other process does, then watches it in each full
-// wake until the watch ends on its own, and says whether a setup removed its
-// connector. A watch the removal ended removes its import while it still owns
-// it, so a later setup of the same connector loads it from the start. Once
-// signal aborts, the wait or the watch stops, and it rejects with the
-// signal's reason.
+// wake until the watch ends on its own, and says whether its connector was
+// turned off or given another selection. An import that a new selection
+// replaced is removed while the watch still owns it; the import of a connector
+// that was turned off stays. Once signal aborts, the wait or the watch stops,
+// and it rejects with the signal's reason.
 async function keepCurrent(
   run: Omit<ImportRun, 'flights'>,
   observer: WatchObserver,
@@ -797,17 +866,14 @@ async function keepCurrent(
   return outcome.status === 'removed';
 }
 
-// The selection a sync runs, which must name a connector.
-function selected(settings: Settings): Selection[] {
-  const selections = settings.selections();
-  if (selections.length === 0)
-    throw new Error('No connectors are set up; run: setup');
-  return selections;
+// Why a connector named to a sync or a watch does not run, and what to do.
+function notEnabled(name: string): string {
+  return `${name} is not enabled; run: enable ${name}`;
 }
 
-// Why a selected connector cannot be used, and what to do about it.
+// Why an enabled connector cannot be used, and what to do about it.
 function unloaded(name: string): string {
-  return `No connector named ${name} is loaded: fix or restore its folder in ${userConnectors}, approve it with approve <folder> when the app runs it, or set up without it.`;
+  return `No connector named ${name} is loaded: fix or restore its folder in ${userConnectors}, approve it with approve <folder> when the app runs it, or turn it off with disable ${name}.`;
 }
 
 // Who owns an import: the process holding its claim, a sync for one pass or a
@@ -824,7 +890,7 @@ function owners(settings: Settings, directory: string): SqliteElection {
   });
 }
 
-// Removes each import the selection no longer names, unless a sync runs its
+// Removes each import that a new selection replaced, unless a sync runs its
 // pass now or a sync watch still owns it: joining that pass's flight gives up
 // the wait at once, a watch hears of the removal within a second, and the next
 // setup or sync removes it. While a removal runs, a sync of the import waits.

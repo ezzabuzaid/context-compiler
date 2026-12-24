@@ -170,7 +170,7 @@ test('a store whose table another version declared otherwise is refused until an
 
   using store = new Settings(scratch.path);
   assert.ok(refused instanceof SchemaDriftError);
-  assert.deepEqual(store.selections(), [notes]);
+  assert.deepEqual(store.enabled(), [notes]);
 });
 
 test('a changed selection leaves its previous import stale, and a selection with problems changes nothing', async () => {
@@ -199,22 +199,121 @@ test('a changed selection leaves its previous import stale, and a selection with
       ),
     /books: cannot be narrowed by account IDs/,
   );
-  assert.deepEqual(store.selections(), [everything]);
+  assert.deepEqual(store.enabled(), [everything]);
   assert.deepEqual(store.staleImports(), []);
 
   const metadata = { ...everything, includeAttachments: false };
   store.select([metadata], options);
   mkdirSync(store.directory(metadata), { recursive: true });
-  assert.deepEqual(store.selections(), [metadata]);
+  assert.deepEqual(store.enabled(), [metadata]);
   assert.deepEqual(store.staleImports(), [store.directory(everything)]);
-  store.select([], options);
-  assert.deepEqual(
-    store.staleImports().sort(),
-    [store.directory(everything), store.directory(metadata)].sort(),
+});
+
+test('a connector that is turned off keeps its selection, its import and its connection failure, and resumes them', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using store = new Settings(scratch.path);
+  const notes = {
+    connector: 'notes',
+    scope: { accountIds: ['work'] },
+    includeAttachments: false,
+  };
+  const books = { connector: 'books', scope: {}, includeAttachments: true };
+  store.select([notes, books], options);
+  mkdirSync(store.directory(notes), { recursive: true });
+  store.saveConnectionFailure(notes, 'Notes could not be opened.');
+
+  const kept = store.disable(['notes']);
+  const whileOff = store.saved();
+  // A selection of another connector forgets the failures of replaced imports.
+  store.select([books], options);
+  const staleWhileOff = store.staleImports();
+  const resumed = store.enable(['notes']);
+
+  assert.deepEqual(kept, [notes]);
+  assert.deepEqual(whileOff, { enabled: [books], disabled: [notes] });
+  assert.deepEqual(staleWhileOff, []);
+  assert.deepEqual(resumed, [notes]);
+  assert.deepEqual(store.saved(), { enabled: [notes, books], disabled: [] });
+  assert.equal(
+    store.connectionFailure(notes)?.error,
+    'Notes could not be opened.',
   );
 });
 
-test('removing a connector stops its running import', async () => {
+test('a connector with no saved selection is turned on with everything, and turning it off saves nothing', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using store = new Settings(scratch.path);
+
+  const off = store.disable(['notes']);
+  const savedOff = store.saved();
+  const on = store.enable(['notes']);
+
+  const everything = {
+    connector: 'notes',
+    scope: {},
+    includeAttachments: true,
+  };
+  assert.deepEqual(off, []);
+  assert.deepEqual(savedOff, { enabled: [], disabled: [] });
+  assert.deepEqual(on, [everything]);
+  assert.deepEqual(store.enabled(), [everything]);
+});
+
+test('a selection changes only the connectors it names, one that no host loads any more included, and turns them on', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using store = new Settings(scratch.path);
+  const gone = { connector: 'gone', scope: {}, includeAttachments: true };
+  const books = { connector: 'books', scope: {}, includeAttachments: true };
+  const notes = { connector: 'notes', scope: {}, includeAttachments: true };
+  store.select([gone, books, notes], options);
+  store.disable(['books', 'notes']);
+  const narrowed = { ...notes, scope: { accountIds: ['work'] } };
+
+  store.select([narrowed], {
+    facts: (connector) => {
+      if (connector === 'gone') throw new Error('Unknown connector gone');
+      return facts(connector);
+    },
+  });
+
+  assert.deepEqual(store.saved(), {
+    enabled: [gone, narrowed],
+    disabled: [books],
+  });
+});
+
+test('an install keeps each selection of a store made before connectors could be turned off, and all of them are on', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  {
+    using database = open(join(scratch.path, 'settings.sqlite'));
+    database.exec(`DROP TABLE selections;
+      CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL);
+      INSERT INTO selections VALUES
+        (0, 'notes', '{"accountIds":["work"]}', 0, 'notes/0123456789abcdef'),
+        (1, 'books', '{}', 1, 'books/0123456789abcdef')`);
+  }
+
+  install(scratch.path);
+
+  using store = new Settings(scratch.path);
+  assert.deepEqual(store.saved(), {
+    enabled: [
+      {
+        connector: 'notes',
+        scope: { accountIds: ['work'] },
+        includeAttachments: false,
+      },
+      { connector: 'books', scope: {}, includeAttachments: true },
+    ],
+    disabled: [],
+  });
+});
+
+test('turning a connector off stops its running import', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
@@ -228,18 +327,21 @@ test('removing a connector stops its running import', async () => {
     { once: true },
   );
 
-  // Another setup removes Notes while its import runs.
+  // Another command turns Notes off while its import runs.
   {
     using other = new Settings(scratch.path);
-    other.select([], options);
+    other.disable(['notes']);
   }
   const reason = await removed.promise;
 
   assert.ok(reason instanceof ConnectorRemovedError);
-  assert.equal(reason.message, 'notes was removed from the selection');
+  assert.equal(
+    reason.message,
+    'notes was turned off or given another selection',
+  );
 });
 
-test('a selection that keeps a connector never stops its import', async (t) => {
+test('a selection of another connector never stops an import', async (t) => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
@@ -249,18 +351,19 @@ test('a selection that keeps a connector never stops its import', async (t) => {
   await using clock = new TestClock(t, 0);
   using removal = store.removal(notes, clock);
 
-  store.select([notes, books], options);
+  store.select([books], options);
   await clock.tick(1_500);
 
   assert.equal(removal.signal.aborted, false);
 });
 
-test('a selection that no longer names the import stops it before the first heartbeat', async () => {
+test('an import whose connector is off stops before the first heartbeat', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
   const notes = { connector: 'notes', scope: {}, includeAttachments: true };
   using store = new Settings(scratch.path);
-  store.select([], options);
+  store.select([notes], options);
+  store.disable(['notes']);
 
   using removal = store.removal(notes, globalThis);
 
@@ -302,7 +405,7 @@ test('a disposed removal checks no more', async (t) => {
   const removal = store.removal(notes, clock);
 
   removal[Symbol.dispose]();
-  store.select([], options);
+  store.disable(['notes']);
   await clock.tick(1_500);
 
   assert.equal(removal.signal.aborted, false);
@@ -328,10 +431,10 @@ test('the transcription choice persists independently of connector selections an
       settings.transcription(),
       'cohere-transcribe-arabic-07-2026-Q8_0.gguf',
     );
-    assert.equal(settings.selections()[0]?.connector, 'notes');
+    assert.equal(settings.enabled()[0]?.connector, 'notes');
     settings.setTranscription(null);
   }
   using settings = new Settings(directory.path);
   assert.equal(settings.transcription(), null);
-  assert.equal(settings.selections()[0]?.connector, 'notes');
+  assert.equal(settings.enabled()[0]?.connector, 'notes');
 });

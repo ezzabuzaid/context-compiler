@@ -6,7 +6,7 @@ import { SyncWatchCommand } from './sync-watch.ts';
 
 export class SyncCommand extends Command {
   readonly name = 'sync';
-  readonly summary = 'Load every selected connector once';
+  readonly summary = 'Load every enabled connector once';
 
   protected configure(declaration: Declaration): void {
     // A copy lives in sync watch's --connector: change both.

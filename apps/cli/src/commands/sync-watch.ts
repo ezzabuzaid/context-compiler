@@ -9,7 +9,7 @@ import { SyncWatchStopCommand } from './sync-watch-stop.ts';
 export class SyncWatchCommand extends Command {
   readonly name = 'watch';
   readonly summary =
-    'Keep every selected connector current as it changes, until stopped';
+    'Keep every enabled connector current as it changes, until stopped';
 
   protected configure(declaration: Declaration): void {
     // A copy of sync's --connector: change both. A third command that names

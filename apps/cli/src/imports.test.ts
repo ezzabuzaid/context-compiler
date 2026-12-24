@@ -1,0 +1,616 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { SemaphoreSlim, poll, untilAborted } from '@zukhruf/async';
+import { TemporaryFiles } from '@zukhruf/fs';
+import { PowerHelper } from '@zukhruf/powerd';
+import { FakePowerHelper } from '@zukhruf/powerd/testing';
+import { Postgres } from '@zukhruf/testing/postgres';
+import { Command as Program } from 'commander';
+import postgres from 'postgres';
+
+import {
+  Catalog,
+  type CopyConfiguration,
+  Gauge,
+  Source,
+  type SourceMessage,
+  Stream,
+} from '@eltjs/elt';
+import {
+  postgresSession,
+  warehouse as warehouseDeclaration,
+} from '@eltjs/elt-postgresql';
+import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
+import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
+import { accounts } from '@workspace/connector/choice';
+import { Connector } from '@workspace/connector/connector';
+import { type Selection, Settings } from '@workspace/settings';
+
+import { BackgroundWatch } from './background-watch.ts';
+import { CheckoutInstallation } from './checkout-installation.ts';
+import { SetupCommand } from './commands/setup.ts';
+import { Imports, type SyncObserver, type WatchObserver } from './imports.ts';
+import { Parsing } from './parsing.ts';
+
+// The warehouses of these tests. main.ts names the real warehouse itself, so
+// no test runs a command that reaches a warehouse through dist/main.js. A copy
+// of the template of full-wakes.test.ts, since the packages here export no
+// testing modules.
+const warehouses = new Postgres({ environment: process.env }).template({
+  key: warehouseDeclaration.statements.join(';\n'),
+  build: async ({ connectionString }) => {
+    await using sql = postgres(connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    await warehouseDeclaration.apply(postgresSession(sql), { rows: 'replace' });
+  },
+});
+
+async function query(
+  url: string,
+  text: string,
+): Promise<Record<string, unknown>[]> {
+  await using sql = postgres(url, { max: 1, onnotice: () => {} });
+  return (await sql.unsafe(text)).map((row) =>
+    Object.fromEntries(Object.entries(row)),
+  );
+}
+
+// What an app keeps: the titles of each account's notes, oldest first. reads
+// has the accounts and the checkpoint of each read a source was asked for.
+class App {
+  readonly notes: Record<string, string[]>;
+  readonly reads: { accounts: readonly string[]; from: unknown }[] = [];
+  // While endless, a read waits for its stop once it gave its notes, as a long
+  // scan of a big store does.
+  endless = false;
+  // What a discovery of the app's streams waits for.
+  discovery: () => Promise<void> = async () => {};
+  discoveries = 0;
+
+  constructor(notes: Record<string, string[]>) {
+    this.notes = notes;
+  }
+}
+
+class NoteCount extends Gauge<number> {
+  readonly #app: App;
+
+  constructor(app: App) {
+    super();
+    this.#app = app;
+  }
+
+  protected async read(): Promise<number> {
+    return Object.values(this.#app.notes).flat().length;
+  }
+}
+
+const stream = (name: string, key: string) =>
+  new Stream({
+    name,
+    jsonSchema: {
+      type: 'object',
+      description: `One of the ${name}.`,
+      properties: { [key]: { type: 'string', description: 'What names it.' } },
+      required: [key],
+    },
+    primaryKey: [key],
+    supportedSyncModes: ['full_refresh', 'incremental'],
+    sourceDefinedCursor: true,
+  });
+const notesStream = stream('notes', 'title');
+const accountsStream = stream('accounts', 'id');
+
+// Reads the notes after the checkpoint, which counts the notes read, so a
+// checkpoint of another scope skips notes.
+class NotesSource extends Source {
+  readonly identity = 'notes';
+  protected readonly catalog = new Catalog([notesStream, accountsStream]);
+  readonly #app: App;
+  readonly #scope: ImportScope;
+
+  constructor(app: App, scope: ImportScope) {
+    super();
+    this.#app = app;
+    this.#scope = scope;
+  }
+
+  override coverage() {
+    return { description: 'Every note.', selection: {} };
+  }
+
+  override async currentAsOf() {
+    return null;
+  }
+
+  override async discover(
+    ...options: Parameters<Source['discover']>
+  ): Promise<Catalog> {
+    this.#app.discoveries += 1;
+    await this.#app.discovery();
+    return super.discover(...options);
+  }
+
+  protected override async open() {
+    return new AsyncDisposableStack();
+  }
+
+  override changeSignals(streams: readonly Stream[]) {
+    return [
+      { gauge: new NoteCount(this.#app), streams, interval: 50, timeout: 1000 },
+    ];
+  }
+
+  protected override async *extract(
+    { stream: { name } }: CopyConfiguration,
+    state: unknown,
+    _partition: unknown,
+    _context: AsyncDisposable,
+    signal: AbortSignal | undefined,
+  ): AsyncGenerator<SourceMessage> {
+    const read = this.#scope.accountIds ?? Object.keys(this.#app.notes);
+    if (name === 'accounts') {
+      for (const id of read) yield { stream: name, data: { id } };
+      yield { type: 'STATE', stream: name, state: {} };
+      return;
+    }
+    this.#app.reads.push({ accounts: read, from: state });
+    const titles = read.flatMap((account) => this.#app.notes[account] ?? []);
+    const from =
+      typeof state === 'object' && state !== null && 'count' in state
+        ? Number(state.count)
+        : 0;
+    for (const title of titles.slice(from))
+      yield { stream: name, data: { title } };
+    yield { type: 'STATE', stream: name, state: { count: titles.length } };
+    if (this.#app.endless) await untilAborted(new Promise(() => {}), signal);
+  }
+}
+
+class NotesConnector extends Connector {
+  readonly datedBy = null;
+  protected readonly choices = [accounts(({ id }) => String(id))];
+  protected readonly unscoped = [];
+  protected readonly storeCopies = [];
+  readonly #app: App;
+
+  constructor(warehouse: string, name: string, app: App) {
+    super(
+      {
+        warehouse,
+        clock: globalThis,
+        documentParser: new MacOSDocumentParser(),
+        home: '',
+        env: {},
+        eventKitHelper: '',
+        admission: new SemaphoreSlim(2),
+      },
+      { name, title: name, folder: '/nonexistent' },
+    );
+    this.#app = app;
+  }
+
+  protected sources(scope: ImportScope) {
+    return [new NotesSource(this.#app, scope)] as const;
+  }
+}
+
+// Hears a sync or a watch and shows nothing; skips has the imports it did not
+// finish.
+class Quiet implements WatchObserver {
+  readonly skips: { connector: string; why: string }[] = [];
+  start(): void {}
+  joined(): void {}
+  progress(): void {}
+  passed(): void {}
+  cleared(): void {}
+  waiting(): void {}
+  stopped(): void {}
+  unselected(): void {}
+  finish(): void {}
+  interrupted(): void {}
+  skipped(...[{ name }, why]: Parameters<SyncObserver['skipped']>): void {
+    this.skips.push({ connector: name, why });
+  }
+}
+
+// The CLI's imports of two apps, notes and tasks, over a settings folder and
+// a warehouse of their own, as main.ts builds them over the real ones.
+async function openImports(
+  apps: Readonly<Record<'notes' | 'tasks', App>>,
+  signal: AbortSignal,
+) {
+  const stack = new AsyncDisposableStack();
+  try {
+    const scratch = stack.use(
+      await new TemporaryFiles().directory('cli-imports-'),
+    );
+    const { connectionString: url } = stack.use(
+      await warehouses.database({ signal }),
+    );
+    // The commands let agent_reader read the warehouse. A role belongs to the
+    // whole server, which the tests share.
+    await query(
+      url,
+      'DO $$ BEGIN CREATE ROLE agent_reader; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$',
+    );
+    const root = join(scratch.path, 'Imports');
+    {
+      using file = Settings.open(root);
+      Settings.declaration.apply(file, { rows: 'keep' });
+    }
+    const installation = new CheckoutInstallation(import.meta.filename);
+    const power = stack.use(
+      new FakePowerHelper(scratch.path, {
+        system: 'fullWake',
+        source: 'battery',
+        thermal: 'nominal',
+      }),
+    );
+    const imports = new Imports(
+      Object.entries(apps).map(
+        ([name, app]) => new NotesConnector(url, name, app),
+      ),
+      root,
+      url,
+      stack.use(new Parsing(root, installation)),
+      new BackgroundWatch(root, installation),
+      new PowerHelper(power.path),
+    );
+    return {
+      url,
+      root,
+      imports,
+      [Symbol.asyncDispose]: () => stack.disposeAsync(),
+    };
+  } catch (error) {
+    await stack.disposeAsync();
+    throw error;
+  }
+}
+
+// The titles of a connector's rows in the warehouse.
+async function titles(url: string, connector: string): Promise<unknown[]> {
+  const rows = await query(
+    url,
+    `SELECT title FROM marts.${connector}_notes ORDER BY title`,
+  );
+  return rows.map(({ title }) => title);
+}
+
+// Where an import keeps its locks and its source's own files.
+function folder(root: string, selection: Selection): string {
+  using settings = new Settings(root);
+  return settings.directory(selection);
+}
+
+// Whether found gives true within 20 seconds.
+async function eventually(
+  found: () => boolean | Promise<boolean>,
+): Promise<boolean> {
+  return (
+    (await poll(async () => ((await found()) ? true : undefined), {
+      interval: 50,
+      signal: undefined,
+      clock: globalThis,
+      deadline: performance.now() + 20_000,
+    })) ?? false
+  );
+}
+
+const everything = (connector: string) => ({
+  connector,
+  scope: {},
+  includeAttachments: true,
+});
+
+test('a connector that is off keeps its rows, is not synced, and goes on from its checkpoint once it is on again', async (t) => {
+  const notes = new App({ home: ['groceries'], work: ['report'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  const work = {
+    connector: 'notes',
+    scope: { accountIds: ['work'] },
+    includeAttachments: false,
+  };
+  await imports.select([work, everything('tasks')], t.signal);
+  await imports.sync(undefined, new Quiet(), t.signal);
+  notes.notes.work?.push('review');
+
+  imports.disable(['notes']);
+  const observer = new Quiet();
+  await imports.sync(undefined, observer, t.signal);
+  const whileOff = {
+    rows: await titles(url, 'notes'),
+    reads: notes.reads.length,
+  };
+  const resumed = imports.enable(['notes']);
+  await imports.sync(undefined, new Quiet(), t.signal);
+
+  assert.deepEqual(whileOff, { rows: ['report'], reads: 1 });
+  assert.deepEqual(observer.skips, []);
+  assert.deepEqual(resumed, [work]);
+  assert.deepEqual(notes.reads, [
+    { accounts: ['work'], from: null },
+    { accounts: ['work'], from: { count: 1 } },
+  ]);
+  assert.deepEqual(await titles(url, 'notes'), ['report', 'review']);
+});
+
+test('a connector set up with another scope while it is off loads that scope from the start, without the rows of the first', async (t) => {
+  const notes = new App({ home: ['groceries'], work: ['report'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  const narrowed = (account: string) => ({
+    ...everything('notes'),
+    scope: { accountIds: [account] },
+  });
+  await imports.select([narrowed('work')], t.signal);
+  await imports.sync(undefined, new Quiet(), t.signal);
+  imports.disable(['notes']);
+
+  await imports.select([narrowed('home')], t.signal);
+  await imports.sync(undefined, new Quiet(), t.signal);
+
+  assert.deepEqual(notes.reads.at(-1), { accounts: ['home'], from: null });
+  assert.deepEqual(await titles(url, 'notes'), ['groceries']);
+});
+
+test('setup --connector changes only the connector it names: the others keep their selection, their rows and whether they are on', async (t) => {
+  const notes = new App({ home: ['groceries'], work: ['report'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url, root } = cli;
+  await imports.select([everything('notes'), everything('tasks')], t.signal);
+  await imports.sync(undefined, new Quiet(), t.signal);
+  {
+    // A user connector whose folder is gone since its setup.
+    using settings = new Settings(root);
+    settings.select([everything('gone')], {
+      facts: () => ({ narrowsBy: () => false, datedBy: null }),
+    });
+  }
+  imports.disable(['tasks']);
+  const program = new Program();
+  new SetupCommand(imports, t.signal).attach(program);
+
+  await program.parseAsync(
+    ['setup', '--json', '--connector', 'notes', '--account', 'work'],
+    { from: 'user' },
+  );
+
+  assert.deepEqual(imports.saved(), {
+    enabled: [
+      { ...everything('notes'), scope: { accountIds: ['work'] } },
+      everything('gone'),
+    ],
+    disabled: [everything('tasks')],
+  });
+  assert.deepEqual(await titles(url, 'notes'), []);
+  assert.deepEqual(await titles(url, 'tasks'), ['call']);
+});
+
+test('a connector turned off while a setup of another one runs stays off, and the setup is saved too', async (t) => {
+  const notes = new App({ home: ['groceries'], work: ['report'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports } = cli;
+  await imports.select([everything('notes'), everything('tasks')], t.signal);
+  const narrowed = { ...everything('notes'), scope: { accountIds: ['work'] } };
+  const discovery = Promise.withResolvers<void>();
+  notes.discovery = () => discovery.promise;
+
+  // The setup read the settings and clears the rows of the first selection.
+  const setup = imports.select([narrowed], t.signal);
+  const clearing = await eventually(() => notes.discoveries > 0);
+  imports.disable(['tasks']);
+  discovery.resolve();
+  await setup;
+
+  assert.equal(clearing, true);
+  assert.deepEqual(imports.saved(), {
+    enabled: [narrowed],
+    disabled: [everything('tasks')],
+  });
+});
+
+test('status gives the saved scope as data for a connector that is on, one that is off and one no folder holds, and null for one never set up', async (t) => {
+  const notes = new App({ home: ['groceries'], work: ['report'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, root } = cli;
+  const scope = { accountIds: ['work'] };
+  const idle = {
+    completedAt: null,
+    lastSuccessAt: null,
+    currentAsOf: null,
+    error: null,
+    streams: [],
+  };
+  const neverSetUp = await imports.status();
+  {
+    using settings = new Settings(root);
+    settings.select([everything('gone')], {
+      facts: () => ({ narrowsBy: () => false, datedBy: null }),
+    });
+  }
+  await imports.select(
+    [
+      { connector: 'notes', scope, includeAttachments: false },
+      { connector: 'tasks', scope, includeAttachments: true },
+    ],
+    t.signal,
+  );
+  imports.disable(['tasks', 'gone']);
+
+  const statuses = await imports.status();
+
+  assert.deepEqual(neverSetUp[0], {
+    connector: 'notes',
+    title: 'notes',
+    enabled: false,
+    selection: null,
+    scope: null,
+    includeAttachments: null,
+    state: null,
+    ...idle,
+  });
+  assert.deepEqual(statuses, [
+    {
+      connector: 'notes',
+      title: 'notes',
+      enabled: true,
+      selection: '1 account',
+      scope,
+      includeAttachments: false,
+      state: 'never',
+      ...idle,
+    },
+    {
+      connector: 'gone',
+      title: 'gone',
+      enabled: false,
+      selection: 'its saved selection',
+      scope: {},
+      includeAttachments: true,
+      state: null,
+      ...idle,
+    },
+    {
+      connector: 'tasks',
+      title: 'tasks',
+      enabled: false,
+      selection: '1 account',
+      scope,
+      includeAttachments: true,
+      state: null,
+      ...idle,
+    },
+  ]);
+});
+
+test('a watch stops the running pass of a connector that is turned off, recorded as cancelled, keeps its folder and its rows, and goes on from its checkpoint once it is on again', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url, root } = cli;
+  await imports.select([everything('notes')], t.signal);
+  const observer = new Quiet();
+  const stop = new AbortController();
+  notes.endless = true;
+  const watch = imports.watch(undefined, observer, stop.signal);
+  const attempts = async () => {
+    const rows = await query(
+      url,
+      'SELECT status FROM _warehouse.sync_attempts ORDER BY id',
+    );
+    return rows.map(({ status }) => status);
+  };
+  await using _ = {
+    async [Symbol.asyncDispose]() {
+      stop.abort();
+      await watch.catch((error: unknown) => {
+        if (error !== stop.signal.reason) throw error;
+      });
+    },
+  };
+  await eventually(() => notes.reads.length > 0);
+
+  imports.disable(['notes']);
+  await eventually(() => observer.skips.length > 0);
+  const cancelled = await attempts();
+  const whileOff = {
+    folder: existsSync(folder(root, everything('notes'))),
+    rows: await titles(url, 'notes'),
+  };
+  notes.endless = false;
+  imports.enable(['notes']);
+  const resumed = await eventually(
+    async () => (await attempts()).at(-1) === 'succeeded',
+  );
+
+  assert.deepEqual(observer.skips, [{ connector: 'notes', why: 'removed' }]);
+  assert.deepEqual(cancelled, ['cancelled']);
+  assert.deepEqual(whileOff, { folder: true, rows: ['groceries'] });
+  assert.equal(resumed, true);
+  assert.deepEqual(
+    notes.reads.map(({ from }) => from),
+    [null, { count: 1 }],
+  );
+  assert.deepEqual(await titles(url, 'notes'), ['groceries']);
+});
+
+test('a watch whose connector is given another scope removes the folder of the first import and loads the new scope from the start, without the rows of the first', async (t) => {
+  const notes = new App({ home: ['groceries'], work: ['report'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url, root } = cli;
+  const narrowed = (account: string) => ({
+    ...everything('notes'),
+    scope: { accountIds: [account] },
+  });
+  await imports.select([narrowed('work')], t.signal);
+  const stop = new AbortController();
+  notes.endless = true;
+  const watch = imports.watch(undefined, new Quiet(), stop.signal);
+  await using _ = {
+    async [Symbol.asyncDispose]() {
+      stop.abort();
+      await watch.catch((error: unknown) => {
+        if (error !== stop.signal.reason) throw error;
+      });
+    },
+  };
+  await eventually(() => notes.reads.length > 0);
+  const before = existsSync(folder(root, narrowed('work')));
+  notes.endless = false;
+
+  await imports.select([narrowed('home')], t.signal);
+  const loaded = await eventually(async () =>
+    (await titles(url, 'notes')).includes('groceries'),
+  );
+
+  assert.equal(before, true);
+  assert.equal(loaded, true);
+  assert.equal(existsSync(folder(root, narrowed('work'))), false);
+  assert.deepEqual(
+    notes.reads.find(({ accounts }) => accounts.includes('home')),
+    { accounts: ['home'], from: null },
+  );
+  assert.deepEqual(await titles(url, 'notes'), ['groceries']);
+});
+
+test('a sync or a watch of a connector that is off is refused, and so is a name no connector has', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports } = cli;
+  imports.enable(['notes', 'tasks']);
+  imports.disable(['notes']);
+
+  const sync = imports.sync(['notes'], new Quiet(), t.signal);
+  await assert.rejects(sync, {
+    message: 'notes is not enabled; run: enable notes',
+  });
+  const watch = imports.watch(['notes'], new Quiet(), t.signal);
+  await assert.rejects(watch, {
+    message: 'notes is not enabled; run: enable notes',
+  });
+  assert.throws(() => imports.enable(['tasks', 'nots']), {
+    message: 'Unknown connector nots. The connectors are notes, tasks.',
+  });
+  assert.throws(() => imports.disable(['tasks', 'nots']), {
+    message: 'Unknown connector nots. The connectors are notes, tasks.',
+  });
+  assert.deepEqual(imports.saved(), {
+    enabled: [everything('tasks')],
+    disabled: [everything('notes')],
+  });
+});

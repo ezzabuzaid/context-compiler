@@ -17,6 +17,8 @@ import { AppInstallation } from './app-installation.ts';
 import { BackgroundWatch } from './background-watch.ts';
 import { CheckoutInstallation } from './checkout-installation.ts';
 import { ApproveCommand } from './commands/approve.ts';
+import { DisableCommand } from './commands/disable.ts';
+import { EnableCommand } from './commands/enable.ts';
 import { OptionsCommand } from './commands/options.ts';
 import { SetupCommand } from './commands/setup.ts';
 import { StatusCommand } from './commands/status.ts';
@@ -147,6 +149,8 @@ const imports = new Imports(
 program.exitOverride();
 for (const command of [
   new SetupCommand(imports, shutdown.signal),
+  new EnableCommand(imports, shutdown.signal),
+  new DisableCommand(imports, shutdown.signal),
   new OptionsCommand(imports, shutdown.signal),
   new SyncCommand(imports, shutdown.signal),
   new StatusCommand(imports, shutdown.signal),

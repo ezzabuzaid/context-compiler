@@ -11,14 +11,15 @@ type StreamStatus = {
   readonly currentAsOf: string | null;
 };
 
-// A connector the user has not selected: the CLI knows only its name.
+// A connector that is off or was never set up. The CLI also prints the
+// selection it kept, which the page does not show.
 type DisabledConnector = {
   readonly connector: string;
   readonly title: string;
   readonly enabled: false;
 };
 
-// A selected connector and the state of its last pass; never: not synced yet.
+// An enabled connector and the state of its last pass; never: not synced yet.
 type EnabledConnector = {
   readonly connector: string;
   readonly title: string;

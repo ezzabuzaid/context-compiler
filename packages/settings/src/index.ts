@@ -1,4 +1,8 @@
-export { ConnectorRemovedError, Settings } from './settings.ts';
+export {
+  ConnectorRemovedError,
+  type SavedSelections,
+  Settings,
+} from './settings.ts';
 export {
   type ConnectorFacts,
   type Selection,

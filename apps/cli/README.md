@@ -1,6 +1,6 @@
 # Context Compiler CLI
 
-The CLI imports the apps on this Mac into the Postgres warehouse on devbox and keeps the imports current. You select the connectors one time with `setup`. Then `sync` loads them, and an agent reads the result with `psql` as `agent_reader`.
+The CLI imports the apps on this Mac into the Postgres warehouse on devbox and keeps the imports current. You turn connectors on with `setup` or `enable`. Then `sync` loads them, and an agent reads the result with `psql` as `agent_reader`.
 
 ```sh
 npx nx run cli:install-app        # builds Context Compiler.app into ~/Applications
@@ -17,23 +17,43 @@ The installed app writes its errors and the warnings and errors of its page to `
 
 | Command                               | What it does                                                                        |
 | ------------------------------------- | ----------------------------------------------------------------------------------- |
-| `setup`                               | Selects the connectors. Flags narrow each one to accounts, collections or dates.    |
+| `setup`                               | Turns connectors on. Flags narrow each one to accounts, collections or dates.       |
+| `enable <connector...>`               | Turns connectors on with the selection each one had, or with everything.            |
+| `disable <connector...>`              | Stops the import of connectors. Their data and their selections stay.               |
 | `options <connector>`                 | Lists the account and collection IDs for the narrowing flags.                       |
-| `sync`                                | Loads each selected connector one time. Ctrl-C stops it, and the next sync resumes. |
+| `sync`                                | Loads each enabled connector one time. Ctrl-C stops it, and the next sync resumes.  |
 | `sync watch`                          | Loads again each time the store of an app changes, until you stop it.               |
 | `sync watch start`, `restart`, `stop` | Runs `sync watch` in the background as a launchd job of your user.                  |
-| `status`                              | Shows each connector, whether it is enabled, and its last sync.                     |
+| `status`                              | Shows each connector, whether it is enabled, its selection, and its last sync.      |
 | `approve <folder>`                    | In the app only: approves your connector in a folder of `Connectors`, as it is now. |
 
 `--json` prints JSON and never prompts. `--help` gives the flags of each command.
 
 The first Ctrl-C, SIGTERM or SIGHUP stops the work of a command and its cleanup runs; then the process dies by that signal, so `sync && next` does not run `next`. A second one ends the process at once. While `sync` or `sync watch` shows its progress in a terminal, the progress reads the keys itself, so a typed Ctrl-C ends the process at once, also by SIGINT.
 
+## Turn connectors on and off
+
+```sh
+context-compiler disable mail                          # stops the import of Mail
+context-compiler enable mail                           # Mail resumes
+context-compiler setup --connector mail --account <id> # Mail loads only this account
+```
+
+Each command changes only the connectors that you name. The other connectors stay as they are.
+
+- `disable` stops the import of a connector, and a pass that runs stops within seconds. The rows in the warehouse, the selection and the checkpoints stay.
+- `enable` turns a connector on with the selection that it had: its accounts, collections, dates and attachments choice. The import resumes from its checkpoints. A connector that had no selection loads everything.
+- `setup --connector <name>` saves a new selection for the connector and turns it on. When the new selection is different from the saved one, `setup` clears the rows of the connector, and the next sync loads it again from the start. This is also true for a connector that is off. When the selection is the same, the rows stay.
+- `setup --connector mail` with no narrowing flag means everything. If Mail was narrowed, this command clears its rows, and the next sync loads all of Mail. To turn on a narrowed connector again, use `enable`.
+- `setup` with no `--connector` asks you in the terminal. A connector that you clear in the list is turned off, and its data stays.
+
+`status --json` gives the saved selection of each connector, on or off: `selection` in words, and `scope` and `includeAttachments` as data. The three fields are `null` for a connector that was never set up.
+
 ## Where the data goes
 
-Every import loads into the one Postgres warehouse on devbox: one view for each stream in `marts`, and `marts.catalog` describes each column. The selection is in `settings.sqlite` in `~/Library/Application Support/Context Compiler/Imports`. `--directory <path>` selects a different folder.
+Every import loads into the one Postgres warehouse on devbox: one view for each stream in `marts`, and `marts.catalog` describes each column. The selections are in `settings.sqlite` in `~/Library/Application Support/Context Compiler/Imports`. `--directory <path>` selects a different folder.
 
-`setup`, `sync`, `sync watch start` and `sync watch restart` create or update the tables and views of the warehouse, so they need to reach it. `sync watch` does not change them. When one connector fails in `sync watch`, `status` shows the error, and the other connectors keep loading.
+`setup`, `sync`, `sync watch start` and `sync watch restart` create or update the tables and views of the warehouse, so they need to reach it. `sync watch` does not change them. `enable` and `disable` change only `settings.sqlite`. When one connector fails in `sync watch`, `status` shows the error, and the other connectors keep loading.
 
 ## Things to know
 

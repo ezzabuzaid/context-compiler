@@ -35,21 +35,23 @@ npx nx run cli:start -- <command>
 
 ## Three facts that explain the rest
 
-- **One selection.** `setup` writes the whole selection, never a delta. A connector you leave out is no longer imported, and its import is deleted. That is why `setup --connector mail` can silently drop everything else: to add a connector without losing the rest, name all of them.
-- **One import per scope.** An import is folded from its connector, its accounts, its collections, its dates and its attachment choice. Narrowing a connector therefore starts a different import and deletes the earlier one rather than migrating it: the data is rebuildable by syncing, so nothing is carried over.
+- **Each connector changes alone.** The CLI keeps one selection per connector: whether it is on, its scope and its attachment choice. `setup --connector`, `enable` and `disable` change only the connectors they name. `disable` keeps the connector's rows, selection and checkpoints, so `enable` resumes where it stopped.
+- **One import per scope.** An import is folded from its connector, its accounts, its collections, its dates and its attachment choice. A `setup` that changes any of them, also on a connector that is off, clears that connector's rows, and the next sync loads it from the start. `setup --connector mail` with no narrowing flag means everything, so on a narrowed Mail it clears and reloads. A `setup` with the selection it already has keeps the rows.
 - **One owner per import.** Every process that imports, a sync or a watch, takes a claim on an import. A second sync of the same import waits for the running pass and shows its result; a sync of an import a watch owns skips it and reports `watched`.
 
 ## Commands
 
-| Command                         | What it does                                                                  |
-| ------------------------------- | ----------------------------------------------------------------------------- |
-| `status`                        | Every connector, enabled or not, with its scope, pass state and freshness.    |
-| `options <connector>`           | The account and collection IDs that `setup` can narrow to.                    |
-| `setup`                         | Choose the connectors and narrow them; prompts unless `--connector` is given. |
-| `sync`                          | Run one pass of each selected connector, or of the `--connector` ones.        |
-| `sync watch`                    | The same, again on each change the apps report, until stopped.                |
-| `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.           |
-| `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.     |
+| Command                         | What it does                                                               |
+| ------------------------------- | -------------------------------------------------------------------------- |
+| `status`                        | Every connector, enabled or not, with its scope, pass state and freshness. |
+| `options <connector>`           | The account and collection IDs that `setup` can narrow to.                 |
+| `setup`                         | Turn connectors on and narrow them; prompts unless `--connector` is given. |
+| `enable <connector...>`         | Turn connectors on with the selection each one had, or with everything.    |
+| `disable <connector...>`        | Stop importing connectors; their rows, selections and checkpoints stay.    |
+| `sync`                          | Run one pass of each enabled connector, or of the `--connector` ones.      |
+| `sync watch`                    | The same, again on each change the apps report, until stopped.             |
+| `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.        |
+| `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.  |
 
 Every command takes `--json`, which prints JSON and never prompts. Two options belong to the program, not to a command, and must come before the command name: `--directory <path>` picks another store, and `--transcription-model <id|off>` sets the speech model used for audio, by its id, such as `Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf:Q8_0`; a missing id is refused with the installed ids. After the command name they fail as unknown options.
 
@@ -57,7 +59,7 @@ Every command takes `--json`, which prints JSON and never prompts. Two options b
 
 Do this in order; each step answers what the next one needs.
 
-**1. Learn the names.** `status --json` lists every connector the CLI knows, with `enabled` saying which are imported: `accounts`, `activity`, `arc`, `books`, `calendar`, `call-history`, `chrome`, `clock`, `contacts`, `dia`, `edge`, `instagram`, `mail`, `messages`, `notes`, `notification-center`, `opensooq`, `reminders`, `safari`, `slack`, `teams`, `wallet`, `whatsapp`.
+**1. Learn the names.** `status --json` lists every connector the CLI knows, with `enabled` saying which are imported and `scope` what each is narrowed to: `accounts`, `activity`, `arc`, `books`, `calendar`, `call-history`, `chrome`, `clock`, `contacts`, `dia`, `edge`, `instagram`, `mail`, `messages`, `notes`, `notification-center`, `opensooq`, `reminders`, `safari`, `slack`, `teams`, `wallet`, `whatsapp`.
 
 **2. Learn what it can be narrowed to.** `options <connector> --json` returns groups of choices, each with the flag that sets it (`--account` or `--collection`) and the IDs. Listing them opens the app on some connectors, so this is where macOS usually asks for access first.
 
@@ -65,7 +67,7 @@ Do this in order; each step answers what the next one needs.
 npx nx run cli:start -- --json options mail
 ```
 
-**3. Write the selection.** Repeat `--connector` for each connector. The narrowing flags belong to the `--connector` before them, in the order typed, so a flag typed before any `--connector` is an error and one after `--connector slack` narrows Slack, not Mail. Dates are `YYYY-MM-DD` on this Mac's clock: `--since` includes that day and `--until` includes the whole of it.
+**3. Turn it on.** To resume a connector that was on before, or to import all of a new one, run `enable <connector>`. To narrow it, run `setup` and repeat `--connector` for each connector to change; the ones you do not name stay as they are. `setup` replaces the whole scope of a connector it names, so give every flag it should keep. The narrowing flags belong to the `--connector` before them, in the order typed, so a flag typed before any `--connector` is an error and one after `--connector slack` narrows Slack, not Mail. Dates are `YYYY-MM-DD` on this Mac's clock: `--since` includes that day and `--until` includes the whole of it.
 
 ```sh
 npx nx run cli:start -- setup \
@@ -74,13 +76,13 @@ npx nx run cli:start -- setup \
   --sync
 ```
 
-`--no-attachments` applies to the connector before it and imports metadata without the attachment files. `--sync` saves, then runs one pass of everything selected; without it, nothing is imported yet.
+`--no-attachments` applies to the connector before it and imports metadata without the attachment files. `--sync` saves, then runs one pass of every enabled connector, not only of those named; without it, nothing is imported yet.
 
 A scope the connector cannot honor is refused with its reason: a collection on a connector that has none, a date range on one whose records carry no date, or a start that does not precede its end. Fix the flag rather than working around the refusal.
 
-With no terminal, or under `--json`, `setup` without `--connector` fails with "Name the connectors to import with --connector" instead of prompting. A prompt-driven setup needs a terminal, and Ctrl-C there saves nothing and exits 130.
+With no terminal, or under `--json`, `setup` without `--connector` fails with "Name the connectors to import with --connector" instead of prompting. A prompt-driven setup needs a terminal, and Ctrl-C there saves nothing and exits 130; a connector unticked there is turned off and keeps its data.
 
-**4. Import.** `sync`, or `sync --connector mail messages`; with nothing selected it fails with "No connectors are set up; run: setup". This is where a missing macOS grant usually surfaces, because the first pass is the first real read. A connector that fails names its remedy in the error; the grant belongs to the program that reads, which is the terminal app running the CLI. The permission table in the repository README (`../../../README.md#permissions`) says which grant each connector needs.
+**4. Import.** `sync`, or `sync --connector mail messages`; with nothing enabled it fails with "No connector is enabled; run: setup", and naming one that is off fails with "mail is not enabled; run: enable mail". This is where a missing macOS grant usually surfaces, because the first pass is the first real read. A connector that fails names its remedy in the error; the grant belongs to the program that reads, which is the terminal app running the CLI. The permission table in the repository README (`../../../README.md#permissions`) says which grant each connector needs.
 
 A pass reads what the apps have written on disk. Slack, Teams and WhatsApp save only what their running app loaded on this Mac, so a pass over a closed one imports nothing new: say that rather than reporting it current.
 
@@ -91,7 +93,8 @@ Without a terminal, a sync prints one JSON object per line as each connector's p
 - `succeeded`: the pass loaded. `written` counts rows written, `deleted` rows removed.
 - `partial`: some copies loaded and some failed. `error` names each failure once, with the streams it took.
 - `failed`: no copy loaded. `error` carries what the user must do, when the user can do anything.
-- `cancelled`: another setup removed the connector mid-pass. Not a failure.
+- `cancelled`: the pass was stopped before it finished, for example because its connector was turned off. Not a failure.
+- `removed`: the connector was turned off, or given another selection, while the sync ran. Not a failure.
 - `watched`: a sync watch owns this import, so this sync left it alone. Not a failure.
 - `interrupted`: the pass it waited for stopped first.
 - `cleared`: a stream changed its declarations (for example its primary key), so the import dropped that copy's rows and loads it again. Not a failure; `error` says what changed.
@@ -109,21 +112,23 @@ Two ways, and only one process may own an import at a time:
 
 macOS charges the background job's reads to the program the job runs, not to the terminal: connectors that worked in the terminal fail there until that program has Full Disk Access. Started from Context Compiler.app (`npx nx run cli:install-app`, then `context-compiler sync watch start`), the job runs the app, and the user grants the app once; the grant stays after a rebuild or a Node upgrade. Started from a checkout, it runs `node`. `start` prints the program to grant, `sync watch restart` restarts the job once the grant is given, and `sync watch stop` removes it. The job's own errors, and one timed line for each step of each stop (the cause, each connector's watch ending, the helpers and pools closed, the exit; read it when `launchctl list` shows a last exit of -9), go to `sync-watch.log` in the store root; the passes show in `status`.
 
-A watch follows the selection: a connector a later `setup` adds starts being watched within a second, and one removed or narrowed ends its watch.
+A watch follows the selections: a connector that `enable` or `setup` turns on starts being watched within a second. One that is turned off ends its watch and keeps its data; one that is given another scope loads it from the start.
 
 ## Read status
 
 `status --json` returns an array, one object per connector, enabled ones first. The fields that matter:
 
-| Field           | Meaning                                                                   |
-| --------------- | ------------------------------------------------------------------------- |
-| `enabled`       | Whether `setup` selected it.                                              |
-| `selection`     | The saved narrowing, in words.                                            |
-| `state`         | `never`, `running`, `succeeded`, `partial`, `failed` or `cancelled`.      |
-| `lastSuccessAt` | When its last pass loaded.                                                |
-| `currentAsOf`   | When what it loaded last matched the app's store: the freshness to quote. |
-| `error`         | The failure and its remedy, or null when the connector is fine.           |
-| `streams`       | Each stream's state and freshness, for when only some of them failed.     |
+| Field                | Meaning                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| `enabled`            | Whether it is imported.                                                                   |
+| `selection`          | The saved selection in words, on or off; null when it was never set up.                   |
+| `scope`              | The same as data: `accountIds`, `collectionIds`, `startAt`, `endAt`; `{}` is everything.  |
+| `includeAttachments` | Whether it imports attachment files; null when it was never set up.                       |
+| `state`              | `never`, `running`, `succeeded`, `partial`, `failed` or `cancelled`; null when it is off. |
+| `lastSuccessAt`      | When its last pass loaded.                                                                |
+| `currentAsOf`        | When what it loaded last matched the app's store: the freshness to quote.                 |
+| `error`              | The failure and its remedy, or null when the connector is fine.                           |
+| `streams`            | Each stream's state and freshness, for when only some of them failed.                     |
 
 `status` exits 0 even when a connector failed, so treat `error` and `state` as the answer, not the exit status. A `running` state can be a pass a killed sync left behind: compare `lastSuccessAt` before saying it is importing now.
 
@@ -135,7 +140,7 @@ The local store defaults to `~/Library/Application Support/Context Compiler/Impo
 
 ```text
 Imports/
-  settings.sqlite                 the CLI's own selection
+  settings.sqlite                 each connector's selection, on or off
   sync-watch.log                  the background job's errors and its stop timeline
   <connector>/<16 hex>/           the locks of one import, folded from its scope
 ```
@@ -144,14 +149,15 @@ The 16 hex digits are the first characters of the SHA-256 of the scope, so the f
 
 ## Rules
 
-- Never call `setup` with one `--connector` to add a connector unless the user wants the rest dropped. Read `status --json` first, then name every connector that should stay.
-- A `setup` that changes a scope deletes that connector's import, so the next sync starts from nothing. Tell the user before doing it, and expect the next pass to be long: widening a date range is the common case.
+- Turn a connector on again with `enable`, never with a bare `setup --connector <name>`: no narrowing flag means everything, so it clears a narrowed connector and loads it again. Read `scope` in `status --json` before you run `setup` on a connector that has one.
+- To stop an import, use `disable`. It deletes nothing.
+- A `setup` that changes a scope clears that connector's rows, so the next sync starts from nothing. Tell the user before doing it, and expect the next pass to be long: widening a date range is the common case.
 - Prefer `sync` for a one-off question, and neither when a watch already keeps the data current: check `currentAsOf` before syncing.
 - Everything here can be rebuilt by syncing again, so a broken import has one fix: sync it, or set it up again. Do not repair its files by hand.
 - Reply with what changed for the user, not with the raw lines: which connectors are now imported, how fresh each one is, and what the user must do about any failure.
 
 ## Done when
 
-- The selection in `status` is the one the user asked for, and nothing they wanted is missing from it.
+- The selections in `status` are the ones the user asked for, and nothing they wanted is missing from them.
 - Every connector the question depends on has a `currentAsOf` that can be stated, or a failure whose remedy was passed on.
 - Anything left unsynced, unwatched or narrowed is named as such, in terms the user can act on.

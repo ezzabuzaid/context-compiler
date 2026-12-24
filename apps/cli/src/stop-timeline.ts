@@ -1,6 +1,6 @@
 // The steps of a stop on stderr, one line each with its time, so the log of
 // the background watch names the step that held a stop launchd ended with
-// SIGKILL after its 20 seconds (#9491). Nothing shows until a stop begins.
+// SIGKILL at the job's ExitTimeOut (#9491). Nothing shows until a stop begins.
 
 // A plain boolean; the lint refuses a module-level let.
 const stop = { began: false };

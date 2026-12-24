@@ -61,7 +61,7 @@ apps/cli/              The CLI
 apps/desktop/          The Electron app: a tray app and a page over the CLI's --json output
 apps/                  Other pipelines and agents on elt (ipay, startup-credits, …)
 packages/connectors/   One package for each connector, with Connector and its discovery
-packages/settings/     The selection that the CLI keeps in settings.sqlite
+packages/settings/     The selections that the CLI keeps in settings.sqlite
 docs/                  Ledgers of copied code
 ```
 

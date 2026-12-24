@@ -120,7 +120,8 @@ export class CopyCleared {
 export type ImportOutcome =
   // The passes ran; the import's sync history records how each stream went.
   | { readonly status: 'imported' }
-  // The user removed the connector while its pass ran; its import is now stale.
+  // The user turned the connector off or gave it another selection while its
+  // pass ran.
   | { readonly status: 'removed' }
   // No connection could be built; the settings keep why, for status.
   | { readonly status: 'unconnected'; readonly error: unknown };
@@ -360,7 +361,7 @@ export abstract class Connector {
   }
 
   // One pass of this connector's import, as every host runs it inside the
-  // import's flight: stopped once the user removes the connector or signal
+  // import's flight: stopped once the user turns the connector off or signal
   // aborts, as a flight's lease does once the flight is no longer its
   // leader's, its outcome in the import's sync history, and in the settings
   // any failure that history could not record, a failure to connect among
@@ -409,9 +410,9 @@ export abstract class Connector {
   // retries it, as it retries every copy that failed for a system reason.
   // The pipeline refreshes the import's derived data after each pass, in the
   // background, so the import never waits on it.
-  // Ends once the user removes the connector, once its source's change
-  // signals cannot be declared or break the contract, or quietly once signal
-  // aborts; otherwise it lasts as long as the process.
+  // Ends once the user turns the connector off or gives it another selection,
+  // once its source's change signals cannot be declared or break the contract,
+  // or quietly once signal aborts; otherwise it lasts as long as the process.
   async watch(
     settings: Settings,
     selection: Selection,

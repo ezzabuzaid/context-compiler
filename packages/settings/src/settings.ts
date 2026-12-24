@@ -25,10 +25,12 @@ const heartbeatMs = 1_000;
 // and chooses what a changed declaration does with their rows; a Settings
 // only checks them (#6879). A selection and a failure name their import by
 // its folder relative to the root, so a store moved to another folder still
-// names its imports.
+// names its imports. A connector that is off keeps its row, with enabled 0;
+// the default turns on each selection that an earlier declaration saved,
+// which held only connectors that were on.
 const settingsTables = new SqliteDeclaration(
   [
-    'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL)',
+    'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)))',
     'CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failed_at TEXT NOT NULL)',
     'CREATE TABLE transcription (id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL)',
   ],
@@ -52,6 +54,17 @@ function importFolder(selection: Selection): string {
   return join(selection.connector, key);
 }
 
+// The values of a selection's row: connector, scope, include_attachments and
+// directory.
+function rowValues(selection: Selection): [string, string, number, string] {
+  return [
+    selection.connector,
+    JSON.stringify(selection.scope),
+    selection.includeAttachments ? 1 : 0,
+    importFolder(selection),
+  ];
+}
+
 // Why a connector's import failed in a way its sync history in the warehouse
 // cannot record: the import never connected, or the history itself could not
 // install or record.
@@ -60,16 +73,33 @@ type ConnectionFailure = {
   failedAt: string;
 };
 
-// The reason a running import stops when the user removes its connector.
+// What the user chose for each connector: the ones whose imports run, and the
+// ones that are off, whose rows, checkpoints and folder stay for the day they
+// are turned on again. Both in the order they were first set up.
+export type SavedSelections = {
+  readonly enabled: readonly Selection[];
+  readonly disabled: readonly Selection[];
+};
+
+function parseRow(row: Record<string, unknown>): Selection {
+  return {
+    connector: String(row.connector),
+    scope: JSON.parse(String(row.scope)),
+    includeAttachments: row.include_attachments === 1,
+  };
+}
+
+// The reason a running import stops when the user turns its connector off or
+// gives it another selection.
 export class ConnectorRemovedError extends Error {
   override name = 'ConnectorRemovedError';
 
   constructor(connector: string) {
-    super(`${connector} was removed from the selection`);
+    super(`${connector} was turned off or given another selection`);
   }
 }
 
-// One host's settings under root: settings.sqlite holds the selection and each
+// One host's settings under root: settings.sqlite holds the selections and each
 // import's connection failure; each import keeps its locks in its own
 // directory beside it.
 export class Settings implements Disposable {
@@ -114,17 +144,26 @@ export class Settings implements Disposable {
     return join(this.root, 'settings.sqlite');
   }
 
-  selections(): Selection[] {
-    return this.settings
-      .prepare(
-        'SELECT connector, scope, include_attachments FROM selections ORDER BY position',
-      )
-      .all()
-      .map((row) => ({
-        connector: String(row.connector),
-        scope: JSON.parse(String(row.scope)),
-        includeAttachments: row.include_attachments === 1,
-      }));
+  // Every saved selection, read at once, so a connector turned on or off
+  // meanwhile shows on one side only.
+  saved(): SavedSelections {
+    const { enabled = [], disabled = [] } = Object.groupBy(
+      this.settings
+        .prepare(
+          'SELECT connector, scope, include_attachments, enabled FROM selections ORDER BY position',
+        )
+        .all(),
+      (row) => (row.enabled === 1 ? 'enabled' : 'disabled'),
+    );
+    return {
+      enabled: enabled.map(parseRow),
+      disabled: disabled.map(parseRow),
+    };
+  }
+
+  // The selections whose imports run.
+  enabled(): readonly Selection[] {
+    return this.saved().enabled;
   }
 
   // The transcription model the user chose, by its id (its store and its id
@@ -149,8 +188,9 @@ export class Settings implements Disposable {
         .run(model);
   }
 
-  // Saves a selection that has no problems and forgets the failures of every
-  // other import. The imports it no longer names are left stale.
+  // Saves selections that have no problems, turns their connectors on, and
+  // leaves every other connector as it is. The import each one replaces is
+  // left stale and its failure forgotten.
   select(
     selections: readonly Selection[],
     { facts }: { facts: (connector: string) => ConnectorFacts },
@@ -160,18 +200,10 @@ export class Settings implements Disposable {
     transaction(
       this.settings,
       () => {
-        this.settings.exec('DELETE FROM selections');
-        const insert = this.settings.prepare(
-          'INSERT INTO selections VALUES(?,?,?,?,?)',
+        const save = this.settings.prepare(
+          'INSERT INTO selections (connector, scope, include_attachments, directory, enabled) VALUES (?, ?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET scope = excluded.scope, include_attachments = excluded.include_attachments, directory = excluded.directory, enabled = 1',
         );
-        for (const [position, selection] of selections.entries())
-          insert.run(
-            position,
-            selection.connector,
-            JSON.stringify(selection.scope),
-            selection.includeAttachments ? 1 : 0,
-            importFolder(selection),
-          );
+        for (const selection of selections) save.run(...rowValues(selection));
         this.settings.exec(
           'DELETE FROM connection_failures WHERE directory NOT IN (SELECT directory FROM selections)',
         );
@@ -180,15 +212,56 @@ export class Settings implements Disposable {
     );
   }
 
-  // Every import directory but the selected one of each connector, including
-  // those of connectors no longer selected. A host removes each once no pass
-  // runs it, since a pass keeps its locks inside. Only a folder named as
-  // importFolder names one is an import: the hosts' single flight keeps its
+  // Turns connectors on with the selection each one kept, or with everything
+  // when it never had one, and gives those selections.
+  enable(connectors: readonly string[]): readonly Selection[] {
+    return transaction(
+      this.settings,
+      () => {
+        const turnOn = this.settings.prepare(
+          'INSERT INTO selections (connector, scope, include_attachments, directory, enabled) VALUES (?, ?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET enabled = 1',
+        );
+        for (const connector of connectors)
+          turnOn.run(
+            ...rowValues({ connector, scope: {}, includeAttachments: true }),
+          );
+        return this.enabled().filter(({ connector }) =>
+          connectors.includes(connector),
+        );
+      },
+      { mode: 'immediate' },
+    );
+  }
+
+  // Turns connectors off. Each keeps its selection, its import and that
+  // import's connection failure; one with no selection is off already. Gives
+  // the selections kept.
+  disable(connectors: readonly string[]): readonly Selection[] {
+    return transaction(
+      this.settings,
+      () => {
+        const turnOff = this.settings.prepare(
+          'UPDATE selections SET enabled = 0 WHERE connector = ?',
+        );
+        for (const connector of connectors) turnOff.run(connector);
+        return this.saved().disabled.filter(({ connector }) =>
+          connectors.includes(connector),
+        );
+      },
+      { mode: 'immediate' },
+    );
+  }
+
+  // Every import directory but the saved one of each connector, on or off: a
+  // connector that is off resumes the import it kept. A host removes each once
+  // no pass runs it, since a pass keeps its locks inside. Only a folder named
+  // as importFolder names one is an import: the hosts' single flight keeps its
   // key locks in a folder of root too, and removing one while a process uses
   // root lets a second leader run the same key.
   staleImports(): string[] {
+    const { enabled, disabled } = this.saved();
     const kept = new Set(
-      this.selections().map((selection) => this.directory(selection)),
+      [...enabled, ...disabled].map((selection) => this.directory(selection)),
     );
     return readdirSync(this.root, { withFileTypes: true })
       .filter((connector) => connector.isDirectory())
@@ -200,7 +273,7 @@ export class Settings implements Disposable {
       .filter((directory) => !kept.has(directory));
   }
 
-  // Aborts with ConnectorRemovedError once the selection no longer names this
+  // Aborts with ConnectorRemovedError once no connector that is on has this
   // import. It reads the settings again only when the data version says a
   // connection committed, on each heartbeat of clock: an app gives globalThis.
   // The data version's connection runs no other query (its ADR 0001), and it
@@ -215,7 +288,7 @@ export class Settings implements Disposable {
   ): Disposable & { readonly signal: AbortSignal } {
     const folder = importFolder(selection);
     const selected = this.settings.prepare(
-      'SELECT 1 FROM selections WHERE directory = ?',
+      'SELECT 1 FROM selections WHERE directory = ? AND enabled = 1',
     );
     const held = new DisposableStack();
     const version = held.use(new DataVersion(this.#path));
