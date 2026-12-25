@@ -11,13 +11,15 @@ Do not run `sync`, `setup` or `sync watch` from the checkout for this. `apps/cli
 
 ## Command-line tool
 
+While the installed app is older than the checkout, run each command of the checkout's CLI with `--directory`, `HOME` and `XDG_CONFIG_HOME` in temporary folders. A command gives the settings store that it opens the tables of the checkout, and the older app needs its own. `--help` and a usage error open no store.
+
 ```sh
 npx nx run cli:build
 store=$(mktemp -d)
-node apps/cli/dist/main.js --directory "$store" status --json
+HOME="$store/home" XDG_CONFIG_HOME="$store/config" node apps/cli/dist/main.js --directory "$store" status --json
 ```
 
-`status`, `options`, `enable` and `disable` are safe: they change only the settings in `$store`, where every connector starts off. Never leave `--directory` out: the default is the user's own settings. Run the command that changed, then run it in a way that must fail, such as with an unknown connector. Read the text and the exit code of both. Delete `$store`.
+`status`, `options`, `enable`, `disable`, `speech-model`, `notify after` and `notify snooze` are safe: they change only the settings in `$store`, where every connector starts off. Never leave `--directory` out: the default is the user's own settings. `speech-model` also joins the worker pools of the computer, whose store is in `$HOME/Library/Application Support/zukhruf-pool`, so give it a temporary `HOME`. `google sign-in` is not safe: `--directory` does not move the Google client and grant, which it keeps in `$XDG_CONFIG_HOME/context-compiler`, or in `~/.config/context-compiler` when that variable is not set. It opens the browser when no stored grant covers the sign-in. Run the command that changed, then run it in a way that must fail, such as with an unknown connector. Read the text and the exit code of both. Delete `$store`.
 
 ## Desktop app
 

@@ -62,7 +62,7 @@ apps/desktop/          The Electron app: a tray app and a page over the CLI's --
 apps/                  Other pipelines and agents on elt (ipay, startup-credits, …)
 packages/connectors/   One package for each connector, with Connector and its discovery
 packages/imports/      The syncs and the watch that the CLI runs over the enabled connectors
-packages/settings/     The selections that the CLI keeps in settings.sqlite
+packages/settings/     What the CLI keeps in settings.sqlite: the selections, the chosen speech model, the watch job's run, the notify limit and snoozes, the causes of failures, the phases of a pass, and the connectors that a host could not load
 docs/                  Ledgers of copied code
 ```
 

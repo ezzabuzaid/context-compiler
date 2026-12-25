@@ -14,4 +14,4 @@ Both group failures by their exact error text, in the order each text first appe
 - `streamFailures()` takes each failed stream's error from `readStreamFailures()` of `status/cause.ts`, which passes over a stopped attempt, not the copies' failures of one pass.
 - It writes no `The following copies did not load completely:` lead.
 
-Why: status shows a connector's state from the newest attempt of each stream that was not stopped (#4378, #9854), and `never` when each one was, which no single pass describes.
+Why: status shows a connector's state from the newest attempt of each stream that was not stopped (#4378, #9854), and `waiting` when each one was, which no single pass describes.

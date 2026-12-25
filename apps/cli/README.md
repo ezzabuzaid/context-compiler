@@ -9,7 +9,7 @@ context-compiler [--directory <path>] <command>
 
 `install-app` first refuses to deploy while this repository's or `../elt`'s sources or manifests have uncommitted or untracked changes (`cli:deploy-check`), since the app bundles both shared checkouts. It then signs the app with the team's Developer ID, links `context-compiler` in `~/.local/bin` and, when the background watch of the default folder runs, restarts it on the new version. From a checkout, `npx nx run cli:start -- <command>` runs the same commands with `node`.
 
-Context Compiler.app holds two programs. Its executable, `Context Compiler`, is the Electron app of `apps/desktop`: a menu bar item and a window that lists the connectors from `context-compiler status --watch --json`. Beside it, `Contents/MacOS/context-compiler` is this CLI, which the link in `~/.local/bin` and the background watch run. `install-app` stops the background watch and quits a running Context Compiler before it replaces the app, and at the end starts both again, the app in the background.
+Context Compiler.app holds two programs. Its executable, `Context Compiler`, is the Electron app of `apps/desktop`: a menu bar item and a window with a page for Overview, for Setup and for each connector, which it draws from `context-compiler status --watch --json`. Beside it, `Contents/MacOS/context-compiler` is this CLI, which the link in `~/.local/bin` and the background watch run. `install-app` stops the background watch and quits a running Context Compiler before it replaces the app, and at the end starts both again, the app in the background.
 
 The installed app writes its errors and the warnings and errors of its page to `~/Library/Application Support/Context Compiler/Desktop/logs/main.log`.
 
