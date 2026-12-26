@@ -39,13 +39,18 @@ export class Notifications {
         .map((problem) => new ProblemNotice(problem, host))
         .map((notice) => [notice.id, notice]),
     );
-    this.#takeBack(this.#shown.ids.union(this.#posted).difference(lasting));
+    const told = this.#shown.ids.union(this.#posted);
+    this.#takeBack(told.difference(lasting));
     if (this.#earlier.size > 0) void this.#followEarlier(lasting);
     this.#earlier = new Set();
     for (const [id, notice] of lasting) {
-      if (this.#posted.has(id) || this.#shown.ids.has(id)) continue;
       const words = message(current, notice.problem);
-      if (words !== null) this.#post(notice, words);
+      if (words === 'unknown') continue;
+      // The feed lists a problem until the next pass ends, also when the user
+      // has already done what it asked for.
+      if (words === 'none') {
+        if (told.has(id)) this.#takeBack(new Set([id]));
+      } else if (!told.has(id)) this.#post(notice, words);
     }
   }
 

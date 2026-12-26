@@ -9,17 +9,16 @@ import { streamCounts } from '../../contract/stream-counts.ts';
 
 type Message = { readonly title: string; readonly body: string };
 
-// What a notification says of a problem. Null when the problem does not wait
+// What a notification says of a problem. None when the problem does not wait
 // for the user: the connector is off, or it fails for a permission, which is a
-// problem of its own. Null too until the feed has read the permissions and the
-// connectors, which tell that. A connector that only lacks the Google sign-in
-// has no failure of its own, so its problem is told as that need, and not at all
-// once the user has signed in.
+// problem of its own. Unknown while the feed has not read what tells that. A
+// connector that only lacks the Google sign-in has no failure of its own, so its
+// problem is told as that need, and not at all once the user has signed in.
 export function message(
   feed: OpenFeed,
   problem: LastingProblem,
-): Message | null {
-  if (feed.permissions.kind === 'reading') return null;
+): Message | 'none' | 'unknown' {
+  if (feed.permissions.kind === 'reading') return 'unknown';
   const need = needs(feed).find((other) => isAbout(other, problem));
   switch (need?.kind) {
     case 'permission': {
@@ -45,8 +44,19 @@ export function message(
         body: partialFailure(need.state.cause),
       };
     default:
-      return null;
+      return isKnown(feed, problem) ? 'none' : 'unknown';
   }
+}
+
+// Whether the feed has read all that could make the problem a need. How the
+// passes of a connector went is in the warehouse, so it is unknown without it.
+function isKnown(
+  { imports, google }: OpenFeed,
+  problem: LastingProblem,
+): boolean {
+  return problem.kind === 'permission'
+    ? imports.kind !== 'reading'
+    : imports.kind === 'reachable' && google.kind !== 'reading';
 }
 
 function isAbout(need: Need, problem: LastingProblem): boolean {
