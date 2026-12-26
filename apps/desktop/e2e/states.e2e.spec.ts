@@ -21,16 +21,16 @@ const electronApp = resolve(
   z.string().parse(createRequire(import.meta.url)('electron')),
   '../../..',
 );
-// The approved screenshots, made on macOS with the light theme, the only one
-// the app has.
+// The approved screenshots, made on macOS: <state>.png in the light theme, and
+// <state>-dark.png in the dark one.
 const baselines = join(import.meta.dirname, 'baselines/darwin');
 // The screenshots that differ from them, outside git.
 const outputs = join(appFolder, 'outputs/states');
 
 // Runs body against the built app in its own HOME and profile, with the
-// stand-in CLI playing the state, once the page shows it. hidden-electron.sh
-// keeps it off the screen. The app is no child of the test: the test's deadline
-// kills it by its pid.
+// stand-in CLI playing the state, once the page shows it in the light theme.
+// hidden-electron.sh keeps it off the screen. The app is no child of the test:
+// the test's deadline kills it by its pid.
 async function withState(
   t: TestContext,
   name: string,
@@ -50,6 +50,7 @@ async function withState(
       '--force-device-scale-factor=2',
       '--force-color-profile=srgb',
     ],
+    colorScheme: 'light',
     // The page writes each time in the time zone of the Mac.
     timezoneId: 'UTC',
     env: {
@@ -130,8 +131,8 @@ async function pixels(png: Buffer) {
   return sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 }
 
-// Undefined when no pixel of the screenshot differs visibly from the state's
-// baseline, and otherwise what differs and how to approve it.
+// Undefined when no pixel of the screenshot differs visibly from the baseline
+// name, and otherwise what differs and how to approve it.
 async function screenshotDifference(
   name: string,
   screenshot: Buffer,
@@ -149,7 +150,7 @@ async function screenshotDifference(
   } catch (error) {
     if (!isErrno(error, 'ENOENT')) throw error;
     await writeFile(actual, screenshot);
-    return `The state ${name} has no baseline. ${approve}`;
+    return `${name} has no baseline. ${approve}`;
   }
   const [before, after] = await Promise.all([
     pixels(baseline),
@@ -178,6 +179,18 @@ async function screenshotDifference(
   return `${count} pixels differ from the baseline; ${diff} marks them. ${approve}`;
 }
 
+// What is wrong with the page as it looks now, against the baseline name.
+async function problems(page: Page, name: string) {
+  const screenshot = await page.screenshot({
+    animations: 'disabled',
+    caret: 'hide',
+    scale: 'css',
+  });
+  const difference = await screenshotDifference(name, screenshot);
+  const findings = await accessibilityFindings(page);
+  return { findings, difference };
+}
+
 // Each test starts its own app with its own HOME and profile.
 describe('the page in each named state', { concurrency: true }, () => {
   void test.each([...states], ([name, state]) =>
@@ -185,19 +198,16 @@ describe('the page in each named state', { concurrency: true }, () => {
       // Arrange
       await withState(t, name, state, async (page) => {
         // Act
-        const screenshot = await page.screenshot({
-          animations: 'disabled',
-          caret: 'hide',
-          scale: 'css',
-        });
-        const difference = await screenshotDifference(name, screenshot);
-        const findings = await accessibilityFindings(page);
+        const light = await problems(page, name);
+        // In the same app, because a start takes longer than a look, and an
+        // open page must follow macOS.
+        await page.emulateMedia({ colorScheme: 'dark' });
+        await page.locator('html.dark').waitFor();
+        const dark = await problems(page, `${name}-dark`);
 
         // Assert
-        assert.deepEqual(
-          { findings, difference },
-          { findings: [], difference: undefined },
-        );
+        const none = { findings: [], difference: undefined };
+        assert.deepEqual({ light, dark }, { light: none, dark: none });
       });
     }),
   );
@@ -209,7 +219,9 @@ describe('the page in each named state', { concurrency: true }, () => {
     // Assert
     assert.deepEqual(
       files.sort(),
-      [...states.keys()].map((name) => `${name}.png`).sort(),
+      [...states.keys()]
+        .flatMap((name) => [`${name}.png`, `${name}-dark.png`])
+        .sort(),
     );
   });
 });

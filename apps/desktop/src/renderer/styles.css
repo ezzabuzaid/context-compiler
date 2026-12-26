@@ -1,3 +1,11 @@
 @import 'tailwindcss';
 @import '@zukhruf/shadcn/styles.css';
 @import '@zukhruf/ui/styles.css';
+
+/* Chromium paints the empty page once before main.tsx runs and followTheme
+   puts the kit's class. Canvas follows macOS without it. */
+@layer base {
+  body:has(> #root:empty) {
+    background-color: Canvas;
+  }
+}

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { BrowserWindow, app, session } from 'electron';
+import { BrowserWindow, app, nativeTheme, session } from 'electron';
 import log from 'electron-log/node';
 
 import type { Place } from '../contract/desktop.ts';
@@ -40,6 +40,10 @@ export class MainWindow {
 
   constructor(focused: () => void) {
     this.#focused = focused;
+    nativeTheme.on('updated', () => {
+      if (this.#page.kind !== 'closed')
+        this.#page.window.setBackgroundColor(background());
+    });
   }
 
   // Leaves the focus with the app the user is in, as at launch.
@@ -117,6 +121,12 @@ export function secure(): void {
   );
 }
 
+// What the window shows before the page paints: the kit's --background, in hex,
+// since Electron reads no oklch and takes white instead.
+function background(): string {
+  return nativeTheme.shouldUseDarkColors ? '#0a0a0a' : '#ffffff';
+}
+
 function openWindow(): BrowserWindow {
   const window = new BrowserWindow({
     title: 'Context Compiler',
@@ -127,6 +137,7 @@ function openWindow(): BrowserWindow {
     // the sidebar.
     minWidth: 960,
     minHeight: 660,
+    backgroundColor: background(),
     // The caller shows it: inactive at launch, forward on request.
     show: false,
     webPreferences: {
