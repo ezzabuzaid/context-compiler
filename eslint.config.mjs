@@ -21,6 +21,61 @@ const childProcessImports = (message) =>
 const electronExecPath =
   'In Electron, process.execPath is the app: a child started from it opens the app again, a fork bomb once the RunAsNode fuse is off. Start the CLI with Command of @zukhruf/process.';
 
+// A later block that sets a rule replaces the options an earlier block gave
+// it, so a block that adds to no-restricted-imports repeats this pattern.
+const legacyAgentImports = {
+  group: ['@deepagents/agent', '@deepagents/agent/*'],
+  message:
+    '@deepagents/agent is legacy. Build with @deepagents/context + the AI SDK directly.',
+};
+
+const noTimer =
+  'No timer and no polling in the desktop app: state reaches the page by the pushed feed.';
+
+const timerFunctions = [
+  'setTimeout',
+  'setInterval',
+  'setImmediate',
+  'requestAnimationFrame',
+  'requestIdleCallback',
+];
+
+const timerModules = [
+  'node:timers',
+  'node:timers/promises',
+  'timers',
+  'timers/promises',
+];
+
+// The exports of @zukhruf/async that wait for a time, repeat on one or say how
+// long to wait. Its `timeout` stays allowed, as AbortSignal.timeout does: it
+// only bounds a wait.
+const timedAsyncExports = [
+  'Backoff',
+  'ChangeWatcher',
+  'Period',
+  'SlidingWindowRateLimiter',
+  'TokenBucketRateLimiter',
+  'delay',
+  'poll',
+];
+
+// The options of a query library that make it poll.
+const pollingOption =
+  '/^(refetchInterval|refetchIntervalInBackground|pollingInterval)$/';
+
+// What the import, global and property rules cannot see: a polling option, and
+// a timer module that is loaded by a call.
+const timerSyntax = [
+  `ObjectExpression > Property[key.name=${pollingOption}]`,
+  `ObjectExpression > Property[key.value=${pollingOption}]`,
+  `JSXAttribute[name.name=${pollingOption}]`,
+  ...timerModules.flatMap((name) => [
+    `ImportExpression[source.value='${name}']`,
+    `CallExpression[callee.property.name='getBuiltinModule'][arguments.0.value='${name}']`,
+  ]),
+].map((selector) => ({ selector, message: noTimer }));
+
 export default defineConfig(
   nx.configs['flat/base'],
   nx.configs['flat/typescript'],
@@ -90,13 +145,7 @@ export default defineConfig(
       'no-restricted-imports': [
         'error',
         {
-          patterns: [
-            {
-              group: ['@deepagents/agent', '@deepagents/agent/*'],
-              message:
-                '@deepagents/agent is legacy. Build with @deepagents/context + the AI SDK directly.',
-            },
-          ],
+          patterns: [legacyAgentImports],
         },
       ],
     },
@@ -116,6 +165,42 @@ export default defineConfig(
           ),
         },
       ],
+    },
+  },
+  // The desktop app's own code has no timer and does not poll. The stand-in
+  // CLI in apps/desktop/states is outside src, so it may use timers.
+  {
+    files: ['apps/desktop/src/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        ...timerFunctions.map((name) => ({ name, message: noTimer })),
+      ],
+      'no-restricted-properties': [
+        'error',
+        ...['window', 'globalThis', 'global', 'self'].flatMap((object) =>
+          timerFunctions.map((property) => ({
+            object,
+            property,
+            message: noTimer,
+          })),
+        ),
+      ],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            ...timerModules.map((name) => ({ name, message: noTimer })),
+            {
+              name: '@zukhruf/async',
+              importNames: timedAsyncExports,
+              message: noTimer,
+            },
+          ],
+          patterns: [legacyAgentImports],
+        },
+      ],
+      'no-restricted-syntax': ['error', ...timerSyntax],
     },
   },
   // In Electron's main process, process.execPath is the app, not Node.js.
@@ -158,6 +243,8 @@ export default defineConfig(
           "MemberExpression[property.value='execPath']",
           "ObjectPattern > Property[key.name='execPath']",
         ].map((selector) => ({ selector, message: electronExecPath })),
+        // This replaces the option of the block above, so it repeats it.
+        ...timerSyntax,
       ],
     },
   },
