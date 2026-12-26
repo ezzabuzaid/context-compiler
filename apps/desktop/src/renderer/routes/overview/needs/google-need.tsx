@@ -2,21 +2,16 @@ import {
   Item,
   ItemActions,
   ItemContent,
-  ItemDescription,
   ItemMedia,
   ItemTitle,
 } from '@zukhruf/shadcn';
+import { Link } from 'react-router';
 
 import type { Need } from '../../../../contract/needs.ts';
 import { ChooseGoogleClientButton } from '../../../components/choose-google-client-button.tsx';
 import { ConnectorIcon } from '../../../components/connector-icon.tsx';
 import { SignInToGoogleButton } from '../../../components/sign-in-to-google-button.tsx';
-
-const words = {
-  'no-client': 'Not set up',
-  'signed-out': 'Signed out',
-  expired: 'Sign-in expired',
-} as const;
+import { GoogleAccountState } from '../../setup/google-account-state.tsx';
 
 export function GoogleNeed({
   google,
@@ -29,10 +24,12 @@ export function GoogleNeed({
         <ConnectorIcon title="Google account" size="default" />
       </ItemMedia>
       <ItemContent>
-        <ItemTitle>Google account</ItemTitle>
-        <ItemDescription>{words[google.kind]}</ItemDescription>
+        <ItemTitle>
+          <Link to="/setup">Google account</Link>
+        </ItemTitle>
+        <GoogleAccountState />
       </ItemContent>
-      <ItemActions>
+      <ItemActions className="max-w-1/2 flex-col items-end">
         {google.kind === 'no-client' ? (
           <ChooseGoogleClientButton />
         ) : (
