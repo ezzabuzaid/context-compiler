@@ -1,14 +1,15 @@
-import { StatusIndicator } from '@zukhruf/ui';
+import { OutcomeCard } from './outcome-card.tsx';
 
-const words = {
-  removed: 'Stopped · the connector was turned off',
-  interrupted: 'Stopped before it ended',
+const reasons = {
+  removed: '· The connector was turned off',
+  interrupted: undefined,
+  superseded: '· Another sync took over',
 } as const;
 
-export function SyncStopped({ why }: { readonly why: keyof typeof words }) {
+export function SyncStopped({ why }: { readonly why: keyof typeof reasons }) {
   return (
-    <StatusIndicator status="neutral" role="status">
-      {words[why]}
-    </StatusIndicator>
+    <OutcomeCard status="neutral" title="Sync stopped">
+      {reasons[why]}
+    </OutcomeCard>
   );
 }

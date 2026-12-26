@@ -1,16 +1,18 @@
-import { StatusIndicator } from '@zukhruf/ui';
+import type { SyncOutcome } from '../../../contract/desktop.ts';
+import { OutcomeCard } from './outcome-card.tsx';
+import { useBannerShowsError } from './use-banner-shows-error.ts';
 
 export function PartlyLoaded({
-  rows,
-  error,
+  outcome,
 }: {
-  readonly rows: number;
-  readonly error: string;
+  readonly outcome: Extract<SyncOutcome, { kind: 'partial' }>;
 }) {
+  const { rows, error } = outcome;
+  const shown = useBannerShowsError(outcome);
   return (
-    <StatusIndicator status="warning" role="status">
-      Partly synced · {rows.toLocaleString('en')} {rows === 1 ? 'row' : 'rows'}{' '}
-      · {error}
-    </StatusIndicator>
+    <OutcomeCard status="warning" title="Partly synced">
+      {rows.toLocaleString('en')} {rows === 1 ? 'row' : 'rows'}
+      {!shown && ` · ${error}`}
+    </OutcomeCard>
   );
 }

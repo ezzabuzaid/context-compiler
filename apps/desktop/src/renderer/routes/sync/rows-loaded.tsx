@@ -1,9 +1,9 @@
-import { StatusIndicator } from '@zukhruf/ui';
+import { OutcomeCard } from './outcome-card.tsx';
 
 export function RowsLoaded({ rows }: { readonly rows: number }) {
   return (
-    <StatusIndicator status="success" role="status">
-      Synced · {rows.toLocaleString('en')} {rows === 1 ? 'row' : 'rows'}
-    </StatusIndicator>
+    <OutcomeCard status="success" title="Synced">
+      {rows.toLocaleString('en')} {rows === 1 ? 'row' : 'rows'}
+    </OutcomeCard>
   );
 }

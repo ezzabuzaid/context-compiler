@@ -1,9 +1,9 @@
-import { StatusIndicator } from '@zukhruf/ui';
+import { OutcomeCard } from './outcome-card.tsx';
 
 export function SameError() {
   return (
-    <StatusIndicator status="error" role="status">
+    <OutcomeCard status="error" title="Sync failed">
       Same error as the last sync
-    </StatusIndicator>
+    </OutcomeCard>
   );
 }
