@@ -1,7 +1,6 @@
 import type { Command as Declaration } from 'commander';
 
 import type { Imports } from '@workspace/imports';
-import { Settings } from '@workspace/settings';
 
 import type { TerminalHost } from '../terminal-host.ts';
 import { Command, type Output } from './command.ts';
@@ -23,20 +22,13 @@ export class GoogleSignInCommand extends Command {
   protected configure(declaration: Declaration): void {
     declaration.option(
       '--client <file>',
-      'first save this Google OAuth client, the JSON of a Desktop app that Google Cloud Console downloads',
+      'sign in with this Google OAuth client, the JSON of a Desktop app that Google Cloud Console downloads, and keep it',
     );
   }
 
   protected async run(declaration: Declaration): Promise<Output> {
     const { client } = declaration.opts<{ client?: string }>();
-    using settings = new Settings(this.imports.root);
-    try {
-      if (client !== undefined) await this.#host.googleClient.save(client);
-      await this.#host.signInToGoogle(this.signal);
-    } finally {
-      // The client can be saved and the sign-in fail.
-      settings.tell({ kind: 'setup' });
-    }
+    await this.#host.signInToGoogle(client, this.signal);
     return {
       data: { signedIn: true },
       text: () => 'Signed in to Google.',
