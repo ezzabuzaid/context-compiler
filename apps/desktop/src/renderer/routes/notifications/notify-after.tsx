@@ -1,4 +1,7 @@
 import {
+  Item,
+  ItemActions,
+  ItemContent,
   Label,
   Select,
   SelectContent,
@@ -39,30 +42,35 @@ export function NotifyAfter() {
   return (
     <section className="flex flex-col gap-2">
       <h3 className="font-medium">Notifications</h3>
-      <div className="flex items-center justify-between gap-4">
-        <Label htmlFor={id}>Tell me when a problem lasts more than</Label>
-        <Select
-          items={limits}
-          value={asked ?? alerts.notifyAfter}
-          disabled={running}
-          onValueChange={(limit) => {
-            if (limit !== null) run(limit);
-          }}
-        >
-          <SelectTrigger id={id}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {limits.map(({ value, label }) => (
-                <SelectItem key={value} value={value}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </div>
+      <Item variant="outline">
+        <ItemContent>
+          <Label htmlFor={id}>Tell me when a problem lasts more than</Label>
+        </ItemContent>
+        <ItemActions>
+          <Select
+            items={limits}
+            value={asked ?? alerts.notifyAfter}
+            // A disabled select would lose the keyboard's focus.
+            readOnly={running}
+            onValueChange={(limit) => {
+              if (limit !== null) run(limit);
+            }}
+          >
+            <SelectTrigger id={id}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {limits.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </ItemActions>
+      </Item>
       <Refusal answer={answer} />
     </section>
   );
