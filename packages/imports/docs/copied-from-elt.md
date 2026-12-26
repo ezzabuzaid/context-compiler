@@ -23,3 +23,11 @@ Both add the passes of one connection in one run: how each copy ended last, with
 - When one of the two is a failure that gave no pass, it gives the later of the two.
 
 Why: a run that rejects gives its sum to nobody but the caller of `Pipeline.run`, and a sync hears its passes on the channels.
+
+**`core/pipeline.ts` `retryBackoff` → `replaced.ts` `retryBackoff`.**
+Both wait 10 s after the first failure and three times longer after each further one, at most 30 minutes, with equal jitter.
+
+- The values are the same. The copy times how a watch tries again to clear the rows of a replaced or deleted import (`keepClearing()`), with no limit of tries, as elt's watch installs its sync history again. elt also uses it for failed copies and datasets, with a limit of 5.
+- `keepClearing()` stops only at a `config` failure. elt's install of the sync history tries again only after a `transient` one.
+
+Why: elt does not export `retryBackoff`, and nothing else would start the clear again.

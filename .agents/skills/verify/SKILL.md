@@ -7,7 +7,7 @@ description: Checks a change to Context Compiler by running the real command-lin
 
 Tests and type checks do not count here. Run the part that changed, as its user would.
 
-Do not run `sync`, `setup` or `sync watch` from the checkout for this. `apps/cli/src/main.ts` names the one real warehouse, so they write into it, also with `--directory`.
+Do not run `sync`, `setup`, `sync watch`, `delete <connector> --data` or `warehouse apply` from the checkout for this. `apps/cli/src/main.ts` names the one real warehouse, so they change it, also with `--directory`. `delete` refuses only a connector that is on, and in a temporary folder each one is off: it deletes the user's real rows, files and their text. `warehouse apply` changes the real tables and views.
 
 ## Command-line tool
 

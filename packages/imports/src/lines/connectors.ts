@@ -23,7 +23,8 @@ export type Currency =
   // at: when what the connector loaded last matched the store, no later than
   // when the app last wrote a store that it writes only at times.
   | { readonly kind: 'as-of'; readonly at: string }
-  // The one app that writes the store does not run; at: when it last wrote.
+  // The one app that writes the store does not run; at: when what the connector
+  // loaded from it last matched the store, the oldest of its streams.
   | {
       readonly kind: 'closed';
       readonly at: string;

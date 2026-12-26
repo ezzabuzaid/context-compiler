@@ -15,9 +15,11 @@ type Identity = {
 // How current the store that the connector reads is.
 export type Currency =
   | { readonly kind: 'live' }
-  // Its app saves only at times; at: the last save.
+  // Its app saves only at times; at: when what the connector loaded last matched
+  // the store, no later than the last save, the oldest of its streams.
   | { readonly kind: 'as-of'; readonly at: Instant }
-  // The one app that writes it does not run; at: when that app last wrote.
+  // The one app that writes it does not run; at: when what the connector loaded
+  // from it last matched the store, the oldest of its streams.
   | {
       readonly kind: 'closed';
       readonly at: Instant;
