@@ -134,7 +134,7 @@ export default function pipeline(options: { sources: readonly Source[] }) {
     ],
     derived: [
       new Reports({
-        path: join(directory, 'app.sqlite'),
+        into: new SQLiteDestination({ path: join(directory, 'app.sqlite') }),
         sources,
       }),
     ],

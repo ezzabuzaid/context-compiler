@@ -8,10 +8,16 @@ import { UnavailableError, open } from '@zukhruf/sqlite-open';
 import { transaction } from '@zukhruf/sqlite-transaction';
 import { z } from 'zod';
 
-import { type ConnectionCopy, DerivedDataset } from '@eltjs/elt';
+import {
+  type ConnectionCopy,
+  DerivedDataset,
+  type PipelineClock,
+  type Reads,
+} from '@eltjs/elt';
 import {
   SQLiteDestination,
   type SQLiteTable,
+  recordSkipped,
   sqliteFailureType,
 } from '@eltjs/elt-sqlite';
 
@@ -76,17 +82,42 @@ function lead(text: string) {
 export class Reports extends DerivedDataset<SQLiteTable> {
   readonly name = 'reports';
   readonly relations: readonly string[] = ['report', 'source'];
-  readonly #path: string;
+  // The app's own SQLite file, which also keeps the detector's tables.
+  readonly into: SQLiteDestination;
   readonly #sources: readonly Source[];
 
   constructor(options: {
-    // The app's own SQLite file, which also keeps the detector's tables.
-    path: string;
+    into: SQLiteDestination;
     sources: readonly Source[];
   }) {
     super();
-    this.#path = options.path;
+    this.into = options.into;
     this.#sources = options.sources;
+  }
+
+  // Only the tables that the copies load, which no derived dataset makes.
+  async reads(): Promise<Reads<SQLiteTable>> {
+    return { kind: 'known', datasets: [] };
+  }
+
+  // The pipeline skips only a dataset that reads another one, so it never skips
+  // Reports as reads answers now. The app keeps no derived_status in this file,
+  // so a skip would reject with SchemaDriftError, which the pipeline gives as
+  // the process warning ELT_UNRECORDED_REFRESH; a reader would see the reports
+  // of the last refresh.
+  async skip({
+    by,
+    clock,
+  }: {
+    readonly by: string;
+    readonly clock: PipelineClock;
+  }) {
+    await recordSkipped(this.into, {
+      dataset: this.name,
+      kind: 'computed',
+      by,
+      clock,
+    });
   }
 
   // Reports writes its own SQLite file, so its errors are SQLite's: a busy
@@ -110,7 +141,7 @@ export class Reports extends DerivedDataset<SQLiteTable> {
         ]),
       ),
     );
-    using database = open(this.#path, { timeout: 30_000 });
+    using database = open(this.into.path, { timeout: 30_000 });
     declaration.apply(database, { rows: 'replace' });
     const upsert = database.prepare(
       `INSERT INTO report (id, url, title, lead, source, kind, publisher, published_at, stored_at)
