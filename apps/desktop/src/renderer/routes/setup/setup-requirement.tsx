@@ -1,10 +1,10 @@
 import { ItemGroup } from '@zukhruf/shadcn';
 
 import { useGoogleAccount, useInstagramSignIn } from '../../feed-store.ts';
-import { GoogleAccountRow } from './google-account-row.tsx';
-import { InstagramRow } from './instagram-row.tsx';
+import { GoogleAccountRequirement } from './google-account-requirement.tsx';
+import { InstagramRequirement } from './instagram-requirement.tsx';
 
-// The rows of Setup that this connector uses.
+// What this connector needs of Setup. The steps to get there stay in Setup.
 export function SetupRequirement({
   connector,
 }: {
@@ -19,8 +19,8 @@ export function SetupRequirement({
   if (!usesGoogle && !usesInstagram) return null;
   return (
     <ItemGroup>
-      {usesGoogle && <GoogleAccountRow />}
-      {usesInstagram && <InstagramRow />}
+      {usesGoogle && <GoogleAccountRequirement />}
+      {usesInstagram && <InstagramRequirement />}
     </ItemGroup>
   );
 }

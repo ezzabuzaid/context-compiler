@@ -1,50 +1,44 @@
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemMedia,
-  ItemTitle,
-} from '@zukhruf/shadcn';
-import { StatusIndicator } from '@zukhruf/ui';
+import { Item, ItemContent, ItemMedia, ItemTitle } from '@zukhruf/shadcn';
 
-import { ChooseGoogleClientButton } from '../../components/choose-google-client-button.tsx';
 import { ConnectorIcon } from '../../components/connector-icon.tsx';
-import { SignInToGoogleButton } from '../../components/sign-in-to-google-button.tsx';
 import { useGoogleAccount } from '../../feed-store.ts';
+import { GoogleAccountAction } from './google-account-action.tsx';
+import { GoogleAccountState } from './google-account-state.tsx';
 import { OpenGoogleCloudButton } from './open-google-cloud-button.tsx';
-
-const states = {
-  'not-needed': { status: 'neutral', text: 'Not needed' },
-  ready: { status: 'success', text: 'Connected' },
-  'no-client': { status: 'warning', text: 'Not set up' },
-  'signed-out': { status: 'warning', text: 'Signed out' },
-  expired: { status: 'warning', text: 'Sign-in expired' },
-} as const;
+import { Optional } from './optional.tsx';
+import { RowDetail } from './row-detail.tsx';
 
 export function GoogleAccountRow() {
   const google = useGoogleAccount();
-  if (google.kind === 'reading' || google.kind === 'ended') return null;
-  const { status, text } = states[google.kind];
+  if (google.kind === 'ended') return null;
   return (
     <Item role="listitem" variant="outline">
       <ItemMedia>
         <ConnectorIcon title="Google account" size="default" />
       </ItemMedia>
       <ItemContent>
-        <ItemTitle>Google account</ItemTitle>
-        <StatusIndicator status={status}>{text}</StatusIndicator>
+        <ItemTitle>
+          Google account <Optional />
+        </ItemTitle>
+        <GoogleAccountState />
       </ItemContent>
-      <ItemActions>
-        {google.kind === 'no-client' && (
-          <>
-            <OpenGoogleCloudButton />
-            <ChooseGoogleClientButton />
-          </>
-        )}
-        {(google.kind === 'signed-out' || google.kind === 'expired') && (
-          <SignInToGoogleButton />
-        )}
-      </ItemActions>
+      <GoogleAccountAction />
+      {google.kind === 'no-client' && (
+        <RowDetail>
+          <ol className="flex list-decimal flex-col gap-1.5 ps-4 marker:text-muted-foreground">
+            <li>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="me-auto">
+                  Create a Desktop app OAuth client in Google Cloud
+                </span>
+                <OpenGoogleCloudButton />
+              </div>
+            </li>
+            <li>Choose its client_secret.json</li>
+            <li>Sign in when the browser opens</li>
+          </ol>
+        </RowDetail>
+      )}
     </Item>
   );
 }

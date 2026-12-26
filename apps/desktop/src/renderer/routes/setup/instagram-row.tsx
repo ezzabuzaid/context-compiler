@@ -1,40 +1,26 @@
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemMedia,
-  ItemTitle,
-} from '@zukhruf/shadcn';
-import { StatusIndicator } from '@zukhruf/ui';
+import { Item, ItemContent, ItemMedia, ItemTitle } from '@zukhruf/shadcn';
 
 import { ConnectorIcon } from '../../components/connector-icon.tsx';
-import { OpenInstagramButton } from '../../components/open-instagram-button.tsx';
 import { useInstagramSignIn } from '../../feed-store.ts';
-
-const states = {
-  'not-needed': { status: 'neutral', text: 'Not needed' },
-  ready: { status: 'success', text: 'Signed in' },
-  'signed-out': { status: 'warning', text: 'Signed out' },
-} as const;
+import { InstagramAction } from './instagram-action.tsx';
+import { InstagramState } from './instagram-state.tsx';
+import { Optional } from './optional.tsx';
 
 export function InstagramRow() {
   const instagram = useInstagramSignIn();
-  if (instagram.kind === 'reading' || instagram.kind === 'ended') return null;
-  const { status, text } = states[instagram.kind];
+  if (instagram.kind === 'ended') return null;
   return (
     <Item role="listitem" variant="outline">
       <ItemMedia>
         <ConnectorIcon title="Instagram sign-in" size="default" />
       </ItemMedia>
       <ItemContent>
-        <ItemTitle>Instagram sign-in</ItemTitle>
-        <StatusIndicator status={status}>{text}</StatusIndicator>
+        <ItemTitle>
+          Instagram sign-in <Optional />
+        </ItemTitle>
+        <InstagramState />
       </ItemContent>
-      {instagram.kind === 'signed-out' && (
-        <ItemActions>
-          <OpenInstagramButton />
-        </ItemActions>
-      )}
+      <InstagramAction />
     </Item>
   );
 }
