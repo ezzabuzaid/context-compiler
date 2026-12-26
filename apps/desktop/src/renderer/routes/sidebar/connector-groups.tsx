@@ -3,6 +3,7 @@ import {
   SidebarGroupContent,
   SidebarGroupLabel,
   SidebarMenu,
+  Spinner,
 } from '@zukhruf/shadcn';
 
 import type { KnownConnector } from '../../../contract/connectors.ts';
@@ -22,7 +23,13 @@ const groups: readonly {
 
 export function ConnectorGroups({ search }: { readonly search: string }) {
   const imports = useImports();
-  if (imports.kind === 'reading' || imports.kind === 'ended') return null;
+  if (imports.kind === 'reading')
+    return (
+      <SidebarGroup className="items-center">
+        <Spinner />
+      </SidebarGroup>
+    );
+  if (imports.kind === 'ended') return null;
   const wanted = search.trim().toLowerCase();
   const found = imports.connectors
     .values()
@@ -30,7 +37,10 @@ export function ConnectorGroups({ search }: { readonly search: string }) {
     .toArray();
   if (found.length === 0 && wanted !== '')
     return (
-      <p role="status" className="px-4 text-sm text-muted-foreground">
+      <p
+        role="status"
+        className="px-4 py-6 text-center text-sm wrap-anywhere text-muted-foreground"
+      >
         No results for “{search}”
       </p>
     );

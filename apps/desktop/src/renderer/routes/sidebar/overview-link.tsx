@@ -1,23 +1,28 @@
-import {
-  SidebarMenuBadge,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from '@zukhruf/shadcn';
+import { SidebarMenuBadge, SidebarMenuItem } from '@zukhruf/shadcn';
 import { House } from 'lucide-react';
-import { NavLink, useMatch } from 'react-router';
+import { useId } from 'react';
 
 import { useNeeds } from '../../feed-store.ts';
+import { SidebarLink } from './sidebar-link.tsx';
 
 export function OverviewLink() {
-  const current = useMatch('/') !== null;
-  const { length } = useNeeds();
+  const { length: count } = useNeeds();
+  const badgeId = useId();
+  const counted = count > 0;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={current} render={<NavLink to="/" />}>
+      <SidebarLink to="/" aria-describedby={counted ? badgeId : undefined}>
         <House />
         Overview
-      </SidebarMenuButton>
-      {length > 0 && <SidebarMenuBadge>{length}</SidebarMenuBadge>}
+      </SidebarLink>
+      {counted && (
+        <SidebarMenuBadge id={badgeId}>
+          {count}
+          <span className="sr-only">
+            {count === 1 ? ' needs you' : ' need you'}
+          </span>
+        </SidebarMenuBadge>
+      )}
     </SidebarMenuItem>
   );
 }

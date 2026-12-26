@@ -1,31 +1,32 @@
-import { SidebarMenuButton, SidebarMenuItem } from '@zukhruf/shadcn';
+import { SidebarMenuItem } from '@zukhruf/shadcn';
 import { memo } from 'react';
-import { NavLink, useMatch } from 'react-router';
 
 import { ConnectorIcon } from '../../components/connector-icon.tsx';
 import { ConnectorMark } from '../../components/connector-mark.tsx';
 import { useKnownConnector } from '../../feed-store.ts';
+import { SidebarLink } from './sidebar-link.tsx';
 
 // memo: the groups render at each change, and a row only when its own
-// connector changed.
+// connector or the route changed.
 export const ConnectorLink = memo(function ConnectorLink({
   connector,
 }: {
   readonly connector: string;
 }) {
-  const current = useMatch(`/connectors/${connector}`) !== null;
   const known = useKnownConnector(connector);
   if (known === undefined) return null;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        isActive={current}
-        render={<NavLink to={`/connectors/${connector}`} />}
-      >
+      <SidebarLink to={`/connectors/${connector}`}>
         <ConnectorIcon title={known.title} size="sm" />
-        <span className="me-auto truncate">{known.title}</span>
+        <span
+          data-kind={known.kind}
+          className="me-auto truncate data-[kind=off]:text-muted-foreground group-data-active/menu-button:data-[kind=off]:text-inherit"
+        >
+          {known.title}
+        </span>
         <ConnectorMark connector={connector} />
-      </SidebarMenuButton>
+      </SidebarLink>
     </SidebarMenuItem>
   );
 });

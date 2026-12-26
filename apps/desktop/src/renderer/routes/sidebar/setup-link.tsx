@@ -1,24 +1,25 @@
-import {
-  SidebarMenuBadge,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from '@zukhruf/shadcn';
+import { SidebarMenuBadge, SidebarMenuItem } from '@zukhruf/shadcn';
 import { Settings } from 'lucide-react';
-import { NavLink, useMatch } from 'react-router';
+import { useId } from 'react';
 
 import { useSetupCount } from '../../feed-store.ts';
+import { SidebarLink } from './sidebar-link.tsx';
 
 export function SetupLink() {
-  const current = useMatch('/setup') !== null;
   const count = useSetupCount();
+  const badgeId = useId();
+  const counted = count !== undefined && count > 0;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton isActive={current} render={<NavLink to="/setup" />}>
+      <SidebarLink to="/setup" aria-describedby={counted ? badgeId : undefined}>
         <Settings />
         Setup
-      </SidebarMenuButton>
-      {count !== undefined && count > 0 && (
-        <SidebarMenuBadge>{count}</SidebarMenuBadge>
+      </SidebarLink>
+      {counted && (
+        <SidebarMenuBadge id={badgeId}>
+          {count}
+          <span className="sr-only"> to set up</span>
+        </SidebarMenuBadge>
       )}
     </SidebarMenuItem>
   );
