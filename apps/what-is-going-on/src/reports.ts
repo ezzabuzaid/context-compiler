@@ -75,6 +75,7 @@ function lead(text: string) {
 // reports between events, so each refresh writes every report's event again.
 export class Reports extends DerivedDataset<SQLiteTable> {
   readonly name = 'reports';
+  readonly relations: readonly string[] = ['report', 'source'];
   readonly #path: string;
   readonly #sources: readonly Source[];
 
