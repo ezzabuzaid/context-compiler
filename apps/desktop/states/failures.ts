@@ -239,6 +239,28 @@ export const states: Readonly<Record<string, State>> = {
     press: [],
     shows: { role: 'alert', name: 'Every stream failed.' },
   },
+  // An update replaced the streams of the pass that failed.
+  'pass-failed': {
+    route: '/connectors/mail',
+    feed: {
+      kind: 'follows',
+      lines: feed({
+        connectors: connectors(
+          on('mail', {
+            kind: 'failed',
+            ...failing,
+            cause: {
+              kind: 'connection',
+              error: 'database is locked (SQLITE_BUSY)',
+            },
+          }),
+        ),
+      }),
+    },
+    answers: { 'sync --connector mail': { kind: 'hangs' } },
+    press: [],
+    shows: { role: 'alert', name: 'Mail could not sync.' },
+  },
   'not-connected': {
     route: '/connectors/mail',
     feed: {

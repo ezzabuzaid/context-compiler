@@ -77,6 +77,9 @@ class App {
   endless = false;
   // The streams whose reads fail, each with this error.
   broken: readonly string[] = [];
+  // Whether the app keeps an archive too, a store that no read can open, which
+  // the connector reads over a connection of its own.
+  archived = false;
   // What a discovery of the app's streams waits for.
   discovery: () => Promise<void> = async () => {};
   discoveries = 0;
@@ -183,6 +186,32 @@ class NotesSource extends Source {
   }
 }
 
+class ArchiveSource extends Source {
+  readonly identity = 'archive';
+  protected readonly catalog = new Catalog([
+    stream('boxes', 'id'),
+    stream('letters', 'id'),
+  ]);
+
+  override coverage() {
+    return { description: 'The whole archive.', selection: {} };
+  }
+
+  override async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
+  }
+
+  protected override async open(): Promise<AsyncDisposable> {
+    throw new Error('the archive cannot be opened');
+  }
+
+  override changeSignals() {
+    return [];
+  }
+
+  protected override async *extract(): AsyncGenerator<SourceMessage> {}
+}
+
 class NotesConnector extends Connector {
   readonly datedBy = null;
   protected readonly choices = [accounts(({ id }) => String(id))];
@@ -206,8 +235,9 @@ class NotesConnector extends Connector {
     this.#app = app;
   }
 
-  protected sources(scope: ImportScope) {
-    return [new NotesSource(this.#app, scope)] as const;
+  protected sources(scope: ImportScope): readonly [Source, ...Source[]] {
+    const notes = new NotesSource(this.#app, scope);
+    return this.#app.archived ? [notes, new ArchiveSource()] : [notes];
   }
 }
 
@@ -983,6 +1013,55 @@ test('status of a pass whose session ended is failed at once, also when a newer 
   assert.strictEqual(ended.cause.kind, 'every-stream');
   assert.match(ended.cause.error, /session running this pass ended/);
   assert.deepEqual(underStopped, ended);
+});
+
+test('status names each stream of a connection that failed as a whole, with its error, beside the streams that failed in another connection', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports } = cli;
+  await imports.select([everything('notes')], t.signal);
+  notes.archived = true;
+  notes.broken = ['notes'];
+
+  await imports.sync(undefined, new Quiet(), t.signal);
+
+  const state = await syncState(imports);
+  assert.strictEqual(state.kind, 'partial');
+  assert.deepEqual(state.cause, {
+    kind: 'streams',
+    of: 4,
+    failed: [
+      {
+        stream: 'boxes',
+        state: 'failed',
+        error: 'the archive cannot be opened',
+      },
+      {
+        stream: 'letters',
+        state: 'failed',
+        error: 'the archive cannot be opened',
+      },
+      { stream: 'notes', state: 'failed', error: 'notes is unreadable' },
+    ],
+  });
+});
+
+test('status of a connector whose streams all changed since its newest pass failed is failed with the error of that pass', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  await record(url, 'notes:notes', 1, 'failed', { pages: 'failed' });
+
+  await syncStopped(imports, notes);
+
+  const state = await syncState(imports);
+  assert.strictEqual(state.kind, 'failed');
+  assert.strictEqual(state.endedAt, january(1, 1));
+  assert.strictEqual(state.failingSince, january(1));
+  assert.deepEqual(state.cause, { kind: 'connection', error: 'failed' });
 });
 
 test('status of a connector that cannot connect, or whose folder is gone, is failed with why, and keeps what loaded before and when', async (t) => {

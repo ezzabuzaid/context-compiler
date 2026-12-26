@@ -79,13 +79,18 @@ const sharedCauses = [
   }),
 ] as const;
 
+const connectionFailed = z.object({
+  kind: z.literal('connection'),
+  error: z.string(),
+});
+
 const partialCause: z.ZodType<PartialCause> = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('streams'),
     of: z.int(),
     failed: z.tuple([streamFailure], streamFailure),
   }),
-  z.object({ kind: z.literal('connection'), error: z.string() }),
+  connectionFailed,
   z.object({ kind: z.literal('no-google-sign-in'), error: z.string() }),
 ]);
 
@@ -107,6 +112,7 @@ const settledState: z.ZodType<SettledState> = z.union([
     cause: z.discriminatedUnion('kind', [
       ...sharedCauses,
       z.object({ kind: z.literal('every-stream'), error: z.string() }),
+      connectionFailed,
     ]),
   }),
   z.object({

@@ -103,6 +103,7 @@ function failure(title: string, cause: FailureCause): string {
     case 'site-unreachable':
       return `Cannot read ${cause.site}.`;
     case 'every-stream':
+    case 'connection':
     case 'not-connected':
       return cause.error;
   }

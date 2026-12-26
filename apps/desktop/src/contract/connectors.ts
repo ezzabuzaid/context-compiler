@@ -47,6 +47,9 @@ export type FailureCause =
       readonly error: string;
     }
   | { readonly kind: 'every-stream'; readonly error: string }
+  // Its newest pass failed, and none of the streams that it copies now did, as
+  // when an update replaced them.
+  | { readonly kind: 'connection'; readonly error: string }
   // It could not start, so no pass ran.
   | { readonly kind: 'not-connected'; readonly error: string };
 
@@ -88,7 +91,10 @@ export type SettledState =
       readonly loaded: Loaded | null;
       readonly failingSince: Instant;
       readonly endedAt?: undefined;
-      readonly cause: Exclude<FailureCause, { kind: 'every-stream' }>;
+      readonly cause: Exclude<
+        FailureCause,
+        { kind: 'every-stream' | 'connection' }
+      >;
     };
 
 export type Progress =

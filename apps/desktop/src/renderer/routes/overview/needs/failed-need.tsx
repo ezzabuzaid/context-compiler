@@ -74,6 +74,8 @@ function Cause({
       return <>Cannot read {cause.site}</>;
     case 'every-stream':
       return <>Every stream failed</>;
+    case 'connection':
+      return <>{title} could not sync</>;
     case 'not-connected':
       return <>{title} could not start</>;
   }
@@ -96,6 +98,7 @@ function Fix({
     case 'no-access':
     case 'site-unreachable':
     case 'every-stream':
+    case 'connection':
     case 'not-connected':
       // Reversed, because SyncButton has its refusal before the button.
       return (

@@ -28,7 +28,10 @@ export type Failure =
   | {
       readonly kind: 'failed';
       readonly endedAt?: undefined;
-      readonly cause: Exclude<FailureCause, { kind: 'every-stream' }>;
+      readonly cause: Exclude<
+        FailureCause,
+        { kind: 'every-stream' | 'connection' }
+      >;
     }
   | {
       readonly kind: 'partial';
@@ -310,7 +313,7 @@ export function explainFailure({
     ? {
         kind: 'failed',
         endedAt,
-        cause: wholeCause(meaning, { kind: 'every-stream', error }),
+        cause: wholeCause(meaning, { kind: 'connection', error }),
       }
     : {
         kind: 'partial',
@@ -319,19 +322,18 @@ export function explainFailure({
       };
 }
 
+// The causes that only say with which errors the whole connector failed.
+type UnexplainedCause = Extract<
+  FailureCause,
+  { kind: 'every-stream' | 'connection' | 'not-connected' }
+>;
+
 // Why the whole connector failed. unexplained: the cause when nobody could tell
 // what its errors mean together.
-function wholeCause<
-  Unexplained extends Extract<
-    FailureCause,
-    { kind: 'every-stream' | 'not-connected' }
-  >,
->(
+function wholeCause<Unexplained extends UnexplainedCause>(
   meaning: Meaning | undefined,
   unexplained: Unexplained,
-):
-  | Exclude<FailureCause, { kind: 'every-stream' | 'not-connected' }>
-  | Unexplained {
+): Exclude<FailureCause, UnexplainedCause> | Unexplained {
   switch (meaning?.kind) {
     case 'no-access':
     case 'no-data':
