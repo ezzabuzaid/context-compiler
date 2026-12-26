@@ -1,19 +1,23 @@
 import { Alert, AlertDescription, AlertTitle } from '@zukhruf/shadcn';
+import { TriangleAlert } from 'lucide-react';
 
 import { RetryFeedButton } from '../../components/retry-feed-button.tsx';
 import { useImports } from '../../feed-store.ts';
+import { BannerAction } from './banner-action.tsx';
+import { BannerError } from './banner-error.tsx';
 
 export function WarehouseUnreachableAlert() {
   const imports = useImports();
   if (imports.kind !== 'unreachable') return null;
   return (
     <Alert variant="destructive">
+      <TriangleAlert />
       <AlertTitle>Cannot reach the warehouse.</AlertTitle>
       <AlertDescription>
-        <div className="flex flex-col items-start gap-2">
-          <p>{imports.error}</p>
+        <BannerError error={imports.error} />
+        <BannerAction>
           <RetryFeedButton />
-        </div>
+        </BannerAction>
       </AlertDescription>
     </Alert>
   );

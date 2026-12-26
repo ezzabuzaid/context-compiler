@@ -2,6 +2,7 @@ import { Alert, AlertDescription, AlertTitle } from '@zukhruf/shadcn';
 import { TriangleAlert } from 'lucide-react';
 
 import { TurnOffButton } from '../../components/turn-off-button.tsx';
+import { BannerAction } from './banner-action.tsx';
 
 export function NoDataBanner({
   connector,
@@ -15,9 +16,9 @@ export function NoDataBanner({
       <TriangleAlert />
       <AlertTitle>{title} has no data on this Mac.</AlertTitle>
       <AlertDescription>
-        <div className="flex flex-col items-start gap-2">
+        <BannerAction>
           <TurnOffButton connector={connector} />
-        </div>
+        </BannerAction>
       </AlertDescription>
     </Alert>
   );
