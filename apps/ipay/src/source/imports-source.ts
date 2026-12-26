@@ -10,6 +10,7 @@ import {
   Source,
   type SourceMessage,
   type Stream,
+  type Upstream,
   diffSnapshot,
 } from '@eltjs/elt';
 import {
@@ -76,7 +77,7 @@ export class ImportsSource extends Source<PostgresReading> {
   // As current as the import's least current stream that the rows come from,
   // by the warehouse's stream_status; an import with no status for one of
   // them is missing.
-  override async currentAsOf(stream: Stream): Promise<Date | null> {
+  override async upstream(stream: Stream): Promise<Upstream> {
     const reader = this.#reader(stream);
     await using sql = postgres(this.#url, { max: 1, onnotice: () => {} });
     const [row] = await sql<[{ at: Date | null; known: number }]>`
@@ -85,7 +86,7 @@ export class ImportsSource extends Source<PostgresReading> {
       WHERE split_part(connector, ':', 1) = ${reader.connector} AND stream = ANY(${reader.reads})`;
     if (row.known !== reader.reads.length || row.at === null)
       throw new ImportUnavailableError(reader.connector);
-    return row.at;
+    return { kind: 'periodic', at: row.at };
   }
 
   // One change signal for each import that the streams read.

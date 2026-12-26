@@ -4,6 +4,7 @@ import {
   Source,
   type SourceMessage,
   type Stream,
+  type Upstream,
 } from '@eltjs/elt';
 
 import { DefinitionsScan } from './definitions-scan.ts';
@@ -59,8 +60,8 @@ export class DefinitionsSource extends Source<DefinitionsScan> {
     };
   }
 
-  override async currentAsOf() {
-    return null;
+  override async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
   }
 
   override changeSignals(streams: readonly Stream[]) {

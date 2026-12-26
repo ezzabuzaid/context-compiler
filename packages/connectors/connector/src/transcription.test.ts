@@ -23,6 +23,7 @@ import {
   Source,
   type SourceMessage,
   Stream,
+  type Upstream,
 } from '@eltjs/elt';
 import {
   PostgresSyncHistory,
@@ -98,8 +99,8 @@ class VoiceNoteSource extends Source {
     this.#file = file;
   }
 
-  override async currentAsOf() {
-    return null;
+  override async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
   }
 
   override coverage() {

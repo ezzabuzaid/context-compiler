@@ -15,6 +15,7 @@ import {
   Source,
   type SourceMessage,
   Stream,
+  type Upstream,
   passChannels,
 } from '@eltjs/elt';
 import {
@@ -116,8 +117,8 @@ class Store extends Source {
     return { description: 'Every record.', selection: {} };
   }
 
-  override async currentAsOf() {
-    return null;
+  override async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
   }
 
   override failureType(error: unknown) {

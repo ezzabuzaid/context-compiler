@@ -8,6 +8,7 @@ import {
   Gauge,
   Source,
   Stream,
+  type Upstream,
 } from '@eltjs/elt';
 import type { Choice } from '@workspace/connector/choice';
 import { Connector } from '@workspace/connector/connector';
@@ -55,8 +56,8 @@ class PhotosSource extends Source {
     return { description: 'every photo in photos.json', selection: {} };
   }
 
-  async currentAsOf() {
-    return null;
+  async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
   }
 
   protected async open() {

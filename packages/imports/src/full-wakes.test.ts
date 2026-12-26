@@ -16,6 +16,7 @@ import {
   Source,
   type SourceMessage,
   Stream,
+  type Upstream,
 } from '@eltjs/elt';
 import {
   postgresSession,
@@ -153,8 +154,8 @@ abstract class NotesSource extends Source {
     return { description: 'Every note.', selection: {} };
   }
 
-  override async currentAsOf() {
-    return null;
+  override async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
   }
 
   protected override async open() {

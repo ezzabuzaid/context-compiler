@@ -17,6 +17,7 @@ import {
   type SourceMessage,
   Stream,
   StreamChangeError,
+  type Upstream,
   passChannels,
 } from '@eltjs/elt';
 import {
@@ -68,8 +69,8 @@ class Unchanging extends Gauge {
 abstract class LiveSource<
   Context extends AsyncDisposable = AsyncDisposable,
 > extends Source<Context> {
-  override async currentAsOf() {
-    return null;
+  override async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
   }
 }
 

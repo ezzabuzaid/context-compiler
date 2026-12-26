@@ -18,6 +18,7 @@ import {
   Source,
   type SourceMessage,
   Stream,
+  type Upstream,
   passChannels,
 } from '@eltjs/elt';
 import {
@@ -69,8 +70,8 @@ class Unchanging extends Gauge {
 abstract class LiveSource<
   Context extends AsyncDisposable = AsyncDisposable,
 > extends Source<Context> {
-  override async currentAsOf() {
-    return null;
+  override async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
   }
 }
 
@@ -356,7 +357,7 @@ test('a pass whose process was killed is recorded failed once the next import be
           sourceDefinedCursor: true,
         })]);
         coverage() { return { description: 'Every note.', selection: {} }; }
-        async currentAsOf() { return null; }
+        async upstream() { return { kind: 'live' }; }
         async open() { return new AsyncDisposableStack(); }
         changeSignals(streams) { return [{ gauge: new Unchanging(), streams, interval: 1000, timeout: 1000 }]; }
         async *extract() {

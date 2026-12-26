@@ -19,6 +19,8 @@ import {
   Source,
   type SourceMessage,
   Stream,
+  type Upstream,
+  checkedUpstream,
 } from '@eltjs/elt';
 import {
   grantReading,
@@ -131,8 +133,8 @@ class NotesSource extends Source {
     return { description: 'Every note.', selection: {} };
   }
 
-  override async currentAsOf() {
-    return null;
+  override async upstream(): Promise<Upstream> {
+    return { kind: 'live' };
   }
 
   override async discover(
@@ -704,14 +706,15 @@ const january = (day: number, hour = 0) =>
   new Date(Date.UTC(2026, 0, day, hour)).toISOString();
 
 // Records a pass of a connection that began on that day of January 2026 and,
-// unless it is left running with no session, ended an hour later, and what it
-// did to each of its streams.
+// unless it is left running with no session, ended an hour later, what it did to
+// each of its streams, and what its source answered of their upstream before it.
 async function record(
   url: string,
   connection: string,
   day: number,
   status: 'succeeded' | 'failed' | 'cancelled' | 'running',
   streams: Readonly<Record<string, string>> = { notes: status },
+  upstream: Upstream = { kind: 'periodic', at: new Date(january(day)) },
 ): Promise<void> {
   await using sql = postgres(url, { max: 1, onnotice: () => {} });
   const [attempt] = await sql<[{ readonly id: string }]>`
@@ -730,6 +733,26 @@ async function record(
       VALUES (${attempt.id}, ${stream}, ${stream}, 'full_refresh',
         'overwrite', ${outcome},
         ${sql.json(outcome === 'failed' ? [{ error: `${stream} is unreadable` }] : [])})`;
+  // Only a stream that loaded is current as of the pass, and its time never goes
+  // back.
+  if (status !== 'running')
+    for (const [stream, outcome] of Object.entries(streams)) {
+      const answer = checkedUpstream({
+        stream,
+        at: new Date(january(day)),
+        upstream,
+      });
+      await sql`
+        INSERT INTO _warehouse.stream_upstreams AS kept
+          (connector, stream, current_as_of, upstream, writer_id, writer_name)
+        VALUES (${connection}, ${stream},
+          ${outcome === 'succeeded' ? answer.current_as_of : null},
+          ${answer.upstream}, ${answer.writer_id}, ${answer.writer_name})
+        ON CONFLICT (connector, stream) DO UPDATE SET
+          current_as_of = GREATEST(kept.current_as_of, excluded.current_as_of),
+          upstream = excluded.upstream, writer_id = excluded.writer_id,
+          writer_name = excluded.writer_name`;
+    }
   // As the install of a pipeline records the streams that a connection copies.
   await sql`
     INSERT INTO _warehouse.connection_streams AS copied (connector, streams)
@@ -866,6 +889,55 @@ test('status takes the newest pass that was not stopped of each connection of a 
     },
   });
   assert.deepEqual(oneNeverLoaded, { kind: 'waiting' });
+});
+
+test('status of a connector is live, as-of once a stream of any connection is written only at times, and closed once the app of one is, at the oldest time of the streams that decide', async (t) => {
+  const notes = new App({ home: [] });
+  const tasks = new App({ home: [] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  await imports.select([everything('notes')], t.signal);
+  const load = async (connection: string, day: number, upstream: Upstream) => {
+    await record(url, connection, day, 'succeeded', undefined, upstream);
+    const state = await syncState(imports);
+    assert.strictEqual(state.kind, 'synced');
+    return state.loaded.currency;
+  };
+  const periodic = (day: number): Upstream => ({
+    kind: 'periodic',
+    at: new Date(january(day)),
+  });
+  const stopped = (day: number, name: string): Upstream => ({
+    kind: 'stopped',
+    at: new Date(january(day)),
+    writer: { id: `com.example.${name}`, name },
+  });
+
+  const currencies = [
+    await load('notes:live', 1, { kind: 'live' }),
+    await load('notes:saved', 9, periodic(4)),
+    await load('notes:saved-before', 9, periodic(3)),
+    await load('notes:closed', 9, stopped(7, 'Later')),
+    await load('notes:closed-before', 9, stopped(6, 'Earlier')),
+  ];
+
+  assert.deepEqual(currencies, [
+    { kind: 'live' },
+    { kind: 'as-of', at: january(4) },
+    { kind: 'as-of', at: january(3) },
+    {
+      kind: 'closed',
+      at: january(7),
+      app: 'Later',
+      bundle: 'com.example.Later',
+    },
+    {
+      kind: 'closed',
+      at: january(6),
+      app: 'Earlier',
+      bundle: 'com.example.Earlier',
+    },
+  ]);
 });
 
 test('status of a pass whose session ended is failed at once, also when a newer pass was stopped, and of a pass that lives is syncing', async (t) => {
