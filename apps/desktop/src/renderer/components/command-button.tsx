@@ -1,5 +1,5 @@
 import { TheButton } from '@zukhruf/ui';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import type { Command } from '../use-command.ts';
 import { Refusal } from './refusal.tsx';
@@ -9,13 +9,16 @@ import { Refusal } from './refusal.tsx';
 export function CommandButton<T>({
   command: { answer, running, run },
   children,
+  ref,
 }: {
   readonly command: Command<T>;
   readonly children: ReactNode;
+  readonly ref?: Ref<HTMLButtonElement>;
 }) {
   return (
     <>
       <TheButton
+        ref={ref}
         variant="outline"
         size="sm"
         loading={running}

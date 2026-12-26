@@ -3,12 +3,14 @@ import { useEffect } from 'react';
 import { Outlet, useMatch, useNavigate } from 'react-router';
 
 import { BackgroundSyncProvider } from './components/background-sync-provider.tsx';
+import { SyncAllProvider } from './routes/sync/sync-all-provider.tsx';
 import { ShellPart } from './shell-part.tsx';
 import {
   AppSidebar,
   BackgroundSyncSwitch,
   FeedEndedAlert,
   SyncAll,
+  SyncAllStatus,
   WarehouseUnreachableAlert,
 } from './shell-parts.ts';
 
@@ -21,16 +23,26 @@ export function AppShell() {
           <AppSidebar />
         </ShellPart>
         <SidebarInset className="min-w-0 overflow-y-auto">
-          <header className="flex items-center gap-4 border-b px-6 py-3">
-            <PageTitle />
-            <ShellPart>
-              <BackgroundSyncSwitch />
-            </ShellPart>
-            <ShellPart>
-              <SyncAll />
-            </ShellPart>
-          </header>
-          <div className="px-6 pt-6 empty:hidden">
+          <SyncAllProvider>
+            <header className="@container border-b">
+              {/* In a narrow window an alert goes below the controls: beside
+                  them it would be a tall column of single words. */}
+              <div className="flex items-center gap-4 px-6 py-3 @max-3xl:flex-wrap @max-3xl:*:has-[[role=alert]]:order-last @max-3xl:*:has-[[role=alert]]:basis-full">
+                <PageTitle />
+                <ShellPart>
+                  <SyncAllStatus />
+                </ShellPart>
+                <ShellPart>
+                  <BackgroundSyncSwitch />
+                </ShellPart>
+                <ShellPart>
+                  <SyncAll />
+                </ShellPart>
+              </div>
+            </header>
+          </SyncAllProvider>
+          {/* The column of the pages. */}
+          <div className="mx-auto w-full max-w-3xl px-6 pt-6 empty:hidden">
             <ShellPart>
               <WarehouseUnreachableAlert />
             </ShellPart>

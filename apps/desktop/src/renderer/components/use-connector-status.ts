@@ -1,6 +1,10 @@
 import type { Status } from '@zukhruf/ui';
 
-import { useConnector, useKnownConnector } from '../feed-store.ts';
+import {
+  useConnector,
+  useGoogleAccount,
+  useKnownConnector,
+} from '../feed-store.ts';
 
 type ConnectorStatus = { readonly status: Status; readonly text: string };
 
@@ -8,6 +12,7 @@ type ConnectorStatus = { readonly status: Status; readonly text: string };
 export function useConnectorStatus(id: string): ConnectorStatus {
   const known = useKnownConnector(id);
   const connector = useConnector(id);
+  const google = useGoogleAccount();
   if (known?.kind === 'off') return { status: 'off', text: 'Off' };
   if (connector?.kind !== 'on')
     return { status: 'unknown', text: 'Status unavailable' };
@@ -18,7 +23,9 @@ export function useConnectorStatus(id: string): ConnectorStatus {
     case 'syncing':
       return { status: 'in-progress', text: 'Syncing…' };
     case 'partial':
-      return { status: 'warning', text: 'Partly failed' };
+      return state.cause.kind === 'no-google-sign-in'
+        ? lackedGoogle(google)
+        : { status: 'warning', text: 'Partly failed' };
     case 'failed':
       return { status: 'error', text: 'Failed' };
     case 'synced': {
@@ -27,5 +34,23 @@ export function useConnectorStatus(id: string): ConnectorStatus {
         ? { status: 'neutral', text: `${currency.app} is closed` }
         : { status: 'success', text: 'Up to date' };
     }
+  }
+}
+
+function lackedGoogle({
+  kind,
+}: ReturnType<typeof useGoogleAccount>): ConnectorStatus {
+  switch (kind) {
+    case 'no-client':
+    case 'signed-out':
+    case 'expired':
+      return { status: 'warning', text: 'Waiting for Google sign-in' };
+    // Signed in since, or on without its attachments since. Until the account
+    // is read, the sign-in is not known to be missing.
+    case 'signed-in':
+    case 'not-needed':
+    case 'reading':
+    case 'ended':
+      return { status: 'neutral', text: 'Waiting for next sync' };
   }
 }

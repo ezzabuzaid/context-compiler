@@ -1,6 +1,7 @@
 import type { NotifyLimit } from './alerts.ts';
 import type { Permission } from './connectors.ts';
 import type { FeedChange } from './feed.ts';
+import type { Instant } from './instant.ts';
 
 // A refusal is a value, because Electron passes no error object from main to
 // the page, only its message. T is null for a command that gives nothing back.
@@ -8,18 +9,39 @@ export type Answer<T = null> =
   | { readonly kind: 'done'; readonly value: T }
   | { readonly kind: 'refused'; readonly message: string };
 
+// endedAt: when its pass ended, which the feed then shows too: as lastSuccessAt
+// of one that loaded, as endedAt of one that did not. unknown: it ended, but the
+// CLI could not read when.
+type EndTime =
+  | { readonly endedAt: Instant; readonly end?: undefined }
+  | { readonly end: 'unknown'; readonly endedAt?: undefined };
+
 export type SyncOutcome = { readonly connector: string } & (
-  | { readonly kind: 'loaded'; readonly rows: number }
-  | { readonly kind: 'partial'; readonly rows: number; readonly error: string }
-  | {
+  | ({ readonly kind: 'loaded'; readonly rows: number } & EndTime)
+  | ({
+      readonly kind: 'partial';
+      readonly rows: number;
+      readonly error: string;
+    } & EndTime)
+  | ({
       readonly kind: 'failed';
       readonly error: string;
-      // Whether the sync before failed with the same error.
+      // Whether the import before failed with the same error.
       readonly sameAsBefore: boolean;
-    }
+    } & (
+      | EndTime
+      // The sync history recorded no failed pass of it.
+      | { readonly endedAt?: undefined; readonly end?: undefined }
+    ))
   // removed: it was turned off meanwhile. interrupted: the process that ran
   // the pass stopped first.
   | { readonly kind: 'stopped'; readonly why: 'removed' | 'interrupted' }
+  // Another sync, as one of another store, took the connector over.
+  | ({
+      readonly kind: 'stopped';
+      readonly why: 'superseded';
+      readonly error: string;
+    } & EndTime)
 );
 
 // A page of the window that the tray or a notification opens.

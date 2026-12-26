@@ -9,9 +9,9 @@ import { z } from 'zod';
 import { stateNamed } from '../states/states.ts';
 
 // Shows a state in the app that desktop:hidden runs under a name, as
-// desktop:state gives them: writes the state to the file that the app's
-// stand-in CLI plays, which ends the feed, starts the feed again, and goes
-// where the state shows.
+// desktop:state gives them: has the app's stand-in CLI end the feed, writes the
+// state to the file that it plays, starts the feed again, and goes where the
+// state shows.
 const [app = '', name = ''] = parseArgs({ allowPositionals: true }).positionals;
 const { route, search, press, shows } = stateNamed(name);
 const folder = join('/tmp/context-compiler-hidden', app);
@@ -35,7 +35,11 @@ await using browser = await chromium.connectOverCDP(
 );
 const [page] = browser.contexts().flatMap((context) => context.pages());
 if (page === undefined) throw new Error(`The app ${app} has no page.`);
-await writeFile(join(folder, 'state'), name);
+const stateFile = join(folder, 'state');
+// Playwright gives the page the focus, at which some rows start the feed again.
+// Whether that process reads the state before or after this write, the feed ends:
+// the old state ends with the write, and this one ends by itself.
+await writeFile(stateFile, 'feed-ends');
 await page.evaluate(async () => {
   await new Promise<void>((ended) => {
     const unsubscribe = window.desktop.onFeed((change) => {
@@ -44,6 +48,9 @@ await page.evaluate(async () => {
       ended();
     });
   });
+});
+await writeFile(stateFile, name);
+await page.evaluate(async () => {
   const answer = await window.desktop.retryFeed();
   if (answer.kind === 'refused') throw new Error(answer.message);
 });

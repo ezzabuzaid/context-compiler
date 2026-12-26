@@ -46,7 +46,7 @@ const usual: Parts = {
       },
     ],
   },
-  google: { kind: 'ready', connectors: ['calendar'] },
+  google: { kind: 'signed-in', connectors: ['calendar'] },
   instagram: { kind: 'not-needed', connectors: ['instagram'] },
   alerts: { notifyAfter: '6h', lasting: [] },
 };

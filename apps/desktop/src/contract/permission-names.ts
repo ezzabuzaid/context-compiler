@@ -7,3 +7,10 @@ export const permissionNames: Readonly<Record<Permission, string>> = {
   calendars: 'Calendars',
   reminders: 'Reminders',
 };
+
+// For a sentence that says it is off: Contacts is a connector too, so "Contacts
+// is off" would say that the connector is off.
+export function accessName(permission: Permission): string {
+  const name = permissionNames[permission];
+  return permission === 'full-disk-access' ? name : `${name} access`;
+}

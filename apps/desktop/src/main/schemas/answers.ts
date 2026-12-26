@@ -32,29 +32,52 @@ export const failure = z
   .transform(({ stdout }) => stdout.at(-1))
   .pipe(failureLine);
 
-const syncOutcome: z.ZodType<SyncOutcome> = z.discriminatedUnion('kind', [
-  z.object({
-    connector: z.string(),
-    kind: z.literal('loaded'),
-    rows: z.int(),
-  }),
-  z.object({
-    connector: z.string(),
-    kind: z.literal('partial'),
-    rows: z.int(),
-    error: z.string(),
-  }),
-  z.object({
-    connector: z.string(),
-    kind: z.literal('failed'),
-    error: z.string(),
-    sameAsBefore: z.boolean(),
-  }),
+const instant = z.iso.datetime({ offset: true });
+
+const absent = z.undefined().optional();
+
+const endTime = z.union([
+  z.object({ endedAt: instant, end: absent }),
+  z.object({ end: z.literal('unknown'), endedAt: absent }),
+]);
+
+const syncOutcome: z.ZodType<SyncOutcome> = z.union([
+  z
+    .object({
+      connector: z.string(),
+      kind: z.literal('loaded'),
+      rows: z.int(),
+    })
+    .and(endTime),
+  z
+    .object({
+      connector: z.string(),
+      kind: z.literal('partial'),
+      rows: z.int(),
+      error: z.string(),
+    })
+    .and(endTime),
+  z
+    .object({
+      connector: z.string(),
+      kind: z.literal('failed'),
+      error: z.string(),
+      sameAsBefore: z.boolean(),
+    })
+    .and(z.union([endTime, z.object({ endedAt: absent, end: absent })])),
   z.object({
     connector: z.string(),
     kind: z.literal('stopped'),
     why: z.enum(['removed', 'interrupted']),
   }),
+  z
+    .object({
+      connector: z.string(),
+      kind: z.literal('stopped'),
+      why: z.literal('superseded'),
+      error: z.string(),
+    })
+    .and(endTime),
 ]);
 
 // What a sync says of a connector beside its outcome. cleared: a stream loads

@@ -12,9 +12,9 @@ import type {
 import type {
   Connector,
   Currency,
-  FailureCause,
   KnownConnector,
   Loaded,
+  PartialCause,
   Permission,
   Progress,
   SettledState,
@@ -64,10 +64,12 @@ const loaded: z.ZodType<Loaded> = z.object({
 
 const streamFailure: z.ZodType<StreamFailure> = z.object({
   stream: z.string(),
+  state: z.enum(['failed', 'partial']),
   error: z.string(),
 });
 
-const failureCause: z.ZodType<FailureCause> = z.discriminatedUnion('kind', [
+// What can fail a pass, and also a start.
+const sharedCauses = [
   z.object({ kind: z.literal('no-access'), permission }),
   z.object({ kind: z.literal('no-data') }),
   z.object({
@@ -75,35 +77,49 @@ const failureCause: z.ZodType<FailureCause> = z.discriminatedUnion('kind', [
     site: z.string(),
     error: z.string(),
   }),
-  z.object({ kind: z.literal('every-stream'), error: z.string() }),
-  z.object({ kind: z.literal('not-connected'), error: z.string() }),
-]);
+] as const;
 
-const partialCause = z.discriminatedUnion('kind', [
+const partialCause: z.ZodType<PartialCause> = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('streams'),
     of: z.int(),
     failed: z.tuple([streamFailure], streamFailure),
   }),
   z.object({ kind: z.literal('connection'), error: z.string() }),
+  z.object({ kind: z.literal('no-google-sign-in'), error: z.string() }),
 ]);
 
-const settledState = z.discriminatedUnion('kind', [
+const settledState: z.ZodType<SettledState> = z.union([
   z.object({ kind: z.literal('waiting') }),
   z.object({ kind: z.literal('synced'), loaded }),
   z.object({
     kind: z.literal('partial'),
     loaded: loaded.nullable(),
     failingSince: instant,
+    endedAt: instant,
     cause: partialCause,
   }),
   z.object({
     kind: z.literal('failed'),
     loaded: loaded.nullable(),
     failingSince: instant,
-    cause: failureCause,
+    endedAt: instant,
+    cause: z.discriminatedUnion('kind', [
+      ...sharedCauses,
+      z.object({ kind: z.literal('every-stream'), error: z.string() }),
+    ]),
   }),
-]) satisfies z.ZodType<SettledState>;
+  z.object({
+    kind: z.literal('failed'),
+    loaded: loaded.nullable(),
+    failingSince: instant,
+    endedAt: z.undefined().optional(),
+    cause: z.discriminatedUnion('kind', [
+      ...sharedCauses,
+      z.object({ kind: z.literal('not-connected'), error: z.string() }),
+    ]),
+  }),
+]);
 
 const progress: z.ZodType<Progress> = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('unreported') }),
@@ -115,7 +131,7 @@ const progress: z.ZodType<Progress> = z.discriminatedUnion('kind', [
   }),
 ]);
 
-const syncState: z.ZodType<SyncState> = z.discriminatedUnion('kind', [
+const syncState: z.ZodType<SyncState> = z.union([
   settledState,
   z.object({ kind: z.literal('syncing'), before: settledState, progress }),
 ]);
@@ -199,12 +215,18 @@ const voiceNotes: z.ZodType<VoiceNotes> = z.discriminatedUnion('kind', [
 
 const google: z.ZodType<GoogleAccount> = z.object({
   ...usedBy,
-  kind: z.enum(['not-needed', 'ready', 'no-client', 'signed-out', 'expired']),
+  kind: z.enum([
+    'not-needed',
+    'signed-in',
+    'no-client',
+    'signed-out',
+    'expired',
+  ]),
 });
 
 const instagram: z.ZodType<InstagramSignIn> = z.object({
   ...usedBy,
-  kind: z.enum(['not-needed', 'ready', 'signed-out']),
+  kind: z.enum(['not-needed', 'unknown', 'ready', 'signed-out']),
 });
 
 export const notifyLimit: z.ZodType<NotifyLimit> = z.enum([
@@ -231,7 +253,9 @@ const alerts: z.ZodType<Alerts> = z.object({
 const reread: z.ZodType<Reread> = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('settings'), connectors: z.array(z.string()) }),
   z.object({ kind: z.enum(['pass', 'progress']), connector: z.string() }),
-  z.object({ kind: z.enum(['background', 'setup', 'alerts', 'everything']) }),
+  z.object({
+    kind: z.enum(['background', 'run', 'setup', 'alerts', 'everything']),
+  }),
 ]);
 
 // One line of status --watch --json, as apps/cli/README.md describes them.

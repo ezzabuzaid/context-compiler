@@ -27,12 +27,6 @@ const baselines = join(import.meta.dirname, 'baselines/darwin');
 // The screenshots that differ from them, outside git.
 const outputs = join(appFolder, 'outputs/states');
 
-// What axe says of the text in each destructive Alert, zukhruf #9840. Once its
-// fix is installed, the states that show such an Alert fail: delete it then.
-const destructiveAlert = '[data-slot="alert"].text-destructive';
-const knownContrast =
-  'insufficient color contrast of 4.49 (foreground color: #ea1a23, background color: #ffffff';
-
 // Runs body against the built app in its own HOME and profile, with the
 // stand-in CLI playing the state, once the page shows it. hidden-electron.sh
 // keeps it off the screen. The app is no child of the test: the test's deadline
@@ -111,15 +105,12 @@ async function withState(
 // axe's findings on the page: rule, element and what axe says of it. Text in the color
 // of its background is one too: axe asks a person to look at it, as an
 // incomplete check with the key equalRatio, and never calls it a violation.
-// The known finding is apart, and only in a destructive Alert is it known.
-async function accessibilityFindings(
-  page: Page,
-): Promise<{ readonly findings: string[]; readonly known: boolean }> {
+async function accessibilityFindings(page: Page): Promise<string[]> {
   const { violations, incomplete } = await page.evaluate<axe.AxeResults>(
     `${axe.source}\naxe.run()`,
   );
   const equalRatio = z.object({ messageKey: z.literal('equalRatio') });
-  const found = [
+  return [
     ...violations,
     ...incomplete.map((rule) => ({
       ...rule,
@@ -128,31 +119,11 @@ async function accessibilityFindings(
       ),
     })),
   ].flatMap(({ id, nodes }) =>
-    nodes.map(({ target, any, all, none }) => ({
-      element: target.join(' '),
-      text: `${id} ${target.join(' ')}: ${[...any, ...all, ...none].map(({ message }) => message).join(' ')}`,
-    })),
+    nodes.map(
+      ({ target, any, all, none }) =>
+        `${id} ${target.join(' ')}: ${[...any, ...all, ...none].map(({ message }) => message).join(' ')}`,
+    ),
   );
-  const inAlert = await page.evaluate(
-    ({ elements, alert }) =>
-      elements.map((element) =>
-        Boolean(document.querySelector(element)?.closest(alert)),
-      ),
-    {
-      elements: found.map(({ element }) => element),
-      alert: destructiveAlert,
-    },
-  );
-  const isKnown = found.map(
-    ({ text }, index) =>
-      inAlert[index] === true && text.includes(knownContrast),
-  );
-  return {
-    findings: found
-      .filter((_finding, index) => isKnown[index] !== true)
-      .map(({ text }) => text),
-    known: isKnown.includes(true),
-  };
 }
 
 async function pixels(png: Buffer) {
@@ -218,13 +189,12 @@ describe('the page in each named state', { concurrency: true }, () => {
           scale: 'css',
         });
         const difference = await screenshotDifference(name, screenshot);
-        const { findings, known } = await accessibilityFindings(page);
-        const alerts = await page.locator(destructiveAlert).count();
+        const findings = await accessibilityFindings(page);
 
         // Assert
         assert.deepEqual(
-          { findings, known, difference },
-          { findings: [], known: alerts > 0, difference: undefined },
+          { findings, difference },
+          { findings: [], difference: undefined },
         );
       });
     }),

@@ -15,8 +15,11 @@ export type Reread =
   | { readonly kind: 'settings'; readonly connectors: readonly string[] }
   // A sync of the connector that started or ended, or, progress, went on.
   | { readonly kind: 'pass' | 'progress'; readonly connector: string }
-  // Background sync, a part of Setup, or the alerts.
-  | { readonly kind: 'background' | 'setup' | 'alerts' }
+  // Background sync, after a command changed it, or, run, after a run of it told
+  // of itself.
+  | { readonly kind: 'background' | 'run' }
+  // A part of Setup, or the alerts.
+  | { readonly kind: 'setup' | 'alerts' }
   | { readonly kind: 'everything' };
 
 // One line of status --watch --json. Each replaces the whole part it names. A

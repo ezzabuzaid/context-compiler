@@ -166,15 +166,22 @@ export function useFirstRun(): boolean {
   );
 }
 
-// How many things Setup asks for, for the sidebar and for Setup itself.
+// The needs that Setup has a row for. All missing permissions are one row.
+const setupRows: ReadonlySet<Need['kind']> = new Set([
+  'permission',
+  'voice-notes',
+  'google',
+  'instagram',
+]);
+
+// How many rows of Setup need the user, for the sidebar and for Setup itself.
 // undefined when nothing asks yet, but a part that could is not known.
 export function useSetupCount(): number | undefined {
   return useSelected((feed) => {
     if (feed.kind === 'ended') return undefined;
-    const asked = needs(feed).filter(
-      ({ kind }) =>
-        kind === 'permission' || kind === 'google' || kind === 'instagram',
-    ).length;
+    const asked = setupRows.intersection(
+      new Set(needs(feed).map(({ kind }) => kind)),
+    ).size;
     const count = feed.imports.kind === 'unreachable' ? asked + 1 : asked;
     return count > 0 || setupKnown(feed) ? count : undefined;
   });

@@ -1,5 +1,6 @@
 import { useParams } from 'react-router';
 
+import { useKnownConnector } from '../../feed-store.ts';
 import { ClosedAppNotice } from '../closed-apps/closed-app-notice.tsx';
 import { ConnectorSwitchProvider } from '../connector-switch/connector-switch-provider.tsx';
 import { FailureBanner } from '../failures/failure-banner.tsx';
@@ -13,6 +14,7 @@ import { Coverage } from './coverage.tsx';
 export function ConnectorPage() {
   const { connector } = useParams();
   if (connector === undefined) throw new Error('The route has no connector.');
+  const known = useKnownConnector(connector);
   // key: the answer of one connector's command never shows on another's page.
   return (
     <SyncProvider key={connector} connector={connector}>
@@ -24,7 +26,8 @@ export function ConnectorPage() {
         <SyncResult />
         <FailureBanner connector={connector} />
         <ClosedAppNotice connector={connector} />
-        <SetupRequirement connector={connector} />
+        {/* One that is off needs nothing of Setup. */}
+        {known?.kind !== 'off' && <SetupRequirement connector={connector} />}
         <Coverage connector={connector} />
       </div>
     </SyncProvider>

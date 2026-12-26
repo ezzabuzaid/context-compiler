@@ -90,6 +90,10 @@ export class Cli {
         name,
         env: this.#env,
         clock: globalThis,
+        // A stop of background sync that has begun finishes after the signal:
+        // its job can take 7 s to end, and a killed CLI leaves the job file,
+        // which macOS loads again at login. Under the quit's 10 s.
+        grace: 9000,
       }),
     };
   }

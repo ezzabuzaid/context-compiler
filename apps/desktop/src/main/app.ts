@@ -12,6 +12,7 @@ import { StatusFeed } from './feed.ts';
 import { serveHost } from './host-protocol.ts';
 import { Ipc } from './ipc.ts';
 import { Notifications } from './notifications/notifications.ts';
+import { Refusals } from './notifications/refusals.ts';
 import { notifyLimit, permission } from './schemas/lines.ts';
 import { Tray } from './tray/tray.ts';
 import { MainWindow, pageOrigins, secure } from './window.ts';
@@ -74,14 +75,15 @@ async function start(): Promise<void> {
   const quit = new AbortController();
   const feed = new StatusFeed(cli);
   const commands = new Commands(cli, feed, quit.signal);
-  // macOS tells nobody that the user gave a permission. It is given in System
-  // Settings, so the feed reads again when the user comes back from there. Once
-  // the app quits, a new process would outlive the drain.
+  // Nothing tells the app that the user did what it waits for in another app, so
+  // the feed reads again when the user comes back from there. Once the app
+  // quits, a new process would outlive the drain.
   const window = new MainWindow(() => {
-    if (!quit.signal.aborted && lacksPermission(feed.current))
+    if (!quit.signal.aborted && waitsForAnotherApp(feed.current))
       void feed.restart();
   });
-  const host = { feed, commands, window };
+  const refusals = new Refusals(quit.signal);
+  const host = { feed, commands, window, refusals };
   answerPage(new Ipc(pageOrigins, quit.signal), host);
   const tray = new Tray(host);
   const notifications = new Notifications();
@@ -120,11 +122,16 @@ async function start(): Promise<void> {
   window.showInactive();
 }
 
-function lacksPermission(feed: Feed): boolean {
+// Whether something is missing that the user gives only in another app: a
+// permission in System Settings, or the chosen speech model. Setup shows each
+// also while no connector that is on needs it, so it counts then too.
+function waitsForAnotherApp(feed: Feed): boolean {
+  if (feed.kind === 'ended') return false;
+  const { permissions, voiceNotes } = feed;
   return (
-    feed.kind === 'open' &&
-    feed.permissions.kind === 'read' &&
-    feed.permissions.all.some(({ granted }) => !granted)
+    (permissions.kind === 'read' &&
+      permissions.all.some(({ granted }) => !granted)) ||
+    voiceNotes.kind === 'chosen-missing'
   );
 }
 

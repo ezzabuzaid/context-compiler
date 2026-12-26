@@ -55,8 +55,10 @@ type Waits<A> = {
 // before it. The feed has caught up at the last one, whatever it shows then, or
 // once it shows the value and only this run's own is owed: before that, it can
 // show it from before the first press. A bookmark of everything pays all, and a
-// feed that ended owes none. A refused run sent no hint, so it owes none, and
-// the run before it is again the last that worked.
+// feed that ended owes none. A refused run is owed none, and the run before it
+// is again the last that worked. A refusal can change something all the same, as
+// one that Google gives: its hint then brings the change and one bookmark, which
+// nothing here waits for, so it counts as another change's.
 //
 // Known limit: a bookmark says what the CLI read, not for which hint. So when
 // another change's comes after the press, from a read that started before this

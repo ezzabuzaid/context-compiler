@@ -122,6 +122,11 @@ function openWindow(): BrowserWindow {
     title: 'Context Compiler',
     width: 1100,
     height: 720,
+    // The smallest window of GitHub Desktop, which has the same sidebar and bar.
+    // The design draws no frame below 1180 px, and below 768 px the kit hides
+    // the sidebar.
+    minWidth: 960,
+    minHeight: 660,
     // The caller shows it: inactive at launch, forward on request.
     show: false,
     webPreferences: {
