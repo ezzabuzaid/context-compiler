@@ -13,6 +13,7 @@ import {
   PassUnrecorded,
   type SyncStatus,
   type Target,
+  UpstreamChanged,
   passChannels,
   passStatus,
 } from '@eltjs/elt';
@@ -149,8 +150,8 @@ type ConnectionPass =
 // how each connection's pass ended, once the import's sync history recorded
 // it, to the subclass. It also tells every process of this Mac that a pass
 // started or ended, and what it does meanwhile, through the settings, also when
-// the history could not record the end. A connector with several sources runs
-// one connection for each.
+// the history could not record the end, and that the app of a source was opened
+// or closed. A connector with several sources runs one connection for each.
 abstract class ObservedPasses<End extends PassSummary> implements Disposable {
   readonly #settings: Settings;
   protected readonly connector: Connector;
@@ -188,6 +189,7 @@ abstract class ObservedPasses<End extends PassSummary> implements Disposable {
       this.ended(message.connection.name, { error: message.error });
       this.#passChanged();
     }
+    if (message instanceof UpstreamChanged) this.#passChanged();
     if (message instanceof CopyCleared)
       this.report.cleared(this.connector, message);
   };

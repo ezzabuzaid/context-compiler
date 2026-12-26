@@ -11,8 +11,8 @@ import { isStrings } from './strings.ts';
 export type Hint =
   // The settings of these connectors changed.
   | { readonly kind: 'settings'; readonly connectors: readonly string[] }
-  // A pass of the connector started or ended, or, progress, it does something
-  // else now.
+  // A pass of the connector started or ended, or its app was opened or closed,
+  // or, progress, a pass does something else now.
   | { readonly kind: 'pass' | 'progress'; readonly connector: string }
   // The user started, stopped or restarted the background watch, or, run, a
   // run of it told of itself. Two kinds, since a reader that waits for the
