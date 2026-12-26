@@ -1,12 +1,35 @@
-import type { Settings } from '@workspace/settings';
+import { z } from 'zod';
 
+import { permissions } from '@workspace/connector/connector';
+import type { Problem, Settings } from '@workspace/settings';
+
+import type { Alerts } from '../lines/alerts.ts';
 import type { Fact } from './fact.ts';
 
-// The notify limit and the problems that lasted longer. It says nothing while
-// no process looks for such problems: an empty list would say that none lasts.
-export function alertsFact(_settings: Settings): Fact {
+const permission = z.enum(permissions);
+
+// The notify limit and the alerts raised by it, as the watch saw the problems
+// last: while no watch runs, a problem that ended keeps its alert, and a new one
+// gets none.
+export function alertsFact({ alerts }: Settings): Fact {
   return {
     hints: ['alerts'],
-    read: async () => null,
+    read: async () => ({
+      type: 'alerts',
+      alerts: {
+        notifyAfter: alerts.limit(),
+        lasting: alerts.raised().map(lasting),
+      },
+    }),
   };
+}
+
+function lasting({
+  kind,
+  name,
+  since,
+}: Problem & { readonly since: string }): Alerts['lasting'][number] {
+  return kind === 'connector'
+    ? { kind, connector: name, since }
+    : { kind, permission: permission.parse(name), since };
 }

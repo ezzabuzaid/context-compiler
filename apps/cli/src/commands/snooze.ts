@@ -31,11 +31,35 @@ export class SnoozeCommand extends Command {
       .parse(declaration.processedArgs);
     const until = new Date(Date.now() + 24 * 60 * 60 * 1000);
     using settings = new Settings(this.imports.root);
+    const known = new Set([
+      ...this.#declared(kind),
+      ...settings.alerts
+        .raised()
+        .filter((alert) => alert.kind === kind)
+        .map((alert) => alert.name),
+    ]);
+    if (!known.has(name))
+      throw new Error(
+        `Unknown ${kind} ${name}. The ${kind}s are ${[...known].join(', ')}.`,
+      );
     settings.alerts.snooze({ kind, name }, until);
     return {
       data: { kind, name, until: until.toISOString() },
       text: () =>
         `Snoozed the ${kind} ${name} until ${until.toLocaleString()}.`,
     };
+  }
+
+  // What the loaded connectors say. An alert can name another one: a connector
+  // whose folder is gone, or a permission that no manifest declares.
+  #declared(kind: Problem['kind']): readonly string[] {
+    switch (kind) {
+      case 'connector':
+        return this.imports.names;
+      case 'permission':
+        return this.imports.connectors.flatMap(
+          ({ permissions }) => permissions,
+        );
+    }
   }
 }

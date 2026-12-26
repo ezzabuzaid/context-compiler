@@ -24,13 +24,13 @@ export class NotifyAfterCommand extends Command {
   protected async run(declaration: Declaration): Promise<Output> {
     const limit = z.enum(limits).parse(declaration.processedArgs[0]);
     using settings = new Settings(this.imports.root);
-    settings.alerts.notifyAfter(limit);
+    settings.alerts.notifyAfter(limit, new Date());
     return {
       data: { notifyAfter: limit },
       text: () =>
         limit === 'never'
           ? 'You hear of no problem.'
-          : `You hear of a problem once it lasted ${limit}.`,
+          : `You hear of a connector once it failed for ${limit}, and of a missing permission at once.`,
     };
   }
 }
