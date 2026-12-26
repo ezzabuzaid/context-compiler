@@ -10,7 +10,14 @@
   "contextCompiler": {
     "name": "slack",
     "title": "Slack",
-    "group": "apps"
+    "group": "apps",
+    "excludes": [
+      "Messages that Slack has not loaded on this Mac",
+      "The contents of files that Slack has not downloaded"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

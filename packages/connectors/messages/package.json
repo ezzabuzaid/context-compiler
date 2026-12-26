@@ -11,7 +11,13 @@
     "name": "messages",
     "title": "Messages",
     "group": "apple",
-    "voiceNotes": true
+    "voiceNotes": true,
+    "excludes": [
+      "Attachments that are only in iCloud"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

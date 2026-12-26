@@ -15,6 +15,12 @@
   "contextCompiler": {
     "name": "clock",
     "title": "Clock",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "Past stopwatch sessions"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   }
 }

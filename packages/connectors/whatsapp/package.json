@@ -11,7 +11,15 @@
     "name": "whatsapp",
     "title": "WhatsApp",
     "group": "apps",
-    "voiceNotes": true
+    "voiceNotes": true,
+    "excludes": [
+      "Messages that WhatsApp has not synced to this Mac",
+      "Photos, videos and files that WhatsApp has not downloaded to this Mac",
+      "Statuses that disappeared before a sync"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

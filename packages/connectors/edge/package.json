@@ -10,7 +10,11 @@
   "contextCompiler": {
     "name": "edge",
     "title": "Microsoft Edge",
-    "group": "apps"
+    "group": "apps",
+    "excludes": [
+      "Visits older than 90 days at the first sync",
+      "History from other devices that Edge has not synced to this Mac"
+    ]
   },
   "dependencies": {
     "@workspace/connector-chromium": "0.0.1",

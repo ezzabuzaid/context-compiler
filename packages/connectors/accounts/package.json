@@ -10,7 +10,13 @@
   "contextCompiler": {
     "name": "accounts",
     "title": "Accounts",
-    "group": "macos"
+    "group": "macos",
+    "excludes": [
+      "Passwords"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

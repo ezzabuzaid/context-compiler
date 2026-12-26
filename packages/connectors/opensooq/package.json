@@ -10,7 +10,10 @@
   "contextCompiler": {
     "name": "opensooq",
     "title": "OpenSooq",
-    "group": "web"
+    "group": "web",
+    "excludes": [
+      "Changes to a listing after its first import"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

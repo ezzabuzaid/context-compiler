@@ -10,7 +10,13 @@
   "contextCompiler": {
     "name": "contacts",
     "title": "Contacts",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "Full-size photos of iCloud contacts"
+    ],
+    "permissions": [
+      "contacts"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

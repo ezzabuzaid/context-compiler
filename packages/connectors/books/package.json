@@ -10,7 +10,13 @@
   "contextCompiler": {
     "name": "books",
     "title": "Books",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "The files of books that are not downloaded to this Mac"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

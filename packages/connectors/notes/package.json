@@ -10,7 +10,14 @@
   "contextCompiler": {
     "name": "notes",
     "title": "Notes",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "The text of locked notes",
+      "Notes and attachments that are not downloaded from iCloud"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

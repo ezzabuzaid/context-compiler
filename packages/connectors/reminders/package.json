@@ -10,7 +10,13 @@
   "contextCompiler": {
     "name": "reminders",
     "title": "Reminders",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "Later repeats of a recurring reminder"
+    ],
+    "permissions": [
+      "reminders"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

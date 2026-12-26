@@ -10,7 +10,13 @@
   "contextCompiler": {
     "name": "activity",
     "title": "Activity",
-    "group": "macos"
+    "group": "macos",
+    "excludes": [
+      "Most activity older than 28 days at the first sync"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

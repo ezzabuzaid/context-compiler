@@ -10,7 +10,15 @@
   "contextCompiler": {
     "name": "safari",
     "title": "Safari",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "Visits older than Safari's history setting at the first sync (a year by default)",
+      "History from other devices that Safari has not synced to this Mac",
+      "Passwords, AutoFill, site settings and extensions"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

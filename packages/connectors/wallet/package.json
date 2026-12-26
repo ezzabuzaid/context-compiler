@@ -10,7 +10,10 @@
   "contextCompiler": {
     "name": "wallet",
     "title": "Wallet",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "Payment cards, orders, Apple Card and Apple Cash"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

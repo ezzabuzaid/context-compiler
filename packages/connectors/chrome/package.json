@@ -10,7 +10,11 @@
   "contextCompiler": {
     "name": "chrome",
     "title": "Google Chrome",
-    "group": "apps"
+    "group": "apps",
+    "excludes": [
+      "Visits older than 90 days at the first sync",
+      "History from other devices that Chrome has not synced to this Mac"
+    ]
   },
   "dependencies": {
     "@workspace/connector-chromium": "0.0.1",

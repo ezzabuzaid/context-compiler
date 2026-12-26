@@ -10,7 +10,10 @@
   "contextCompiler": {
     "name": "arc",
     "title": "Arc",
-    "group": "apps"
+    "group": "apps",
+    "excludes": [
+      "History from other devices that Arc has not synced to this Mac"
+    ]
   },
   "dependencies": {
     "@workspace/connector-chromium": "0.0.1",

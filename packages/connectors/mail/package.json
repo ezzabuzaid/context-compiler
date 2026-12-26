@@ -10,7 +10,13 @@
   "contextCompiler": {
     "name": "mail",
     "title": "Mail",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "Attachments that Mail has not downloaded"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

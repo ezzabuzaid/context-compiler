@@ -10,7 +10,13 @@
   "contextCompiler": {
     "name": "notification-center",
     "title": "Notification Center",
-    "group": "macos"
+    "group": "macos",
+    "excludes": [
+      "Notifications that went away before a sync"
+    ],
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

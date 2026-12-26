@@ -10,7 +10,11 @@
   "contextCompiler": {
     "name": "dia",
     "title": "Dia",
-    "group": "apps"
+    "group": "apps",
+    "excludes": [
+      "Open tabs",
+      "History from other devices that Dia has not synced to this Mac"
+    ]
   },
   "dependencies": {
     "@workspace/connector-chromium": "0.0.1",

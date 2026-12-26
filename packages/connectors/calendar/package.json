@@ -10,7 +10,14 @@
   "contextCompiler": {
     "name": "calendar",
     "title": "Calendar",
-    "group": "apple"
+    "group": "apple",
+    "excludes": [
+      "Events before 2000 or more than a year ahead",
+      "Travel time"
+    ],
+    "permissions": [
+      "calendars"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

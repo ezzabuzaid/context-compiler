@@ -10,7 +10,10 @@
   "contextCompiler": {
     "name": "call-history",
     "title": "Call History",
-    "group": "apple"
+    "group": "apple",
+    "permissions": [
+      "full-disk-access"
+    ]
   },
   "dependencies": {
     "@workspace/connector": "0.0.1",

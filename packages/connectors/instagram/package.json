@@ -10,7 +10,11 @@
   "contextCompiler": {
     "name": "instagram",
     "title": "Instagram",
-    "group": "web"
+    "group": "web",
+    "excludes": [
+      "Videos, except their cover image",
+      "Comments on reposts, tagged posts and reels that are not on the grid"
+    ]
   },
   "dependencies": {
     "@eltjs/source-apple-macos": "0.0.1",
