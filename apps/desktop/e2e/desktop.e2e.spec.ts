@@ -336,24 +336,23 @@ describe('the desktop app', { concurrency: true }, () => {
           };
         }),
       };
+      // The event and not the state: a Space change can take the focus away
+      // again at once. The handle exists only once the listener is registered.
+      const focus = await main.evaluateHandle(({ app, BrowserWindow }) => ({
+        forward: new Promise<{ windows: number; visible: boolean }>((done) => {
+          app.once('browser-window-focus', (_event, window) => {
+            done({
+              windows: BrowserWindow.getAllWindows().length,
+              visible: window.isVisible(),
+            });
+          });
+        }),
+      }));
       await launchAgain();
-      await poll(
-        () =>
-          main.evaluate(({ BrowserWindow }) => {
-            const [window] = BrowserWindow.getAllWindows();
-            return window?.isVisible() && window.isFocused() ? true : undefined;
-          }),
-        { interval: 50, signal: t.signal, clock: globalThis },
-      );
+      const forward = await focus.evaluate(({ forward }) => forward);
       // Forward only as long as the check takes: hiding gives the focus back.
-      const forward = await main.evaluate(({ app, BrowserWindow }) => {
-        const all = BrowserWindow.getAllWindows();
-        const found = {
-          windows: all.length,
-          focused: all.some((window) => window.isFocused()),
-        };
+      await main.evaluate(({ app }) => {
         app.hide();
-        return found;
       });
 
       // Assert
@@ -362,7 +361,7 @@ describe('the desktop app', { concurrency: true }, () => {
       assert.notEqual(launched.front, pid);
       assert.equal(launched.onScreen, 0);
       assert.deepEqual(launched.window, { windows: 1, focused: false });
-      assert.deepEqual(forward, { windows: 1, focused: true });
+      assert.deepEqual(forward, { windows: 1, visible: true });
     });
   });
 
