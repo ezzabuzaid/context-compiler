@@ -22,6 +22,7 @@ import type {
   SyncState,
 } from '../../contract/connectors.ts';
 import type { Reread, StatusLine } from '../../contract/feed.ts';
+import type { Ids, Narrowable, Narrowing } from '../../contract/narrowing.ts';
 import type {
   GoogleAccount,
   InstagramSignIn,
@@ -39,11 +40,37 @@ export const permission: z.ZodType<Permission> = z.enum([
   'reminders',
 ]);
 
+export const narrowingScope = z.enum(['accountIds', 'collectionIds']);
+
+const narrowable: z.ZodType<Narrowable> = z.object({
+  lists: z.array(
+    z.object({
+      scope: narrowingScope,
+      title: z.string(),
+      none: z.enum(['everything', 'nothing']),
+    }),
+  ),
+  datedBy: z.string().nullable(),
+  storesFiles: z.boolean(),
+});
+
+const ids: z.ZodType<Ids> = z.tuple([z.string()], z.string());
+
+export const narrowing: z.ZodType<Narrowing> = z.object({
+  accountIds: ids.nullable(),
+  collectionIds: ids.nullable(),
+  since: z.iso.date().nullable(),
+  until: z.iso.date().nullable(),
+  attachments: z.boolean(),
+});
+
 const identity = {
   connector: z.string(),
   title: z.string(),
   group: z.enum(['apple', 'macos', 'apps', 'web', 'own']),
   excludes: z.array(z.string()),
+  narrowable,
+  narrowing: narrowing.nullable(),
 };
 
 const currency: z.ZodType<Currency> = z.discriminatedUnion('kind', [
@@ -95,7 +122,10 @@ const partialCause: z.ZodType<PartialCause> = z.discriminatedUnion('kind', [
 ]);
 
 const settledState: z.ZodType<SettledState> = z.union([
-  z.object({ kind: z.literal('waiting') }),
+  z.object({
+    kind: z.literal('waiting'),
+    for: z.enum(['first-sync', 'new-selection']),
+  }),
   z.object({ kind: z.literal('synced'), loaded }),
   z.object({
     kind: z.literal('partial'),

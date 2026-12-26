@@ -27,8 +27,9 @@ const command = tokens
   .flatMap((token) => {
     if (token.kind === 'positional') return [token.value];
     if (token.kind === 'option-terminator') return ['--'];
-    return token.name === 'folder' || token.name === 'json'
-      ? []
+    if (token.name === 'folder' || token.name === 'json') return [];
+    return token.inlineValue === true
+      ? [`${token.rawName}=${token.value}`]
       : [token.rawName];
   })
   .join(' ');
@@ -111,6 +112,15 @@ function readAgain(): readonly Reread[] {
         : rest
             .filter((word) => word !== '--connector')
             .map((connector) => ({ kind: 'pass', connector }));
+    // After --connector.
+    case 'setup':
+      return [{ kind: 'settings', connectors: rest.slice(1, 2) }];
+    case 'delete':
+      return rest.includes('--dry-run')
+        ? []
+        : [{ kind: 'settings', connectors: rest.slice(0, 1) }];
+    case 'options':
+      return [];
     case 'speech-model':
     case 'google':
       return [{ kind: 'setup' }];

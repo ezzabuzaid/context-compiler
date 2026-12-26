@@ -36,7 +36,7 @@ export type State = {
   readonly answers: Readonly<Record<string, CommandAnswer>>;
   // What to type in the search box of the sidebar.
   readonly search?: string;
-  // The buttons and switches to press, by their accessible names.
+  // The buttons, switches and checkboxes to press, by their accessible names.
   readonly press: readonly string[];
   // What proves that the page shows the state. name: a part of its accessible
   // name or of its text, which gives an alert or a status no name.

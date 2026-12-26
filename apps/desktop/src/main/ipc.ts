@@ -21,16 +21,16 @@ export class Ipc {
 
   handle<Channel extends keyof Calls>(
     channel: Channel,
-    argument: z.ZodType<Parameters<Calls[Channel]>[0]>,
+    given: z.ZodType<Parameters<Calls[Channel]>>,
     handler: (
-      argument: Parameters<Calls[Channel]>[0],
+      ...given: Parameters<Calls[Channel]>
     ) => ReturnType<Calls[Channel]>,
   ): void {
-    ipcMain.handle(channel, async (event, given: unknown) => {
+    ipcMain.handle(channel, async (event, ...sent: unknown[]) => {
       try {
         this.#quit.throwIfAborted();
         this.#check(channel, event);
-        return await handler(argument.parse(given));
+        return await handler(...given.parse(sent));
       } catch (error) {
         log.error(`Error occurred in handler for '${channel}':`, error);
         throw error;

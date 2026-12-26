@@ -13,7 +13,7 @@ import { serveHost } from './host-protocol.ts';
 import { Ipc } from './ipc.ts';
 import { Notifications } from './notifications/notifications.ts';
 import { Refusals } from './notifications/refusals.ts';
-import { notifyLimit, permission } from './schemas/lines.ts';
+import { narrowing, notifyLimit, permission } from './schemas/lines.ts';
 import { Tray } from './tray/tray.ts';
 import { MainWindow, pageOrigins, secure } from './window.ts';
 
@@ -135,9 +135,10 @@ function waitsForAnotherApp(feed: Feed): boolean {
   );
 }
 
-const none = z.undefined();
 // The CLI cannot take it for an option.
 const word = z.string().regex(/^[^-]/);
+const none = z.tuple([]);
+const oneWord = z.tuple([word]);
 
 function answerPage(
   ipc: Ipc,
@@ -156,29 +157,41 @@ function answerPage(
   );
   ipc.handle('followOpen', none, async () => window.listens());
   ipc.handle('retryFeed', none, () => commands.retryFeed());
-  ipc.handle('enable', word, (connector) => commands.enable(connector));
-  ipc.handle('disable', word, (connector) => commands.disable(connector));
-  ipc.handle('sync', word, (connector) => commands.sync(connector));
+  ipc.handle('enable', oneWord, (connector) => commands.enable(connector));
+  ipc.handle('disable', oneWord, (connector) => commands.disable(connector));
+  ipc.handle('sync', oneWord, (connector) => commands.sync(connector));
   ipc.handle('syncAll', none, () => commands.syncAll());
+  ipc.handle('choices', oneWord, (connector) => commands.choices(connector));
+  ipc.handle('narrow', z.tuple([word, narrowing]), (connector, chosen) =>
+    commands.narrow(connector, chosen),
+  );
+  ipc.handle('countRows', oneWord, (connector) =>
+    commands.countRows(connector),
+  );
+  ipc.handle('deleteData', oneWord, (connector) =>
+    commands.deleteData(connector),
+  );
   ipc.handle('startBackgroundSync', none, () => commands.startBackgroundSync());
   ipc.handle('stopBackgroundSync', none, () => commands.stopBackgroundSync());
   ipc.handle('restartBackgroundSync', none, () =>
     commands.restartBackgroundSync(),
   );
   ipc.handle('openBackgroundLog', none, () => commands.openBackgroundLog());
-  ipc.handle('openApp', word, (connector) => commands.openApp(connector));
-  ipc.handle('openPermissionSettings', permission, (name) =>
+  ipc.handle('openApp', oneWord, (connector) => commands.openApp(connector));
+  ipc.handle('openPermissionSettings', z.tuple([permission]), (name) =>
     commands.openPermissionSettings(name),
   );
-  ipc.handle('openSite', z.enum(['google-cloud', 'instagram']), (site) =>
-    commands.openSite(site),
+  ipc.handle(
+    'openSite',
+    z.tuple([z.enum(['google-cloud', 'instagram'])]),
+    (site) => commands.openSite(site),
   );
-  ipc.handle('chooseSpeechModel', word.nullable(), (model) =>
+  ipc.handle('chooseSpeechModel', z.tuple([word.nullable()]), (model) =>
     commands.chooseSpeechModel(model),
   );
   ipc.handle('chooseGoogleClient', none, () => commands.chooseGoogleClient());
   ipc.handle('signInToGoogle', none, () => commands.signInToGoogle());
-  ipc.handle('notifyAfter', notifyLimit, (limit) =>
+  ipc.handle('notifyAfter', z.tuple([notifyLimit]), (limit) =>
     commands.notifyAfter(limit),
   );
 }

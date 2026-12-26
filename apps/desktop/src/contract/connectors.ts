@@ -1,4 +1,5 @@
 import type { Instant } from './instant.ts';
+import type { Narrowable, Narrowing } from './narrowing.ts';
 
 type Identity = {
   readonly connector: string;
@@ -6,6 +7,9 @@ type Identity = {
   readonly group: 'apple' | 'macos' | 'apps' | 'web' | 'own';
   // What the connector declares that it leaves out; empty: it declares nothing.
   readonly excludes: readonly string[];
+  readonly narrowable: Narrowable;
+  // What is saved for it, on or off; null: it was never set up.
+  readonly narrowing: Narrowing | null;
 };
 
 // How current the store that the connector reads is.
@@ -65,11 +69,15 @@ export type PartialCause =
   // Google sign-in that works.
   | { readonly kind: 'no-google-sign-in'; readonly error: string };
 
-// How the newest pass that ended went. waiting: none has ended yet. loaded
-// null: no pass has loaded every stream yet; a part can be loaded. endedAt: when
-// that pass ended, as the outcome of its sync says it.
+// How the newest pass that ended went. waiting: none has ended yet, or none
+// since its narrowing changed. loaded null: no pass has loaded every stream yet;
+// a part can be loaded. endedAt: when that pass ended, as the outcome of its
+// sync says it.
 export type SettledState =
-  | { readonly kind: 'waiting' }
+  | {
+      readonly kind: 'waiting';
+      readonly for: 'first-sync' | 'new-selection';
+    }
   | { readonly kind: 'synced'; readonly loaded: Loaded }
   | {
       readonly kind: 'partial';

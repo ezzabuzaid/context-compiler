@@ -85,8 +85,9 @@ function listed(line: Extract<StatusLine, { type: 'snapshot' }>): Imports {
 }
 
 function known(status: Connector): KnownConnector {
-  const { connector, title, group, excludes, kind } = status;
-  return { connector, title, group, excludes, kind };
+  const { connector, title, group, excludes, narrowable, narrowing, kind } =
+    status;
+  return { connector, title, group, excludes, narrowable, narrowing, kind };
 }
 
 function byName<T extends { readonly connector: string }>(

@@ -56,10 +56,11 @@ await page.evaluate(async () => {
 });
 await page.goto(new URL(route, page.url()).href);
 if (search !== undefined) await page.getByRole('searchbox').fill(search);
-for (const button of press)
+for (const control of press)
   await page
-    .getByRole('button', { name: button, exact: true })
-    .or(page.getByRole('switch', { name: button, exact: true }))
+    .getByRole('button', { name: control, exact: true })
+    .or(page.getByRole('switch', { name: control, exact: true }))
+    .or(page.getByRole('checkbox', { name: control, exact: true }))
     .click();
 await page
   .getByRole(shows.role, { name: shows.name })

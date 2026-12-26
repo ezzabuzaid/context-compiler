@@ -7,7 +7,11 @@ export const states: Readonly<Record<string, State>> = {
     route: '/connectors/mail',
     feed: {
       kind: 'follows',
-      lines: feed({ connectors: connectors(on('mail', { kind: 'waiting' })) }),
+      lines: feed({
+        connectors: connectors(
+          on('mail', { kind: 'waiting', for: 'first-sync' }),
+        ),
+      }),
     },
     answers: {},
     press: [],
@@ -30,7 +34,9 @@ export const states: Readonly<Record<string, State>> = {
     feed: {
       kind: 'follows',
       lines: feed({
-        connectors: connectors(on('opensooq', { kind: 'waiting' })),
+        connectors: connectors(
+          on('opensooq', { kind: 'waiting', for: 'first-sync' }),
+        ),
       }),
     },
     answers: {},

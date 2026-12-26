@@ -4,7 +4,9 @@ import { useKnownConnector } from '../../feed-store.ts';
 import { ClosedAppNotice } from '../closed-apps/closed-app-notice.tsx';
 import { ConnectorSwitchProvider } from '../connector-switch/connector-switch-provider.tsx';
 import { FailureBanner } from '../failures/failure-banner.tsx';
+import { Narrowing } from '../narrowing/narrowing.tsx';
 import { SetupRequirement } from '../setup/setup-requirement.tsx';
+import { StoredData } from '../stored-data/stored-data.tsx';
 import { SyncPhases } from '../sync/sync-phases.tsx';
 import { SyncProvider } from '../sync/sync-provider.tsx';
 import { SyncResult } from '../sync/sync-result.tsx';
@@ -28,7 +30,10 @@ export function ConnectorPage() {
         <ClosedAppNotice connector={connector} />
         {/* One that is off needs nothing of Setup. */}
         {known?.kind !== 'off' && <SetupRequirement connector={connector} />}
+        <Narrowing connector={connector} />
         <Coverage connector={connector} />
+        {/* Background sync loads the data of one that is on again. */}
+        {known?.kind === 'off' && <StoredData connector={connector} />}
       </div>
     </SyncProvider>
   );

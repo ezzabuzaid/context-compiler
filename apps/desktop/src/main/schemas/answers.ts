@@ -2,6 +2,8 @@ import { JsonLinesDecoder } from '@zukhruf/json';
 import { z } from 'zod';
 
 import type { SyncOutcome } from '../../contract/desktop.ts';
+import type { ChoiceList } from '../../contract/narrowing.ts';
+import { narrowingScope } from './lines.ts';
 
 // Each exported schema but failureLine reads how the run of a command ended: its
 // exit code and what it printed.
@@ -17,6 +19,36 @@ const jsonLines = z.string().transform(async (stdout, context) => {
     return z.NEVER;
   }
 });
+
+// The CLI prints an answer that is one value over several lines.
+const oneValue = z.string().transform((stdout, context): unknown => {
+  try {
+    return JSON.parse(stdout);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    context.addIssue({ code: 'custom', message: error.message });
+    return z.NEVER;
+  }
+});
+
+const choiceList: z.ZodType<ChoiceList> = z.object({
+  scope: narrowingScope,
+  options: z.array(z.object({ id: z.string(), label: z.string() })),
+});
+
+export const choiceLists = z
+  .object({
+    exitCode: z.literal(0),
+    stdout: oneValue.pipe(z.array(choiceList)),
+  })
+  .transform(({ stdout }) => stdout);
+
+export const rowCount = z
+  .object({
+    exitCode: z.literal(0),
+    stdout: oneValue.pipe(z.object({ rows: z.int() })),
+  })
+  .transform(({ stdout }) => stdout.rows);
 
 // A command that gives nothing back. What it prints is for other callers.
 export const nothing = z

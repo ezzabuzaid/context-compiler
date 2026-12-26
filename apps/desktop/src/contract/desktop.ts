@@ -2,6 +2,7 @@ import type { NotifyLimit } from './alerts.ts';
 import type { Permission } from './connectors.ts';
 import type { FeedChange } from './feed.ts';
 import type { Instant } from './instant.ts';
+import type { ChoiceList, Narrowing } from './narrowing.ts';
 
 // A refusal is a value, because Electron passes no error object from main to
 // the page, only its message. T is null for a command that gives nothing back.
@@ -63,6 +64,19 @@ export interface Desktop {
   readonly disable: (connector: string) => Promise<Answer>;
   readonly sync: (connector: string) => Promise<Answer<SyncOutcome>>;
   readonly syncAll: () => Promise<Answer<readonly SyncOutcome[]>>;
+
+  // One list for each that narrowable names. It opens the connector's app data,
+  // so it is refused without the permission for it.
+  readonly choices: (
+    connector: string,
+  ) => Promise<Answer<readonly ChoiceList[]>>;
+  // Saves the narrowing in place of the one before, which replaces the import,
+  // and turns the connector on. done: it is saved; its sync starts then, and the
+  // feed tells how it goes.
+  readonly narrow: (connector: string, narrowing: Narrowing) => Promise<Answer>;
+  // How many rows deleteData would delete.
+  readonly countRows: (connector: string) => Promise<Answer<number>>;
+  readonly deleteData: (connector: string) => Promise<Answer>;
 
   readonly startBackgroundSync: () => Promise<Answer>;
   readonly stopBackgroundSync: () => Promise<Answer>;

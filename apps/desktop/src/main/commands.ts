@@ -7,10 +7,16 @@ import type { LastingProblem, NotifyLimit } from '../contract/alerts.ts';
 import type { Currency, Permission } from '../contract/connectors.ts';
 import type { Answer, Desktop, SyncOutcome } from '../contract/desktop.ts';
 import type { Feed } from '../contract/feed.ts';
+import type { ChoiceList, Narrowing } from '../contract/narrowing.ts';
 import { settled } from '../contract/settled.ts';
 import type { Cli } from './cli.ts';
 import type { StatusFeed } from './feed.ts';
-import { nothing, syncLines } from './schemas/answers.ts';
+import {
+  choiceLists,
+  nothing,
+  rowCount,
+  syncLines,
+} from './schemas/answers.ts';
 
 type Site = Parameters<Desktop['openSite']>[0];
 
@@ -68,6 +74,47 @@ export class Commands implements Omit<Desktop, 'onFeed' | 'onOpen'> {
 
   syncAll(): Promise<Answer<readonly SyncOutcome[]>> {
     return this.#answer(() => this.#sync([]));
+  }
+
+  choices(connector: string): Promise<Answer<readonly ChoiceList[]>> {
+    return this.#answer(() =>
+      this.#cli.run(['options', connector], choiceLists, this.#quit),
+    );
+  }
+
+  narrow(connector: string, narrowing: Narrowing): Promise<Answer> {
+    return this.#answer(async () => {
+      await this.#cli.run(
+        ['setup', '--connector', connector, ...narrowingFlags(narrowing)],
+        nothing,
+        this.#quit,
+      );
+      // Not awaited, so a sync that fails never says that nothing was saved.
+      // Not through #sync, which refuses while background sync has the
+      // connector: here that is no failure, because background sync loads it.
+      void this.#answer(() =>
+        this.#cli.run(
+          ['sync', '--connector', connector],
+          syncLines,
+          this.#quit,
+        ),
+      );
+      return null;
+    });
+  }
+
+  countRows(connector: string): Promise<Answer<number>> {
+    return this.#answer(() =>
+      this.#cli.run(
+        ['delete', connector, '--data', '--dry-run'],
+        rowCount,
+        this.#quit,
+      ),
+    );
+  }
+
+  deleteData(connector: string): Promise<Answer> {
+    return this.#run(['delete', connector, '--data']);
   }
 
   startBackgroundSync(): Promise<Answer> {
@@ -194,6 +241,23 @@ export class Commands implements Omit<Desktop, 'onFeed' | 'onOpen'> {
       };
     }
   }
+}
+
+// Each value is in one word with its flag, because an id can start with a dash.
+function narrowingFlags({
+  accountIds,
+  collectionIds,
+  since,
+  until,
+  attachments,
+}: Narrowing): readonly string[] {
+  return [
+    ...(accountIds ?? []).map((id) => `--account=${id}`),
+    ...(collectionIds ?? []).map((id) => `--collection=${id}`),
+    ...(since === null ? [] : [`--since=${since}`]),
+    ...(until === null ? [] : [`--until=${until}`]),
+    ...(attachments ? [] : ['--no-attachments']),
+  ];
 }
 
 function backgroundLog(feed: Feed): string {

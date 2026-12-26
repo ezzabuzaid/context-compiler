@@ -356,7 +356,7 @@ export const states: Readonly<Record<string, State>> = {
         warehouse: 'reachable',
         connectors: [
           {
-            ...on('notes', { kind: 'waiting' }),
+            ...on('notes', { kind: 'waiting', for: 'first-sync' }),
             state: { kind: 'wating' },
           },
         ],
