@@ -15,23 +15,32 @@ export function ConnectorHeader({ connector }: { readonly connector: string }) {
   const { asked } = useConnectorSwitch();
   if (known === undefined) return <NoConnector name={connector} />;
   return (
-    <div className="flex items-center gap-4">
-      <ConnectorIcon title={known.title} size="lg" />
-      <div className="me-auto">
-        <h2 className="text-xl font-semibold">{known.title}</h2>
-        <div className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
-          {asked === true ? (
-            <TurningOn />
-          ) : (
-            <>
-              <ConnectorState connector={connector} />
-              <ConnectorFacts connector={connector} />
-            </>
-          )}
+    <div className="@container">
+      {/* In a narrow window a refusal goes below the header, as in the bar of
+          AppShell. */}
+      <div className="flex items-center gap-4 @max-2xl:flex-wrap @max-2xl:*:has-[[role=alert]]:order-last @max-2xl:*:has-[[role=alert]]:max-w-none @max-2xl:*:has-[[role=alert]]:basis-full">
+        <ConnectorIcon title={known.title} size="lg" />
+        <div className="me-auto flex flex-col gap-1 @max-2xl:flex-1">
+          <h2 className="text-xl font-semibold">{known.title}</h2>
+          {/* The row starts one separator to the left of what is seen, so the
+              separator of a fact that wraps to a new line is clipped. With no
+              state and no fact there is no row. */}
+          <div className="hidden overflow-x-clip text-sm text-muted-foreground has-[span]:block">
+            <div className="-ms-4 flex flex-wrap items-center">
+              <div className="ps-4">
+                {asked === true ? (
+                  <TurningOn />
+                ) : (
+                  <ConnectorState connector={connector} />
+                )}
+              </div>
+              {asked !== true && <ConnectorFacts connector={connector} />}
+            </div>
+          </div>
         </div>
+        <SyncButton icon={RotateCw}>Sync</SyncButton>
+        <ConnectorSwitch connector={connector} />
       </div>
-      <SyncButton icon={RotateCw}>Sync</SyncButton>
-      <ConnectorSwitch connector={connector} />
     </div>
   );
 }

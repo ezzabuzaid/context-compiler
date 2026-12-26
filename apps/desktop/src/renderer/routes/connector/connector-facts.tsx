@@ -1,4 +1,6 @@
-import type { Currency } from '../../../contract/connectors.ts';
+import type { ReactNode } from 'react';
+
+import type { Currency, Loaded } from '../../../contract/connectors.ts';
 import { Moment } from '../../components/moment.tsx';
 import { useConnector, useSettledState } from '../../feed-store.ts';
 
@@ -6,35 +8,80 @@ export function ConnectorFacts({ connector }: { readonly connector: string }) {
   const status = useConnector(connector);
   const settled = useSettledState(connector);
   if (status?.kind === 'off')
-    return status.kept.kind === 'data' ? <span>Data kept</span> : null;
+    return status.kept.kind === 'data' ? <Fact>Data kept</Fact> : null;
   if (settled === undefined) return null;
-  if (settled.kind === 'waiting') return <span>Never synced</span>;
+  switch (settled.kind) {
+    // ConnectorState says that it waits for its first sync.
+    case 'waiting':
+      return null;
+    case 'synced': {
+      const { currency, lastSuccessAt } = settled.loaded;
+      return currency.kind === 'live' ? (
+        <Fact>
+          Last sync <Moment at={lastSuccessAt} />
+        </Fact>
+      ) : (
+        <DataFrom currency={currency} />
+      );
+    }
+    case 'partial':
+    case 'failed':
+      // It did not fail: it waits for the user, as ConnectorState says.
+      if (settled.cause.kind === 'no-google-sign-in')
+        return settled.loaded && <LastLoad loaded={settled.loaded} />;
+      return (
+        <>
+          <Fact>
+            <span
+              className={
+                settled.kind === 'failed' ? 'text-destructive' : undefined
+              }
+            >
+              Failing since <Moment at={settled.failingSince} />
+            </span>
+          </Fact>
+          {settled.loaded === null ? (
+            <Fact>No full sync yet</Fact>
+          ) : (
+            <LastLoad loaded={settled.loaded} />
+          )}
+        </>
+      );
+  }
+}
+
+// Of a connector whose newest pass did not load all of it.
+function LastLoad({ loaded }: { readonly loaded: Loaded }) {
   return (
     <>
-      {settled.kind !== 'synced' && (
-        <span>
-          Failing since <Moment at={settled.failingSince} />
-        </span>
-      )}
-      {settled.loaded === null ? (
-        <span>Never synced</span>
-      ) : (
-        <>
-          <DataAsOf currency={settled.loaded.currency} />
-          <span>
-            Last sync <Moment at={settled.loaded.lastSuccessAt} />
-          </span>
-        </>
-      )}
+      <DataFrom currency={loaded.currency} />
+      <Fact>
+        Last full sync <Moment at={loaded.lastSuccessAt} />
+      </Fact>
     </>
   );
 }
 
-function DataAsOf({ currency }: { readonly currency: Currency }) {
-  if (currency.kind === 'live') return null;
+// The time of a closed app is in ClosedAppNotice, beside the button that opens
+// the app.
+function DataFrom({ currency }: { readonly currency: Currency }) {
+  if (currency.kind !== 'as-of') return null;
   return (
-    <span>
+    <Fact>
       Data from <Moment at={currency.at} />
+    </Fact>
+  );
+}
+
+// ConnectorHeader hides the separator of a fact that starts a line, so its
+// width is the inset of that row.
+function Fact({ children }: { readonly children: ReactNode }) {
+  return (
+    <span className="flex">
+      <span aria-hidden="true" className="w-4 shrink-0 text-center">
+        ·
+      </span>
+      <span>{children}</span>
     </span>
   );
 }
