@@ -54,6 +54,7 @@ npx nx run cli:start --output-style=static -- <command>
 | `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.         |
 | `speech-model <id>`, `off`      | Transcribe audio with a speech model on this Mac, or stop.                  |
 | `google sign-in`                | Sign in to Google in the browser, and keep the client of `--client <file>`. |
+| `warehouse apply`               | Create or update the warehouse's tables and views; `install-app` runs it.   |
 | `notify after`, `notify snooze` | Save when the user hears of a problem that lasts.                           |
 | `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.   |
 

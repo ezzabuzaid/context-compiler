@@ -33,6 +33,7 @@ import { SnoozeCommand } from './commands/snooze.ts';
 import { SpeechModelCommand } from './commands/speech-model.ts';
 import { StatusCommand } from './commands/status.ts';
 import { SyncCommand } from './commands/sync.ts';
+import { WarehouseApplyCommand } from './commands/warehouse-apply.ts';
 import { GoogleFact } from './facts/google.ts';
 import { InstagramFact } from './facts/instagram.ts';
 import { PermissionsFact } from './facts/permissions.ts';
@@ -139,9 +140,17 @@ try {
   // The background watch makes them at once and records its run before the
   // connectors load, so a load that fails leaves a record too. It records each
   // start over the one before. For anyone else a command that runs makes them:
-  // help and a usage error leave the store as it is.
+  // help and a usage error leave the store as it is. So does warehouse apply:
+  // install-app runs it from the new version while the old one is installed,
+  // and the old one keeps its settings when the apply fails.
+  const ofWarehouse = program
+    .command('warehouse')
+    .description('The database every import loads into');
   if (background.runsHere) makeStore();
-  else program.hook('preAction', makeStore);
+  else
+    program.hook('preAction', (_program, command) => {
+      if (command.parent !== ofWarehouse) makeStore();
+    });
   using _run = background.runsHere ? background.began() : undefined;
   const host = new TerminalHost(
     directory,
@@ -192,6 +201,9 @@ try {
     command.attach(program);
   new GoogleSignInCommand(imports, shutdown.signal, host).attach(
     program.command('google').description("The user's Google account"),
+  );
+  new WarehouseApplyCommand(imports, shutdown.signal, warehouse).attach(
+    ofWarehouse,
   );
   const notify = program
     .command('notify')

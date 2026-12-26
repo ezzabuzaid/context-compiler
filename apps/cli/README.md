@@ -9,7 +9,7 @@ context-compiler [--directory <path>] <command>
 
 `install-app` first refuses to deploy while this repository's or `../elt`'s sources or manifests have uncommitted or untracked changes (`cli:deploy-check`), since the app bundles both shared checkouts. It then signs the app with the team's Developer ID, links `context-compiler` in `~/.local/bin` and, when the background watch of the default folder runs, restarts it on the new version. From a checkout, `npx nx run cli:start -- <command>` runs the same commands with `node`.
 
-Context Compiler.app holds two programs. Its executable, `Context Compiler`, is the Electron app of `apps/desktop`: a menu bar item and a window with a page for Overview, for Setup and for each connector, which it draws from `context-compiler status --watch --json`. Beside it, `Contents/MacOS/context-compiler` is this CLI, which the link in `~/.local/bin` and the background watch run. `install-app` stops the background watch and quits a running Context Compiler before it replaces the app, and at the end starts both again, the app in the background.
+Context Compiler.app holds two programs. Its executable, `Context Compiler`, is the Electron app of `apps/desktop`: a menu bar item and a window with a page for Overview, for Setup and for each connector, which it draws from `context-compiler status --watch --json`. Beside it, `Contents/MacOS/context-compiler` is this CLI, which the link in `~/.local/bin` and the background watch run. `install-app` stops the background watch and quits a running Context Compiler. Then the new version runs `warehouse apply`, whether the watch ran or not, and only after that the app is replaced. At the end the watch starts again when it ran before, and the app opens in the background. When the warehouse cannot be reached or refuses the change, for example because a table that the new version removes still has rows, `install-app` fails with that message, the old app stays, and what ran before runs again.
 
 The installed app writes its errors and the warnings and errors of its page to `~/Library/Application Support/Context Compiler/Desktop/logs/main.log`.
 
@@ -28,6 +28,7 @@ The installed app writes its errors and the warnings and errors of its page to `
 | `status --watch`                      | The same, and then each connector whose status changes, until you stop it.                           |
 | `speech-model <id>`, `off`            | Transcribes audio with a speech model that is on this Mac, or stops that.                            |
 | `google sign-in`                      | Signs in to Google in the browser. `--client <file>` signs in with that OAuth client and keeps it.   |
+| `warehouse apply`                     | Creates or updates the tables and views of the warehouse, as `install-app` does.                     |
 | `notify after <limit>`                | Saves how long a problem lasts before you hear of it: `1h`, `6h`, `1d` or `never`.                   |
 | `notify snooze <kind> <name>`         | Saves that you hear nothing for a day of a `connector` that fails or a `permission` that is missing. |
 | `approve <folder>`                    | In the app only: approves your connector in a folder of `Connectors`, as it is now.                  |
@@ -99,7 +100,7 @@ A line comes when a command changes the settings, or when a pass starts or ends 
 
 Every import loads into the one Postgres warehouse on devbox: one view for each stream in `marts`, and `marts.catalog` describes each column. The selections are in `settings.sqlite` in `~/Library/Application Support/Context Compiler/Imports`. `--directory <path>` selects a different folder.
 
-`setup`, `sync`, `sync watch start` and `sync watch restart` create or update the tables and views of the warehouse, so they need to reach it. `sync watch` does not change them. `enable` and `disable` change only `settings.sqlite`. When one connector fails in `sync watch`, `status` shows the error, and the other connectors keep loading.
+`warehouse apply`, `setup`, `sync`, `sync watch start` and `sync watch restart` create or update the tables and views of the warehouse, so they need to reach it. `warehouse apply` does nothing else. `sync watch` and `status` do not change them. `enable` and `disable` change only `settings.sqlite`. When one connector fails in `sync watch`, `status` shows the error, and the other connectors keep loading.
 
 ## Things to know
 
