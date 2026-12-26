@@ -3,6 +3,7 @@ import { connect } from 'node:net';
 
 import postgres from 'postgres';
 
+import type { SyncStatus } from '@eltjs/elt';
 import { PostgresSyncHistory } from '@eltjs/elt-postgresql';
 import type { PassPhases } from '@workspace/settings';
 
@@ -17,11 +18,13 @@ import { describe } from '../stop-timeline.ts';
 import {
   type Failure,
   type Refusal,
+  type SavedCauses,
   explainFailure,
   readStreamFailures,
 } from './cause.ts';
 import { readCurrencies } from './currency.ts';
 import { readFailingSince } from './failing-since.ts';
+import { instant } from './instants.ts';
 import { readHolding } from './kept.ts';
 import { type Passes, readPasses } from './passes.ts';
 import { readProgress } from './progress.ts';
@@ -39,8 +42,8 @@ const statementLimit = 30;
 export type Enabled = {
   readonly configured: Configured;
   readonly refusal: Refusal | undefined;
-  // What its errors mean, by the text of each.
-  readonly causes: ReadonlyMap<string, string>;
+  // What its passes and their streams said that the sync history does not keep.
+  readonly causes: SavedCauses;
   // The phases of its newest pass that said them; undefined: none did.
   readonly phases: PassPhases | undefined;
 };
@@ -59,24 +62,7 @@ export async function readStatus(
   only: readonly string[] | undefined,
   signal: AbortSignal,
 ): Promise<Status> {
-  await using sql = postgres(url, {
-    max: 1,
-    query_timeout: statementLimit,
-    onnotice: () => {},
-    // An end of the client leaves a connection that a silent host does not
-    // answer open for 30 seconds, and with it the process; signal closes it.
-    async socket(_, host, port) {
-      const socket = connect({ host, port, signal });
-      await once(socket, 'connect');
-      socket.setNoDelay(true);
-      // postgres.js types an end whose last bytes are optional, which none of
-      // Node's overloads is.
-      const end = socket.end.bind(socket);
-      return Object.assign(socket, {
-        end: (last = new Uint8Array()) => end(last),
-      });
-    },
-  });
+  await using sql = client(url, signal);
   const wanted = ({ connector }: Configured) =>
     only?.includes(connector) ?? true;
   try {
@@ -114,6 +100,59 @@ export async function readStatus(
   }
 }
 
+// When the passes of one connector ended, as the status then says it: of several
+// connections that all loaded the first end, as their last success is, else the
+// last one, as endedAt of the state is. newest: how the newest pass of each
+// connection ended, by the name of the connection. A pass is told also by how
+// it ended, since a run with another store can add passes to the same
+// connection. Once signal aborts, the read ends and rejects with its reason.
+export async function readPassEnd(
+  url: string,
+  newest: ReadonlyMap<string, SyncStatus>,
+  signal: AbortSignal,
+): Promise<string> {
+  await using sql = client(url, signal);
+  try {
+    const [first] = await sql<{ readonly at: unknown }[]>`
+      SELECT CASE WHEN bool_and(pass.status = 'succeeded') THEN min(ended.at)
+        ELSE max(ended.at) END AS at
+      FROM unnest(${[...newest.keys()]}::text[],
+          ${[...newest.values()]}::text[]) pass(connector, status)
+        CROSS JOIN LATERAL (
+          SELECT a.completed_at AS at FROM marts.sync_attempts a
+          WHERE a.connector = pass.connector AND a.status = pass.status
+          ORDER BY a.attempt_id DESC LIMIT 1) ended`;
+    return instant(first?.at);
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
+  }
+}
+
+// A client of one connection, which signal closes.
+//
+// recordedStart in progress.ts has a copy: change both.
+function client(url: string, signal: AbortSignal): postgres.Sql {
+  return postgres(url, {
+    max: 1,
+    query_timeout: statementLimit,
+    onnotice: () => {},
+    // An end of the client leaves a connection that a silent host does not
+    // answer open for 30 seconds, and with it the process; signal closes it.
+    async socket(_, host, port) {
+      const socket = connect({ host, port, signal });
+      await once(socket, 'connect');
+      socket.setNoDelay(true);
+      // postgres.js types an end whose last bytes are optional, which none of
+      // Node's overloads is.
+      const end = socket.end.bind(socket);
+      return Object.assign(socket, {
+        end: (last = new Uint8Array()) => end(last),
+      });
+    },
+  });
+}
+
 // Why the warehouse cannot be reached. Node gives a host name whose every
 // address refused an AggregateError with no message of its own.
 function unreachableReason(error: unknown): string {
@@ -135,7 +174,13 @@ async function recorded(
     readCurrencies(tx, on),
     readHolding(tx, off),
   ]);
-  const streamFailures = await readStreamFailures(tx, streams);
+  const streamFailures = await readStreamFailures(
+    tx,
+    streams,
+    new Map(
+      enabled.map(({ configured, causes }) => [configured.connector, causes]),
+    ),
+  );
   const read = enabled.map(({ configured, refusal, causes, phases }) => {
     const name = configured.connector;
     const { running, ended, lastSuccessAt } = passes.get(name) ?? unrecorded;

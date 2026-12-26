@@ -1,4 +1,8 @@
-import { type Command as Declaration, Option } from 'commander';
+import {
+  type Command as Declaration,
+  InvalidArgumentError,
+  Option,
+} from 'commander';
 
 import { WatchReport } from '../watch-report.ts';
 import { Command, type Output } from './command.ts';
@@ -13,12 +17,15 @@ export class SyncWatchCommand extends Command {
 
   protected configure(declaration: Declaration): void {
     // A copy of sync's --connector: change both. A third command that names
-    // connectors to run moves it into one place.
+    // connectors to run moves it into one place. The help names the loaded
+    // connectors.
     declaration.addOption(
-      new Option(
-        '--connector <connector...>',
-        'watch only these connectors',
-      ).choices(this.imports.names),
+      new Option('--connector <connector...>', 'watch only these connectors')
+        .choices(this.imports.names)
+        .argParser((name, before: readonly string[] | undefined) => [
+          ...(before ?? []),
+          this.#known(name),
+        ]),
     );
     new SyncWatchStartCommand(this.imports, this.signal).attach(declaration);
     new SyncWatchRestartCommand(this.imports, this.signal).attach(declaration);
@@ -36,5 +43,11 @@ export class SyncWatchCommand extends Command {
       this.signal,
     );
     return undefined;
+  }
+
+  #known(name: string): string {
+    const { known } = this.imports;
+    if (known.includes(name)) return name;
+    throw new InvalidArgumentError(`Allowed choices are ${known.join(', ')}.`);
   }
 }

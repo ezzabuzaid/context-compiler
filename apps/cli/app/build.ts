@@ -335,6 +335,10 @@ await writeFile(
     // Worker threads load the app's modules through the same hooks.
     execArgv: [
       `--import=data:text/javascript;base64,${Buffer.from(hooks).toString('base64')}`,
+      // Node warns of its FFI, which reads the privacy access, and the app shows
+      // the end of stderr when a feed ends with no error of its own. The warning
+      // has no code, so only its type can name it.
+      '--disable-warning=ExperimentalWarning',
     ],
     assets,
   }),

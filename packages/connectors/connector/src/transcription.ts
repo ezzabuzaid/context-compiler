@@ -23,8 +23,8 @@ import {
 import { TranscriptionWorker } from '@eltjs/transcription-local/transcription-worker';
 import { Settings } from '@workspace/settings';
 
-// No host gives a signal that ends a search for the speech models, and
-// disposal does not wait for one, so nothing cancels a search.
+// No host gives a signal that ends a search for the chosen model, and disposal
+// does not wait for one, so nothing cancels that search.
 const uncancelled = new AbortController().signal;
 
 // The hosts share the user's saved choice: the id of a speech model, its
@@ -162,16 +162,18 @@ export class Transcription implements AsyncDisposable {
 
   // Saves the installed model with this id, or null to stop transcribing.
   // A problem of the search, such as Spotlight indexing that is off, may hide
-  // the model, so the error names each one.
-  async configure(id: string | null): Promise<void> {
+  // the model, so the error names each one. A stop before the save saves
+  // nothing.
+  async configure(id: string | null, signal: AbortSignal): Promise<void> {
     if (id !== null) {
-      const { models, problems } = await this.#models.list(uncancelled);
+      const { models, problems } = await this.#models.list(signal);
       if (!models.some((model) => model.id === id))
         throw new Error(
           `No speech model ${id} is installed on this Mac. Installed: ${models.map((model) => model.id).join(', ') || 'none'}.${problems.length === 0 ? '' : ` Problems: ${problems.map((problem) => JSON.stringify(problem)).join(', ')}.`}`,
         );
       await TranscriptionWorker.check(this.#helper, { env: this.#env });
     }
+    signal.throwIfAborted();
     this.#settings.transcription.choose(id);
     await this.refresh();
   }

@@ -822,10 +822,17 @@ test('status counts what a stopped pass did to a stream before the stop: a failu
     kind: 'partial',
     loaded,
     failingSince: january(3),
+    endedAt: january(3, 1),
     cause: {
       kind: 'streams',
       of: 2,
-      failed: [{ stream: 'accounts', error: 'accounts is unreadable' }],
+      failed: [
+        {
+          stream: 'accounts',
+          state: 'failed',
+          error: 'accounts is unreadable',
+        },
+      ],
     },
   });
 });
@@ -849,10 +856,13 @@ test('status takes the newest pass that was not stopped of each connection of a 
     kind: 'partial',
     loaded: null,
     failingSince: january(1),
+    endedAt: january(3, 1),
     cause: {
       kind: 'streams',
       of: 2,
-      failed: [{ stream: 'notes', error: 'notes is unreadable' }],
+      failed: [
+        { stream: 'notes', state: 'failed', error: 'notes is unreadable' },
+      ],
     },
   });
   assert.deepEqual(oneNeverLoaded, { kind: 'waiting' });

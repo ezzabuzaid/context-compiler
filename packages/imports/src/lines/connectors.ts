@@ -40,7 +40,12 @@ export type Loaded = {
   readonly currency: Currency;
 };
 
-export type StreamFailure = { readonly stream: string; readonly error: string };
+// A stream that did not load completely. partial: a part of it did.
+export type StreamFailure = {
+  readonly stream: string;
+  readonly state: 'failed' | 'partial';
+  readonly error: string;
+};
 
 export type FailureCause =
   | { readonly kind: 'no-access'; readonly permission: Permission }
@@ -62,11 +67,15 @@ export type PartialCause =
       readonly failed: readonly [StreamFailure, ...StreamFailure[]];
     }
   // The pass of one of its connections failed with no stream to name.
-  | { readonly kind: 'connection'; readonly error: string };
+  | { readonly kind: 'connection'; readonly error: string }
+  // All that did not load is in the user's Google account, and the CLI has no
+  // Google sign-in that works. error: why, and what to do.
+  | { readonly kind: 'no-google-sign-in'; readonly error: string };
 
 // How the newest pass ended that was not stopped: a stop, such as a restart, a
 // sleep or Ctrl-C, says nothing about a connector. waiting: none has ended yet.
-// loaded null: no pass loaded everything yet.
+// loaded null: no pass loaded everything yet. endedAt: when that pass ended, as
+// the outcome of its sync says it; of several connections, when the last did.
 export type SettledState =
   | { readonly kind: 'waiting' }
   | { readonly kind: 'synced'; readonly loaded: Loaded }
@@ -74,13 +83,23 @@ export type SettledState =
       readonly kind: 'partial';
       readonly loaded: Loaded | null;
       readonly failingSince: string;
+      readonly endedAt: string;
       readonly cause: PartialCause;
     }
   | {
       readonly kind: 'failed';
       readonly loaded: Loaded | null;
       readonly failingSince: string;
-      readonly cause: FailureCause;
+      readonly endedAt: string;
+      readonly cause: Exclude<FailureCause, { kind: 'not-connected' }>;
+    }
+  // It failed with no pass, so no pass ended.
+  | {
+      readonly kind: 'failed';
+      readonly loaded: Loaded | null;
+      readonly failingSince: string;
+      readonly endedAt?: undefined;
+      readonly cause: Exclude<FailureCause, { kind: 'every-stream' }>;
     };
 
 export type Progress =

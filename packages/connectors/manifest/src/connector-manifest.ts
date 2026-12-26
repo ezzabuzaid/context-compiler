@@ -9,6 +9,7 @@ import {
   type ConnectorGroup,
   type ConnectorHost,
   type ConnectorIdentity,
+  permissions,
 } from '@workspace/connector/connector';
 
 const entry = z.string().startsWith('./');
@@ -17,9 +18,7 @@ const identitySchema = z.strictObject({
   name: z.string().regex(/^[a-z][a-z0-9-]*$/),
   title: z.string().min(1),
   excludes: z.array(z.string().min(1)).optional(),
-  permissions: z
-    .array(z.enum(['full-disk-access', 'contacts', 'calendars', 'reminders']))
-    .optional(),
+  permissions: z.array(z.enum(permissions)).optional(),
   voiceNotes: z.boolean().optional(),
 });
 

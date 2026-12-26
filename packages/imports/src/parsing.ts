@@ -64,8 +64,8 @@ export class Parsing implements AsyncDisposable {
     await this.#started().refresh();
   }
 
-  async configure(id: string | null): Promise<void> {
-    await this.#started().configure(id);
+  async configure(id: string | null, signal: AbortSignal): Promise<void> {
+    await this.#started().configure(id, signal);
   }
 
   #started(): Transcription {

@@ -5,7 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 
 import type { Clock } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
-import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
+import { type Rows, SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
@@ -31,27 +31,58 @@ import { WatchRuns, watchRunsDeclaration } from './watch-runs.ts';
 // How long a connection waits out another process writing the settings.
 const writerWaitMs = 30_000;
 
-// The tables of settings.sqlite. The host applies them as Settings.declaration
-// and chooses what a changed declaration does with their rows; a Settings
-// only checks them (#6879). A selection and a failure name their import by
-// its folder relative to the root, so a store moved to another folder still
-// names its imports. A connector that is off keeps its row, with enabled 0;
-// the default turns on each selection that an earlier declaration saved,
-// which held only connectors that were on.
-const settingsTables = new SqliteDeclaration(
+// What the user chose, and which alerts he has heard, which nothing makes again.
+// A selection names its import by its folder relative to the root, so a store
+// moved to another folder still names its imports. A connector that is off keeps
+// its row, with enabled 0; the default turns on each selection that an earlier
+// declaration saved, which held only connectors that were on.
+const chosenName = '@workspace/settings/settings';
+const chosenTables = new SqliteDeclaration(
   [
     'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)))',
-    'CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failed_at TEXT NOT NULL)',
     ...transcriptionDeclaration.statements,
-    ...watchRunsDeclaration.statements,
     ...alertsDeclaration.statements,
+  ],
+  { name: chosenName },
+);
+
+// What the processes that import say of their work, which the next run says
+// again. A failure names its import as a selection does.
+const rebuiltName = '@workspace/settings/rebuilt';
+const rebuiltTables = new SqliteDeclaration(
+  [
+    'CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failed_at TEXT NOT NULL, cause TEXT)',
+    ...watchRunsDeclaration.statements,
     ...causesDeclaration.statements,
     ...progressDeclaration.statements,
     ...unloadedDeclaration.statements,
     ...unimportedDeclaration.statements,
   ],
-  { name: '@workspace/settings/settings' },
+  { name: rebuiltName },
 );
+
+// The tables of settings.sqlite. The host applies them, and a Settings only
+// checks them (#6879).
+class SettingsDeclaration {
+  check(database: DatabaseSync): void {
+    chosenTables.check(database);
+    rebuiltTables.check(database);
+  }
+
+  // rows: what a changed declaration does with what the user chose. The rows
+  // that the next run makes again never keep a store from opening.
+  apply(database: DatabaseSync, { rows }: { readonly rows: Rows }): void {
+    const store = new SqliteDatabase(database);
+    store.provision(
+      { name: chosenName, statements: chosenTables.statements },
+      { rows },
+    );
+    store.provision(
+      { name: rebuiltName, statements: rebuiltTables.statements },
+      { rows: 'replace' },
+    );
+  }
+}
 
 function openSettings(path: string): DatabaseSync {
   return open(path, { timeout: writerWaitMs });
@@ -100,9 +131,12 @@ function rowValues(selection: Selection): [string, string, number, string] {
 // Why a connector's import failed in a way its sync history in the warehouse
 // cannot record: the import never connected, or the history itself could not
 // install or record. since: when the first of such failures in a row came.
+// cause: what the error means, as the process that caught it saved it as JSON;
+// null: the error does not tell.
 type ConnectionFailure = {
   readonly error: string;
   readonly since: string;
+  readonly cause: string | null;
 };
 
 // What the user chose for each connector: the ones whose imports run, and the
@@ -174,9 +208,9 @@ export class Settings implements Disposable {
   readonly unloaded: UnloadedConnectors;
   readonly unimported: UnimportedConnectors;
 
-  // The tables of settings.sqlite, which the host applies with the rows it
-  // chooses before it opens a Settings on root.
-  static readonly declaration = settingsTables;
+  // The tables of settings.sqlite, which the host applies before it opens a
+  // Settings on root.
+  static readonly declaration = new SettingsDeclaration();
 
   // Opens the settings the host made under root, and throws
   // SchemaDriftError when a table is missing or another version declared it
@@ -185,7 +219,7 @@ export class Settings implements Disposable {
     this.root = root;
     this.settings = openSettings(join(root, 'settings.sqlite'));
     try {
-      settingsTables.check(this.settings);
+      Settings.declaration.check(this.settings);
     } catch (error) {
       this.settings.close();
       throw error;
@@ -195,7 +229,7 @@ export class Settings implements Disposable {
     this.transcription = new TranscriptionChoice(this.#database, this.#hints);
     this.watchRuns = new WatchRuns(this.#database, this.#hints);
     this.alerts = new AlertSettings(this.#database, this.#hints);
-    this.causes = new FailureCauses(this.#database);
+    this.causes = new FailureCauses(this.#database, this.#hints);
     this.progress = new PassProgress(this.#database, this.#hints);
     this.unloaded = new UnloadedConnectors(this.#database);
     this.unimported = new UnimportedConnectors(this.#database, this.#hints);
@@ -380,7 +414,7 @@ export class Settings implements Disposable {
   connectionFailure(selection: Selection): ConnectionFailure | undefined {
     const row = this.settings
       .prepare(
-        'SELECT error, failed_at FROM connection_failures WHERE directory=?',
+        'SELECT error, failed_at, cause FROM connection_failures WHERE directory=?',
       )
       .get(importFolder(selection));
     return row === undefined
@@ -388,6 +422,7 @@ export class Settings implements Disposable {
       : {
           error: String(row.error),
           since: String(row.failed_at),
+          cause: row.cause === null ? null : String(row.cause),
         };
   }
 
@@ -397,10 +432,27 @@ export class Settings implements Disposable {
     this.#database.transaction(() => {
       const { changes } = this.settings
         .prepare(
-          "INSERT INTO connection_failures (directory, error, failed_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(directory) DO UPDATE SET error=excluded.error WHERE error<>excluded.error",
+          "INSERT INTO connection_failures (directory, error, failed_at) VALUES(?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(directory) DO UPDATE SET error=excluded.error, cause=NULL WHERE error<>excluded.error",
         )
         .run(importFolder(selection), error);
       if (changes > 0) this.#changed([selection.connector]);
+    });
+  }
+
+  // Says what the connector's saved failure means, when that has this error.
+  // Its cause ends with it.
+  explainConnectionFailure(
+    connector: string,
+    error: string,
+    cause: string | null,
+  ): void {
+    this.#database.transaction(() => {
+      const { changes } = this.settings
+        .prepare(
+          'UPDATE connection_failures SET cause = ? WHERE cause IS NOT ? AND error = ? AND directory = (SELECT directory FROM selections WHERE connector = ?)',
+        )
+        .run(cause, cause, error, connector);
+      if (changes > 0) this.#changed([connector]);
     });
   }
 

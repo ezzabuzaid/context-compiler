@@ -55,7 +55,12 @@ function connectorUnder(home: string, url: string): Connector {
       eventKitHelper: '',
       admission: new SemaphoreSlim(1),
     },
-    { ...manifest.contextCompiler, group: 'apple', folder },
+    {
+      ...manifest.contextCompiler,
+      group: 'apple',
+      permissions: ['full-disk-access'],
+      folder,
+    },
   );
 }
 

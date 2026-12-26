@@ -37,15 +37,22 @@ export type VoiceNotes = { readonly connectors: readonly string[] } & (
     }
 );
 
-// connectors: those that use the account, on or off. not-needed: all are off.
+// connectors: those that use the account, on or off. not-needed: none that is
+// on reads from it. signed-in: one is stored, and Google has not refused it
+// since; whether Google still accepts it, only a request to Google tells.
+// no-client: no OAuth client that Google accepts was chosen yet. signed-out: no
+// sign-in of the chosen client is stored that covers all that is read. expired:
+// one is stored, but Google no longer accepts it.
 export type GoogleAccount = {
   readonly connectors: readonly string[];
   readonly kind:
-    'not-needed' | 'ready' | 'no-client' | 'signed-out' | 'expired';
+    'not-needed' | 'signed-in' | 'no-client' | 'signed-out' | 'expired';
 };
 
-// The sign-in of the user's browser. connectors and not-needed: as above.
+// The sign-in of the user's browser. connectors: as above. not-needed: all are
+// off. unknown: one is on, and the CLI cannot tell whether the browser is signed
+// in.
 export type InstagramSignIn = {
   readonly connectors: readonly string[];
-  readonly kind: 'not-needed' | 'ready' | 'signed-out';
+  readonly kind: 'not-needed' | 'unknown' | 'ready' | 'signed-out';
 };

@@ -53,7 +53,7 @@ npx nx run cli:start --output-style=static -- <command>
 | `sync watch`                    | The same, again on each change the apps report, until stopped.              |
 | `sync watch start/restart/stop` | Run `sync watch` with no terminal, at each login, as a launchd job.         |
 | `speech-model <id>`, `off`      | Transcribe audio with a speech model on this Mac, or stop.                  |
-| `google sign-in`                | Sign in to Google in the browser; `--client <file>` saves the client first. |
+| `google sign-in`                | Sign in to Google in the browser, and keep the client of `--client <file>`. |
 | `notify after`, `notify snooze` | Save when the user hears of a problem that lasts.                           |
 | `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.   |
 
@@ -92,18 +92,21 @@ A pass reads what the apps have written on disk. Slack, Teams and WhatsApp save 
 
 ## Read what a sync printed
 
-Without a terminal, a sync prints one JSON object per line as each connector's pass ends, plus `removed`, `interrupted` or `watched` lines for imports it did not run, and a `cleared` line (`connector`, `stream`, `status: 'cleared'`, `error`) for each copy whose stream changed since its last load, which the import cleared to load again from the start. A pass line has `connector`, `status`, `seconds`, `error`, and `streams` (each with `stream`, `written`, `deleted`, `errors`).
+Without a terminal, `sync` prints one JSON object per line: how the sync ended for each connector, by its `kind`. The line of a connector that failed comes after the whole sync, the others as each connector's import ends. `endedAt` is when its pass ended, as the sync history has it; for `loaded` it is the last success that `status` shows, else the `endedAt` of the state. When the history has the pass but the read of its end failed, the line has `end: "unknown"` instead; its `kind` is still how the pass ended, and stderr has the error as a warning. A line with neither has no pass of its own that the history recorded so.
 
-- `succeeded`: the pass loaded. `written` counts rows written, `deleted` rows removed.
-- `partial`: some copies loaded and some failed. `error` names each failure once, with the streams it took.
-- `failed`: no copy loaded. `error` carries what the user must do, when the user can do anything.
-- `cancelled`: the pass was stopped before it finished, for example because its connector was turned off. Not a failure.
-- `removed`: the connector was turned off, or given another selection, while the sync ran. Not a failure.
-- `watched`: a sync watch owns this import, so this sync left it alone. Not a failure.
-- `interrupted`: the pass it waited for stopped first.
-- `cleared`: a stream changed its declarations (for example its primary key), so the import dropped that copy's rows and loads it again. Not a failure; `error` says what changed.
+- `loaded`: every stream loaded. `rows` counts the records that the warehouse accepted, also those it already held; deletions are not in it.
+- `partial`: some of its streams loaded and some failed. `rows` as above; `error` names each failure once, with the streams it took.
+- `failed`: nothing of it loaded, or the sync history could not record how its pass ended. `error` carries what the user must do, when the user can do anything. `sameAsBefore` is true when the import before failed with the same error. A connector that is on but could not be loaded fails too, with no `endedAt`.
+- `stopped`: `why` is `removed` when the connector was turned off, or given another selection, while the sync ran, which is not a failure; `interrupted` when the sync whose pass it waited for stopped first; or `superseded` when another run of the import, such as a sync with another `--directory`, claimed its checkpoints, and `error` names the copies that stopped.
 
-The exit status is 0 when every pass it ran succeeded or was cancelled; a `removed` or `watched` import does not change it. A `failed` or `partial` pass, or an import reported `interrupted`, makes it 1, and such a sync usually still imported most connectors, so read the lines rather than the status.
+Two lines have a `status` in place of a `kind`, and neither is a failure:
+
+- `watched`: a sync watch owns this import, so this sync left it alone and gives no outcome.
+- `cleared`: a stream changed its declarations (for example its primary key), so the import dropped that copy's rows and loads it again from the start; `stream` names it and `error` says what changed. The outcome follows.
+
+The exit status is 0 when every connector loaded; a `removed` or `watched` one does not change it. A `failed`, `partial`, `interrupted` or `superseded` one makes it 1, and such a sync usually still imported most connectors, so read the lines rather than the status. When the sync itself fails before any outcome, as with no connector on, its one line is `{"error":"…"}`; that line never comes beside an outcome.
+
+`setup --sync` and `sync watch` print another line for each pass: `connector`, `status` (`succeeded`, `partial` or `failed`, and in `setup --sync` also `superseded`), `seconds`, `error`, and `streams` (each with `stream`, `written`, `deleted`, `errors`); `setup --sync` adds `endedAt`, or `end: "unknown"`. A watch prints nothing for a pass that was stopped. They print `removed`, `interrupted` and `watched` as the `status` of a line with only `connector`.
 
 Ctrl-C is safe. What committed stays and the checkpoints resume it on the next sync, so an interrupted import grows complete rather than starting over.
 
@@ -141,13 +144,13 @@ A watch follows the selections: a connector that `enable` or `setup` turns on st
 - `failed`: none of its streams loaded, or it could not start.
 - `syncing`: a live process runs a pass now. `before` is one of the states above: how the pass before it ended.
 
-`synced`, `partial` and `failed` have `loaded`: `lastSuccessAt`, when the last complete pass ended, and `currency.at`, when what it loaded last matched the app's store, which is the freshness to quote. `loaded` is null while no pass loaded everything. `partial` and `failed` have `failingSince` and `cause`, whose `kind` says why and whose `error`, or the `error` of each stream in `cause.failed`, has the failure and its remedy. A `kind` with no `error` says it all, such as `no-access` with its `permission`.
+`synced`, `partial` and `failed` have `loaded`: `lastSuccessAt`, when the last complete pass ended, and `currency.at`, when what it loaded last matched the app's store, which is the freshness to quote. `loaded` is null while no pass loaded everything. `partial` and `failed` have `failingSince`, `endedAt` (when the pass ended; a connector that failed with no pass has none) and `cause`, whose `kind` says why and whose `error`, or the `error` of each stream in `cause.failed` (`state` says whether it `failed` or is `partial`), has the failure and its remedy. A `kind` with no `error` says it all, such as `no-access` with its `permission`.
 
 `kept` is `{ kind: "data" }` when the views of its streams have rows, and `{ kind: "nothing" }` when they have none, because nothing loaded or a `setup` cleared them. It does not count `<connector>_attachment_text`, which keeps the text of cleared files, so query that view before you say that nothing is stored.
 
 `status` exits 0 even when a connector failed, so treat `state` as the answer, not the exit status. It exits 1 when it cannot reach the warehouse: `warehouse` is then `unreachable`, `error` says why, and each connector has only its settings (`kind`, `selection`, `scope`, `includeAttachments`), its `group` and its `excludes`. A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `waiting` when there is none. The pass of a killed sync reads `failed`. A failed connector keeps `loaded`, so its older rows are still usable: quote `loaded.currency.at`.
 
-To wait for a pass, read `status --watch --json` instead of running `status` again and again. It prints one JSON object on each line. The first line whose `type` is `snapshot` is that object; a line of another part or a bookmark can come before it. Then it prints a line for each change: `{ type: "connector", status }` with the whole new status of one connector, `{ type: "warehouse", state: "unreachable", error }`, or a new snapshot that replaces the connectors before it. The lines of another `type` each have the whole state of a part beside the connectors: `background-sync`, `permissions`, `voice-notes`, `google`, `instagram` or `alerts`. A line `{ type: "bookmark", read }` says that the lines before it have all that was read again, also when nothing changed. `read.kind` says what: `settings` with `connectors`, `pass` or `progress` with `connector`, `background`, `setup`, `alerts` or `everything`. A pass gives one at its start and one at its end, for each source of its connector, so read the connector's state to know that it ended. A part that the CLI cannot read prints no line, so say that its state is not known, and never that nothing is wrong. It runs until it is stopped.
+To wait for a pass, read `status --watch --json` instead of running `status` again and again. It prints one JSON object on each line. The first line whose `type` is `snapshot` is that object; a line of another part or a bookmark can come before it. Then it prints a line for each change: `{ type: "connector", status }` with the whole new status of one connector, `{ type: "warehouse", state: "unreachable", error }`, or a new snapshot that replaces the connectors before it. The lines of another `type` each have the whole state of a part beside the connectors: `background-sync`, `permissions`, `voice-notes`, `google`, `instagram` or `alerts`. A line `{ type: "bookmark", read }` says that the lines before it have all that was read again, also when nothing changed. `read.kind` says what: `settings` with `connectors`, `pass` or `progress` with `connector`, `background` after `sync watch start`, `stop` or `restart`, `run` when a run of the background job started or recovered, `setup`, `alerts` or `everything`. A pass gives one at its start and one at its end, for each source of its connector, so read the connector's state to know that it ended. A part that the CLI cannot read prints no line, so say that its state is not known, and never that nothing is wrong. It runs until it is stopped.
 
 ## Where everything lives
 

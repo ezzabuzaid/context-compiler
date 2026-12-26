@@ -33,11 +33,14 @@ import type { StatusLine } from './lines/status-line.ts';
 import type { Parsing } from './parsing.ts';
 import { keepCause } from './pass-causes.ts';
 import { statusLines } from './status-feed.ts';
-import { type Enabled, readStatus } from './status/status.ts';
+import { lacksGoogleSignIn, refused } from './status/cause.ts';
+import { type Enabled, readPassEnd, readStatus } from './status/status.ts';
 import { describe, stopBegan, stopStep } from './stop-timeline.ts';
 import {
   type PassReport,
   type PassSummary,
+  type Skip,
+  type SyncEnd,
   type SyncLine,
   SyncPasses,
   WatchPasses,
@@ -46,26 +49,26 @@ import {
 } from './sync.ts';
 import type { Warehouse } from './warehouse.ts';
 
-// Shows a sync from its start to its finish or interruption, each pass in
-// between, each import whose pass another sync runs, which this one waits for,
-// and each import it did not finish: removed, its connector was turned off or
-// given another selection while it ran; interrupted, the sync it waited for
-// stopped first; watched, a sync watch keeps it current.
-export type SyncObserver = PassReport & {
+// Shows a run of the imports from its start to its finish or interruption,
+// each pass in between, each import whose pass another sync runs, which this
+// one waits for, and each import it did not finish, with why.
+type RunObserver<End extends PassSummary> = PassReport<End> & {
   start(): void;
   joined(connector: Connector): void;
   skipped(
-    connector: Connector,
-    why: 'removed' | 'interrupted' | 'watched',
+    connector: Pick<Connector, 'name' | 'title'>,
+    why: Skip['status'],
   ): void;
   finish(): void;
   interrupted(): void;
 };
 
+export type SyncObserver = RunObserver<SyncEnd>;
+
 // Shows a watch as a sync, and also each import it waits to own while another
 // process does, each import whose watch stopped on its own, and each time it
 // has nothing to watch until a connector is turned on.
-export type WatchObserver = SyncObserver & {
+export type WatchObserver = RunObserver<PassSummary> & {
   waiting(connector: Connector): void;
   stopped(connector: Connector): void;
   unselected(): void;
@@ -73,12 +76,22 @@ export type WatchObserver = SyncObserver & {
 
 // One enabled connector's import, as a sync or a watch runs it, and where it
 // shows each line.
-type ImportRun = {
+type ImportRun<Line> = {
   readonly settings: Settings;
-  readonly flights: SingleFlight<readonly SyncLine[]>;
   readonly connector: Connector;
   readonly selection: Selection;
-  readonly show: (line: SyncLine) => void;
+  readonly show: (line: Line) => void;
+};
+
+type SyncRun = ImportRun<SyncLine> & {
+  readonly flights: SingleFlight<readonly SyncLine[]>;
+};
+
+// An import that a watch keeps current.
+type WatchedImport = {
+  readonly connector: string;
+  // Stops it, for the watch to start it again.
+  readonly again: AbortController;
 };
 
 // The CLI's imports: the mediator every command goes through. It knows the
@@ -128,6 +141,19 @@ export class Imports {
 
   get names(): string[] {
     return this.connectors.map(({ name }) => name);
+  }
+
+  // A connector with a saved selection is known also when it is not loaded, so
+  // a user connector whose folder is gone can be turned off, and its sync says
+  // why it does not load.
+  get known(): readonly string[] {
+    const { enabled, disabled } = this.saved();
+    return [
+      ...new Set([
+        ...this.names,
+        ...[...enabled, ...disabled].map(({ connector }) => connector),
+      ]),
+    ];
   }
 
   connector(name: string): Connector {
@@ -254,8 +280,8 @@ export class Imports {
   // when it never had one, and gives those selections. Its checkpoints resume
   // its import. It changes only the settings, so it needs no warehouse.
   enable(names: readonly string[]): readonly Selection[] {
+    this.#checkKnown(names);
     using settings = new Settings(this.root);
-    this.#checkKnown(settings, names);
     return settings.enable(names);
   }
 
@@ -263,8 +289,8 @@ export class Imports {
   // and its rows, its selection and its checkpoints stay. Gives the selections
   // kept. It changes only the settings, so it needs no warehouse.
   disable(names: readonly string[]): readonly Selection[] {
+    this.#checkKnown(names);
     using settings = new Settings(this.root);
-    this.#checkKnown(settings, names);
     return settings.disable(names);
   }
 
@@ -273,18 +299,12 @@ export class Imports {
     return this.#loaded(name)?.title ?? name;
   }
 
-  // A connector with a saved selection is known also when it is not loaded,
-  // so a user connector whose folder is gone can be turned off.
-  #checkKnown(settings: Settings, names: readonly string[]): void {
-    const { enabled, disabled } = settings.saved();
-    const known = new Set([
-      ...this.names,
-      ...[...enabled, ...disabled].map(({ connector }) => connector),
-    ]);
-    const unknown = names.filter((name) => !known.has(name));
+  #checkKnown(names: readonly string[]): void {
+    const { known } = this;
+    const unknown = names.filter((name) => !known.includes(name));
     if (unknown.length > 0)
       throw new Error(
-        `Unknown connector ${unknown.join(', ')}. The connectors are ${[...known].join(', ')}.`,
+        `Unknown connector ${unknown.join(', ')}. The connectors are ${known.join(', ')}.`,
       );
   }
 
@@ -309,8 +329,9 @@ export class Imports {
   // cancelled, each wait for another sync's pass ends, and the sync rejects
   // with the signal's reason: what it committed stays and its checkpoints
   // resume it. Gives whether every import loaded: false for a pass that did not
-  // load completely, or one it waited for whose sync stopped first, but not for
-  // a connector turned off meanwhile. An error no pass recorded, as when an
+  // load completely, one that another run superseded, one it waited for whose
+  // sync stopped first, or a connector that is not loaded, but not for a
+  // connector turned off meanwhile. An error no pass recorded, as when an
   // import's sync history cannot install itself, fails only its connector: the
   // others finish and show their passes, then the sync rejects with it.
   async sync(
@@ -337,6 +358,7 @@ export class Imports {
         const { value, joined } = await flights.run(
           directory,
           async (lease) => {
+            const stopped = AbortSignal.any([lease.signal, signal]);
             await using owner = await owners(
               settings,
               directory,
@@ -356,17 +378,15 @@ export class Imports {
                 cleared: (...args) => observer.cleared(...args),
               },
               this.#clock,
+              (newest) => readPassEnd(this.#warehouse.url, newest, stopped),
+              stopped,
             );
             const outcome = await observed.run(() =>
-              connector.import(
-                settings,
-                selection,
-                AbortSignal.any([lease.signal, signal]),
-              ),
+              connector.import(settings, selection, stopped),
             );
             if (outcome.status === 'unconnected') {
               keepCause(settings, connector, outcome.error);
-              own(failed(connector, outcome.error, 0));
+              own(failed(connector, outcome.error));
             } else if (outcome.status === 'removed')
               own({ connector: connector.name, status: 'removed' });
             return lines;
@@ -388,13 +408,19 @@ export class Imports {
         if (
           error instanceof FlightInterruptedError ||
           (error instanceof FlightFailedError &&
-            error.failure.name === 'AbortError')
+            error.cause.name === 'AbortError')
         )
           show({ connector: connector.name, status: 'interrupted' });
         else if (error instanceof FlightFailedError)
-          show(failed(connector, error.failure.message, 0));
+          show(failed(connector, error.cause.message));
         else {
-          if (!signal.aborted) keepCause(settings, connector, error);
+          // No history recorded this error, such as the history's own, or it
+          // came before the pass, so status says that the connector failed with
+          // it whatever its passes loaded. A stop is no failure.
+          if (!signal.aborted) {
+            keepCause(settings, connector, error);
+            show(failed(connector, error));
+          }
           errors.push(error);
         }
       }
@@ -424,7 +450,8 @@ export class Imports {
   // wake watches it again, from a first pass. At each change of the settings
   // it reads the enabled connectors, loads the connectors again when one of
   // them is not loaded, and starts a watch for each import it does not watch
-  // yet; with none enabled it waits for one. One process owns an import at a
+  // yet; with none enabled it waits for one. Once the user signs in to Google,
+  // it starts again each import that lacked the sign-in. One process owns an import at a
   // time: a watch that finds another owner, a sync running a pass or another
   // watch, waits and owns the import once that one ends or dies. An import's
   // watch ends on its own once its connector is turned off or narrowed, and
@@ -450,7 +477,7 @@ export class Imports {
       await removeStale(settings, flights, this.#clock);
     }
     using _ = interruptible(observer, signal);
-    const watched = new Set<string>();
+    const watched = new Map<string, WatchedImport>();
     // An EscalatedFailure of an import's watch, the exit of the power helper,
     // or a failure of the settings: the whole watch ends with it.
     const broken = new AbortController();
@@ -468,8 +495,14 @@ export class Imports {
     // The imports of connectors that are not loaded, while the save of that
     // waits for another process to give the import up.
     const missed = new Set<string>();
-    // The settings changed, or an import can be watched again.
+    // The settings or the sign-in to Google changed, or an import can be watched
+    // again.
     const changed = new Cond();
+    let setupChanged = true;
+    let signedIn = false;
+    // The imports that ran already when the user signed in to Google: a pass of
+    // one can still end without the sign-in, and then it is started again, once.
+    const beforeSignIn = new Set<string>();
     await using problems = followProblems(
       settings,
       (reader) => this.status(undefined, reader),
@@ -480,9 +513,16 @@ export class Imports {
       changed.broadcast();
       problems.changed();
     };
-    hints.on('missed', settingsChanged);
+    hints.on('missed', () => {
+      setupChanged = true;
+      settingsChanged();
+    });
     hints.on('hint', ({ kind }) => {
       if (kind === 'settings') settingsChanged();
+      if (kind === 'setup') {
+        setupChanged = true;
+        changed.broadcast();
+      }
     });
     await hints.listen();
     await using power = await this.#power.start();
@@ -494,15 +534,37 @@ export class Imports {
         .filter(({ connector }) => only?.includes(connector) ?? true);
     let idle = false;
     observer.start();
+    if (this.#background.runsHere) watches.push(this.#lookForWarehouse(ended));
     try {
       for (;;) {
         await this.#loadMissing(enabled());
+        while (setupChanged) {
+          setupChanged = false;
+          const now = await this.#signedInToGoogle();
+          if (now === signedIn) continue;
+          signedIn = now;
+          beforeSignIn.clear();
+          if (signedIn)
+            for (const directory of watched.keys()) beforeSignIn.add(directory);
+        }
         ended.throwIfAborted();
         this.#tellLoaded(settings);
-        // Read after the load: nothing runs from here to the wait, so no
-        // change is missed.
+        // Read after the load and the sign-in: nothing runs from here to the
+        // wait, so no change is missed.
+        for (const [directory, { connector, again }] of watched) {
+          if (
+            !beforeSignIn.has(directory) ||
+            !lacksGoogleSignIn(settings.causes.of(connector))
+          )
+            continue;
+          beforeSignIn.delete(directory);
+          again.abort(new Error('The user signed in to Google'));
+        }
         const wanted = enabled();
-        if (wanted.length === 0 && !idle) observer.unselected();
+        if (wanted.length === 0 && !idle) {
+          observer.unselected();
+          this.#background.idle();
+        }
         idle = wanted.length === 0;
         for (const selection of wanted) {
           const directory = settings.directory(selection);
@@ -525,11 +587,13 @@ export class Imports {
             );
             continue;
           }
-          watched.add(directory);
+          const again = new AbortController();
+          watched.set(directory, { connector: connector.name, again });
           const toObserver = shown(observer, connector);
-          const show = (line: SyncLine) => {
+          const show = (line: PassSummary | Skip) => {
             toObserver(line);
             problems.changed();
+            if (beforeSignIn.has(directory)) changed.broadcast();
           };
           watches.push(
             keepCurrent(
@@ -537,7 +601,7 @@ export class Imports {
               observer,
               wakes,
               this.#clock,
-              ended,
+              AbortSignal.any([ended, again.signal]),
             ).then(
               (removed) => {
                 if (removed) {
@@ -554,6 +618,11 @@ export class Imports {
                   );
               },
               (error: unknown) => {
+                if (error === again.signal.reason) {
+                  watched.delete(directory);
+                  changed.broadcast();
+                  return;
+                }
                 if (error === ended.reason)
                   stopStep(
                     `${connector.title}'s watch ended: stopped`,
@@ -567,7 +636,7 @@ export class Imports {
                 if (error instanceof EscalatedFailure) broken.abort(error);
                 else if (error !== ended.reason) {
                   keepCause(settings, connector, error);
-                  show(failed(connector, error, 0));
+                  show(failed(connector, error));
                 }
               },
             ),
@@ -586,6 +655,41 @@ export class Imports {
     throw ended.reason;
   }
 
+  // Tells the job that it is idle when the warehouse is away at its start: elt
+  // then waits for the warehouse before the first pass and publishes nothing.
+  // Later, a pass that the warehouse did not record tells it.
+  async #lookForWarehouse(signal: AbortSignal): Promise<void> {
+    try {
+      const { warehouse } = await this.status([], signal);
+      if (warehouse === 'unreachable') this.#background.idle();
+    } catch (error) {
+      if (signal.aborted) return;
+      process.emitWarning('The warehouse could not be looked for', {
+        type: 'WarehouseWarning',
+        code: 'CONTEXT_COMPILER_WAREHOUSE',
+        detail: Error.isError(error) ? error.message : String(error),
+      });
+    }
+  }
+
+  // Every connector has the one host of this process. A host that cannot tell,
+  // as when the Google client's file cannot be read, is a warning and counts as
+  // not signed in, so the imports go on and the next change of the setup asks
+  // again.
+  async #signedInToGoogle(): Promise<boolean> {
+    try {
+      for (const connector of this.connectors)
+        if (await connector.signedInToGoogle()) return true;
+    } catch (error) {
+      process.emitWarning('The sign-in to Google could not be read', {
+        type: 'GoogleSignInWarning',
+        code: 'CONTEXT_COMPILER_GOOGLE_SIGN_IN',
+        detail: Error.isError(error) ? error.message : String(error),
+      });
+    }
+    return false;
+  }
+
   // Keeps every enabled connector current with no terminal, as watch does:
   // from now on, from each login on, and again whenever that watch dies.
   async startWatch(signal: AbortSignal): Promise<BackgroundWatch> {
@@ -599,8 +703,10 @@ export class Imports {
     await this.#background.restart(signal);
   }
 
+  // signal cancels a stop only before it begins.
   async stopWatch(signal: AbortSignal): Promise<void> {
-    await this.#background.stop(signal);
+    signal.throwIfAborted();
+    await this.#background.stop();
   }
 
   // Removes the imports that a new selection replaced; then each enabled
@@ -611,7 +717,7 @@ export class Imports {
     only: readonly string[] | undefined,
     observer: SyncObserver,
     signal: AbortSignal,
-    each: (run: ImportRun) => Promise<void>,
+    each: (run: SyncRun) => Promise<void>,
   ): Promise<boolean> {
     using settings = new Settings(this.root);
     this.#tellLoaded(settings);
@@ -625,29 +731,34 @@ export class Imports {
     const flights = new SingleFlight(store);
     await removeStale(settings, flights, this.#clock);
     const imports = [];
-    // An enabled connector that is not loaded cannot sync; status says so,
-    // and the others still sync.
-    let unsynced = false;
+    // The enabled connectors that are not loaded cannot sync, and the others
+    // still do.
+    const unloaded: Selection[] = [];
     for (const name of only ?? selections.map(({ connector }) => connector)) {
       const selection = selections.find(({ connector }) => connector === name);
       if (selection === undefined) throw new Error(notEnabled(name));
       const connector = this.#loaded(name);
       if (connector === undefined) {
         await this.#saveMiss(settings, selection);
-        unsynced = true;
+        unloaded.push(selection);
       } else imports.push({ connector, selection });
     }
     using _ = interruptible(observer, signal);
-    const passes: PassSummary[] = [];
-    const show = (connector: Connector) => (line: SyncLine) => {
-      if (line.status === 'interrupted') unsynced = true;
-      else if (line.status !== 'removed' && line.status !== 'watched')
-        passes.push(line);
-      shown(observer, connector)(line);
-    };
+    const ends: SyncLine['status'][] = [];
+    const show =
+      (connector: Pick<Connector, 'name' | 'title'>) => (line: SyncLine) => {
+        ends.push(line.status);
+        shown(observer, connector)(line);
+      };
     // A stop during the start, which takes no signal, starts no pass.
     signal.throwIfAborted();
     observer.start();
+    for (const selection of unloaded) {
+      const { connector: name } = selection;
+      show({ name, title: this.title(name) })(
+        failed({ name }, this.#whyUnloaded(settings, selection)),
+      );
+    }
     await Promise.all(
       imports.map(({ connector, selection }) =>
         each({
@@ -661,9 +772,8 @@ export class Imports {
     );
     signal.throwIfAborted();
     observer.finish();
-    return (
-      !unsynced &&
-      passes.every(({ status }) => ['succeeded', 'cancelled'].includes(status))
+    return ends.every((status) =>
+      ['succeeded', 'removed', 'watched'].includes(status),
     );
   }
 
@@ -763,6 +873,15 @@ export class Imports {
     return failure && { kind: 'not-connected', ...failure };
   }
 
+  // Why an enabled connector that is not loaded cannot sync, in the words of
+  // its status.
+  #whyUnloaded(settings: Settings, selection: Selection): string {
+    const { connector } = selection;
+    const refusal = this.#refusal(settings, selection);
+    if (refusal === undefined) throw new TypeError(`${connector} is loaded`);
+    return refused(connector, refusal);
+  }
+
   // A saved selection as status shows it, on or off.
   #described({
     connector: name,
@@ -789,7 +908,7 @@ export class Imports {
 // finished sync or watch exits with 0 while this listens, so that exit dies by
 // SIGINT instead, as a shell's `sync && next` must not run next.
 function interruptible(
-  observer: SyncObserver,
+  observer: Pick<SyncObserver, 'interrupted'>,
   signal: AbortSignal,
 ): Disposable {
   const listening = new DisposableStack();
@@ -813,15 +932,13 @@ function interruptible(
 
 // Shows one line of an import through the observer: a pass, or an import
 // that was not loaded.
-function shown(observer: SyncObserver, connector: Connector) {
-  return (line: SyncLine) => {
-    if (
-      line.status === 'removed' ||
-      line.status === 'interrupted' ||
-      line.status === 'watched'
-    )
-      observer.skipped(connector, line.status);
-    else observer.passed(connector, line);
+function shown(
+  observer: Pick<WatchObserver, 'passed' | 'skipped'>,
+  connector: Pick<Connector, 'name' | 'title'>,
+) {
+  return (line: PassSummary | Skip) => {
+    if ('streams' in line) observer.passed(connector, line);
+    else observer.skipped(connector, line.status);
   };
 }
 
@@ -832,7 +949,7 @@ function shown(observer: SyncObserver, connector: Connector) {
 // that was turned off stays. Once signal aborts, the wait or the watch stops,
 // and it rejects with the signal's reason.
 async function keepCurrent(
-  run: Omit<ImportRun, 'flights'>,
+  run: ImportRun<PassSummary | Skip>,
   observer: WatchObserver,
   wakes: FullWakes,
   clock: WallClock,
@@ -869,7 +986,7 @@ async function keepCurrent(
   );
   if (outcome.status === 'unconnected') {
     keepCause(settings, connector, outcome.error);
-    show(failed(connector, outcome.error, 0));
+    show(failed(connector, outcome.error));
   } else if (outcome.status === 'removed')
     show({ connector: connector.name, status: 'removed' });
   else observer.stopped(connector);

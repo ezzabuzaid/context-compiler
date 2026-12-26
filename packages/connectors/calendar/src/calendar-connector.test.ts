@@ -61,14 +61,22 @@ test('an import that stores no attachments needs no Google session', async (t) =
       env: {},
       eventKitHelper: '',
       admission: new SemaphoreSlim(1),
-      google: () =>
-        Promise.reject(
-          new Error(
-            "Calendar's Drive and Gmail attachments need your Google OAuth client in /Users/me/.config/context-compiler/client_secret.json.",
+      google: {
+        session: () =>
+          Promise.reject(
+            new Error(
+              "Calendar's Drive and Gmail attachments need your Google OAuth client in /Users/me/.config/context-compiler/client_secret.json.",
+            ),
           ),
-        ),
+        signedIn: () => Promise.resolve(false),
+      },
     },
-    { ...manifest.contextCompiler, group: 'apple', folder },
+    {
+      ...manifest.contextCompiler,
+      group: 'apple',
+      permissions: ['calendars'],
+      folder,
+    },
   );
 
   await using wiring = await calendar.connections(
@@ -173,20 +181,28 @@ test('an import whose Google session needs a consent nobody can give loads the e
       env: process.env,
       eventKitHelper: stub.path,
       admission: new SemaphoreSlim(1),
-      google: (scopes) =>
-        googleSession({
-          clientId: 'client-id',
-          clientSecret: 'client-secret',
-          scopes,
-          directory: join(scratch.path, 'google'),
-          clock: globalThis,
-          async openBrowser(url) {
-            asked.push(new URL(url).hostname);
-            throw new Error(consent);
-          },
-        }),
+      google: {
+        session: (scopes) =>
+          googleSession({
+            clientId: 'client-id',
+            clientSecret: 'client-secret',
+            scopes,
+            directory: join(scratch.path, 'google'),
+            clock: globalThis,
+            async openBrowser(url) {
+              asked.push(new URL(url).hostname);
+              throw new Error(consent);
+            },
+          }),
+        signedIn: () => Promise.resolve(false),
+      },
     },
-    { ...manifest.contextCompiler, group: 'apple', folder },
+    {
+      ...manifest.contextCompiler,
+      group: 'apple',
+      permissions: ['calendars'],
+      folder,
+    },
   );
   const root = join(scratch.path, 'Imports');
   {

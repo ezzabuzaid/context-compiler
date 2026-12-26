@@ -82,6 +82,7 @@ function reason({ cause }: Failing): string {
     case 'every-stream':
     case 'not-connected':
     case 'connection':
+    case 'no-google-sign-in':
       return cause.error;
   }
 }

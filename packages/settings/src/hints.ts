@@ -14,9 +14,12 @@ export type Hint =
   // A pass of the connector started or ended, or, progress, it does something
   // else now.
   | { readonly kind: 'pass' | 'progress'; readonly connector: string }
-  // The background watch, what the connectors need set up, or the
-  // notifications of problems changed.
-  | { readonly kind: 'background' | 'setup' | 'alerts' };
+  // The user started, stopped or restarted the background watch, or, run, a
+  // run of it told of itself. Two kinds, since a reader that waits for the
+  // user's change must not take a run's for it.
+  | { readonly kind: 'background' | 'run' }
+  // What the connectors need set up, or the notifications of problems changed.
+  | { readonly kind: 'setup' | 'alerts' };
 
 const channel = 'connector_status';
 
@@ -30,6 +33,7 @@ function isHint(value: unknown): value is Hint {
     case 'progress':
       return 'connector' in value && typeof value.connector === 'string';
     case 'background':
+    case 'run':
     case 'setup':
     case 'alerts':
       return true;
@@ -48,22 +52,28 @@ function reason(error: unknown): string {
   return Error.isError(error) ? error.message : String(error);
 }
 
-// A hint that was not sent or may not have reached a process, or a listener
-// that did not end cleanly. It fails nothing, since what a hint tells of is
+// A failure of the hints. It fails nothing, since what a hint tells of is
 // committed.
 class HintWarning extends Error {
   override name = 'HintWarning';
   readonly code = 'CONTEXT_COMPILER_HINT';
   readonly detail: string;
 
-  constructor(cause: unknown) {
-    super('A hint of a changed status may not have been delivered', { cause });
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
     this.detail = reason(cause);
   }
 }
 
+// A hint that was not sent or may not have reached a process, or a listener
+// that did not end cleanly.
 export function warn(error: unknown): void {
-  process.emitWarning(new HintWarning(error));
+  process.emitWarning(
+    new HintWarning(
+      'A hint of a changed status may not have been delivered',
+      error,
+    ),
+  );
 }
 
 // The hints that the processes of this Mac send each other through
@@ -76,22 +86,24 @@ export class Hints
   implements AsyncDisposable
 {
   readonly #notifications: Notifications;
-  // The failures warned of since a hint came last: on a full disk the listener
-  // fails to write its position each second, and a warning for each would fill
-  // the log.
-  readonly #warned = new Set<string>();
 
   constructor(database: SqliteDatabase, clock: Clock) {
     super();
     this.#notifications = new Notifications(database, { clock });
     this.#notifications.on('error', (error) => {
-      const failure = reason(error);
-      if (!this.#warned.has(failure)) warn(error);
-      this.#warned.add(failure);
+      warn(error);
       this.emit('missed');
     });
+    // Such as a position that a full disk keeps from being written.
+    this.#notifications.on('warning', (error) => {
+      process.emitWarning(
+        new HintWarning(
+          'The upkeep of the hints of a changed status failed; no hint is lost',
+          error,
+        ),
+      );
+    });
     this.#notifications.on('notification', ({ payload }) => {
-      this.#warned.clear();
       this.emit('hint', parseHint(payload));
     });
   }

@@ -38,7 +38,11 @@ import {
   PostgresSyncHistory,
   type PostgresTable,
 } from '@eltjs/elt-postgresql';
-import type { GoogleRequester } from '@eltjs/google-auth';
+import {
+  GoogleGrantRevokedError,
+  type GoogleRequester,
+  statusOf,
+} from '@eltjs/google-auth';
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import {
   ConnectorRemovedError,
@@ -73,18 +77,47 @@ export type ConnectorHost = {
   // through. A host gives one to all its connectors, so its process runs at
   // most that many passes at once (elt ADR 0044).
   readonly admission: SemaphoreSlim;
-  // A Google session for content an app keeps in Google, such as
-  // Calendar attachments in Drive and Gmail. Without one, it stays a link.
-  google?(scopes: readonly string[]): Promise<GoogleRequester>;
+  // The user's Google account, for content an app keeps in Google, such as
+  // Calendar attachments in Drive and Gmail. Without it, that stays a link.
+  readonly google?: {
+    // Rejects with a GoogleSignInMissingError while the user must sign in
+    // first.
+    session(scopes: readonly string[]): Promise<GoogleRequester>;
+    // Whether the user is signed in and Google has not refused that sign-in
+    // since, with no request to Google.
+    signedIn(): Promise<boolean>;
+  };
 };
+
+// The host has no Google sign-in that works, and got none from the user.
+export class GoogleSignInMissingError extends Error {
+  override name = 'GoogleSignInMissingError';
+}
+
+// Whether Google refused the session itself, as once the user revoked the
+// sign-in: with a 401 while its access token is still young, else when it is
+// refreshed. elt's Calendar source gives the answer as the cause of an error that
+// names the attachment. A copy of the rule by which its
+// google-calendar-attachments.ts drops the session: change both.
+export function refusesGoogleSession(error: unknown): boolean {
+  const answer =
+    Error.isError(error) && error.cause !== undefined ? error.cause : error;
+  return statusOf(answer) === 401 || GoogleGrantRevokedError.matches(answer);
+}
 
 // What a connector reads: an Apple app, macOS itself, another app on this Mac
 // or a website. own is the user's own connector, whatever it reads.
 export type ConnectorGroup = 'apple' | 'macos' | 'apps' | 'web' | 'own';
 
 // What macOS asks the user for before a program may read an app's store.
-export type Permission =
-  'full-disk-access' | 'contacts' | 'calendars' | 'reminders';
+export const permissions = [
+  'full-disk-access',
+  'contacts',
+  'calendars',
+  'reminders',
+] as const;
+
+export type Permission = (typeof permissions)[number];
 
 // The connector as its manifest gives it, and the folder the manifest was read
 // from.
@@ -231,6 +264,10 @@ export abstract class Connector {
 
   narrowsBy(kind: Choice['scope']): boolean {
     return this.choices.some(({ scope }) => scope === kind);
+  }
+
+  async signedInToGoogle(): Promise<boolean> {
+    return (await this.host.google?.signedIn()) ?? false;
   }
 
   // What a selection of this connector covers, in a person's words.

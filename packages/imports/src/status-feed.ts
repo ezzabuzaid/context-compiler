@@ -235,6 +235,7 @@ function named(what: Reread): readonly string[] | undefined {
     case 'progress':
       return [what.connector];
     case 'background':
+    case 'run':
     case 'setup':
     case 'alerts':
       return [];

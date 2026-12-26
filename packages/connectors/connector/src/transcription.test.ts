@@ -304,7 +304,7 @@ else process.exitCode = 64;
   return { PATH: bin };
 }
 
-test('a model that is not installed is refused with the ids of the installed models and the problems that may hide it', async () => {
+test('a model that is not installed is refused with the ids of the installed models and the problems that may hide it', async (t) => {
   // Arrange
   await using directory = await new TemporaryFiles().directory(
     'transcription-configure-',
@@ -351,7 +351,7 @@ test('a model that is not installed is refused with the ids of the installed mod
   );
 
   // Act
-  const configured = host.configure('ggml-small.bin');
+  const configured = host.configure('ggml-small.bin', t.signal);
 
   // Assert
   await assert.rejects(configured, {

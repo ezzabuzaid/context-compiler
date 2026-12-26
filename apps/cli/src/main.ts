@@ -131,7 +131,7 @@ try {
     process.env,
   );
   // The settings only check their tables; the CLI makes them (#6879). The
-  // selection is the user's, so a changed declaration keeps the rows.
+  // selection is the user's, so a changed declaration keeps its rows.
   const makeStore = () => {
     using database = openSettingsDatabase(directory);
     Settings.declaration.apply(database, { rows: 'keep' });
