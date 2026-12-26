@@ -103,7 +103,7 @@ Without a terminal, `sync` prints one JSON object per line: how the sync ended f
 Two lines have a `status` in place of a `kind`, and neither is a failure:
 
 - `watched`: a sync watch owns this import, so this sync left it alone and gives no outcome.
-- `cleared`: a stream changed its declarations (for example its primary key), so the import dropped that copy's rows and loads it again from the start; `stream` names it and `error` says what changed. The outcome follows.
+- `cleared`: a new version changed a stream so that its stored rows cannot stay (for example its primary key, or the type of a column), so the import dropped that copy's rows and loads it again from the start; `stream` names it and `error` says what changed. The outcome follows.
 
 The exit status is 0 when every connector loaded; a `removed` or `watched` one does not change it. A `failed`, `partial`, `interrupted` or `superseded` one makes it 1, and such a sync usually still imported most connectors, so read the lines rather than the status. When the sync itself fails before any outcome, as with no connector on, its one line is `{"error":"…"}`; that line never comes beside an outcome.
 

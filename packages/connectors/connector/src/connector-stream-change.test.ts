@@ -11,10 +11,12 @@ import postgres from 'postgres';
 import {
   Catalog,
   type CopyConfiguration,
+  type FieldSchema,
   Gauge,
   PassFinished,
   Source,
   type SourceMessage,
+  StoredRowsRefusedError,
   Stream,
   StreamChangeError,
   type Upstream,
@@ -189,6 +191,76 @@ class RekeyedSource extends LiveSource {
       yield { stream: 'messages', data: message };
     yield { type: 'STATE', stream: 'messages', state: { read: true } };
   }
+}
+
+// An app whose notes hold a value of the shape that value declares, read whole
+// from their upstream, which does not hold every note that was ever loaded.
+class NotesSource extends LiveSource {
+  readonly identity = 'notes';
+  protected readonly catalog: Catalog;
+  readonly #notes: readonly { id: string; value: unknown }[];
+
+  constructor(
+    value: FieldSchema,
+    notes: readonly { id: string; value: unknown }[],
+  ) {
+    super();
+    this.catalog = new Catalog([
+      new Stream({
+        name: 'notes',
+        jsonSchema: {
+          type: 'object',
+          description: 'One note.',
+          properties: {
+            id: { type: 'string', description: 'The note.' },
+            value,
+          },
+          required: ['id', 'value'],
+        },
+        primaryKey: ['id'],
+        supportedSyncModes: ['incremental'],
+        sourceDefinedCursor: true,
+      }),
+    ]);
+    this.#notes = notes;
+  }
+
+  override coverage() {
+    return { description: 'Every note.', selection: {} };
+  }
+
+  protected override async open() {
+    return new AsyncDisposableStack();
+  }
+
+  override changeSignals(streams: readonly Stream[]) {
+    return [
+      { gauge: new Unchanging(), streams, interval: 1000, timeout: 1000 },
+    ];
+  }
+
+  protected override async *extract(): AsyncGenerator<SourceMessage> {
+    for (const note of this.#notes) yield { stream: 'notes', data: note };
+    yield { type: 'STATE', stream: 'notes', state: { read: true } };
+  }
+}
+
+const tags: FieldSchema = {
+  type: 'array',
+  items: { type: 'string' },
+  description: 'Its tags.',
+};
+
+// Leaves the notes as an elt from before it recorded shapes stored them: their
+// tags in a native text[] column, and no shape recorded for it.
+async function storeTagsAsBefore(url: string): Promise<void> {
+  await query(
+    url,
+    `DROP VIEW marts.one_source_notes CASCADE;
+    ALTER TABLE _warehouse.raw_one_source_notes
+      ALTER COLUMN value TYPE text[] USING ARRAY['old'];
+    DELETE FROM _warehouse._elt_shapes`,
+  );
 }
 
 // The tests of a file run at the same time, and a channel's subscriber hears
@@ -402,4 +474,181 @@ test('a watch whose stream changed its primary key since the last import clears 
     ),
     [{ stream: 'messages', changed: true }],
   );
+});
+
+test('an import whose stored rows the warehouse refuses for the shape of a column clears that copy and loads it again, with only the rows the app holds now, and says it cleared it', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const before = new OneSourceConnector(
+    database.connectionString,
+    new NotesSource(tags, [
+      { id: 'n1', value: ['old'] },
+      { id: 'n2', value: ['old'] },
+    ]),
+  );
+  const selection = {
+    connector: before.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], { facts: () => before });
+  await before.import(settings, selection, t.signal);
+  await storeTagsAsBefore(database.connectionString);
+  const after = new OneSourceConnector(
+    database.connectionString,
+    new NotesSource(tags, [{ id: 'n1', value: ['new'] }]),
+  );
+
+  const { outcome, heard } = await heardClears(() =>
+    after.import(settings, selection, t.signal),
+  );
+
+  assert.deepEqual(outcome, { status: 'imported' });
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT status, error FROM marts.sync_status',
+    ),
+    [{ status: 'succeeded', error: null }],
+  );
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT id, value FROM marts.one_source_notes ORDER BY id',
+    ),
+    [{ id: 'n1', value: ['new'] }],
+  );
+  assert.deepEqual(
+    heard.map((message) =>
+      message instanceof CopyCleared
+        ? {
+            stream: message.copy.from.name,
+            refused: message.error instanceof StoredRowsRefusedError,
+          }
+        : message,
+    ),
+    [{ stream: 'notes', refused: true }],
+  );
+});
+
+test('a watch whose stored rows the warehouse refuses for the shape of a column clears that copy and loads it again with no change of the app, and says it cleared it', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const before = new OneSourceConnector(
+    database.connectionString,
+    new NotesSource(tags, [
+      { id: 'n1', value: ['old'] },
+      { id: 'n2', value: ['old'] },
+    ]),
+  );
+  const selection = {
+    connector: before.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], { facts: () => before });
+  await before.import(settings, selection, t.signal);
+  await storeTagsAsBefore(database.connectionString);
+  const source = new NotesSource(tags, [{ id: 'n1', value: ['new'] }]);
+  const after = new OneSourceConnector(database.connectionString, source);
+  // The watch runs until the notes loaded completely, or until the time a
+  // watch takes to retry a failed copy once has long passed.
+  const stop = new AbortController();
+  const loaded = (message: unknown) => {
+    if (
+      message instanceof PassFinished &&
+      message.connection.source === source &&
+      message.outcomes.every(({ failures }) => failures.length === 0)
+    )
+      stop.abort();
+  };
+  using subscription = new DisposableStack();
+  passChannels.finish.subscribe(loaded);
+  subscription.defer(() => passChannels.finish.unsubscribe(loaded));
+  const timeout = setTimeout(() => stop.abort(), 30_000);
+  subscription.defer(() => clearTimeout(timeout));
+
+  const { outcome, heard } = await heardClears(() =>
+    after.watch(settings, selection, stop.signal),
+  );
+
+  assert.deepEqual(outcome, { status: 'imported' });
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT status, error FROM marts.sync_status',
+    ),
+    [{ status: 'succeeded', error: null }],
+  );
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT id, value FROM marts.one_source_notes ORDER BY id',
+    ),
+    [{ id: 'n1', value: ['new'] }],
+  );
+  assert.deepEqual(
+    heard.map((message) =>
+      message instanceof CopyCleared
+        ? {
+            stream: message.copy.from.name,
+            refused: message.error instanceof StoredRowsRefusedError,
+          }
+        : message,
+    ),
+    [{ stream: 'notes', refused: true }],
+  );
+});
+
+test('an import whose stored rows break a constraint of the table under a new type fails and keeps them, since a load from the start would break it again', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('import-');
+  await using database = await warehouses.database({ signal: t.signal });
+  installSettings(join(scratch.path, 'Imports'));
+  using settings = new Settings(join(scratch.path, 'Imports'));
+  const before = new OneSourceConnector(
+    database.connectionString,
+    new NotesSource({ type: 'integer', description: 'Its size.' }, [
+      { id: 'n1', value: 5 },
+    ]),
+  );
+  const selection = {
+    connector: before.name,
+    scope: {},
+    includeAttachments: false,
+  };
+  settings.select([selection], { facts: () => before });
+  await before.import(settings, selection, t.signal);
+  await query(
+    database.connectionString,
+    "ALTER TABLE _warehouse.raw_one_source_notes ADD CHECK (pg_typeof(value) = 'bigint'::regtype)",
+  );
+  const after = new OneSourceConnector(
+    database.connectionString,
+    new NotesSource({ type: 'string', description: 'Its size.' }, [
+      { id: 'n2', value: 'five' },
+    ]),
+  );
+
+  const { heard } = await heardClears(() =>
+    after.import(settings, selection, t.signal),
+  );
+
+  const [status] = await query(
+    database.connectionString,
+    'SELECT status, error FROM marts.sync_status',
+  );
+  assert.equal(status?.['status'], 'failed');
+  assert.match(String(status['error']), /do not fit the new shape/);
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT id FROM marts.one_source_notes',
+    ),
+    [{ id: 'n1' }],
+  );
+  assert.deepEqual(heard, []);
 });

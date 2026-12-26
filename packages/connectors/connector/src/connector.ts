@@ -26,6 +26,7 @@ import {
   PipelineError,
   type ResumedPartition,
   type Source,
+  StoredRowsRefusedError,
   type Stream,
   StreamChangeError,
   StreamStatus,
@@ -146,20 +147,39 @@ export type ChoiceOptions = Choice & {
   readonly options: readonly { readonly id: string; readonly label: string }[];
 };
 
+// The failures of a copy that an import heals with a clear, since elt leaves
+// them to its host and each later pass would fail alike: its stream changed a
+// declaration, such as its primary key, since its checkpoint was saved (elt ADR
+// 0006), or the warehouse refuses its stored rows for the type or the shape of
+// a column (elt ADR 0057).
+type ClearableError =
+  StreamChangeError | (StoredRowsRefusedError & { readonly refusal: 'type' });
+
+// A 'conflict' of the stored rows with a constraint of the table stays a
+// failure: the rows of a load from the start can break it too, so a clear could
+// lose rows and heal nothing. A stream that lists every row never comes here
+// for its types, since elt loads it again by itself (elt ADR 0052).
+function isClearable(error: unknown): error is ClearableError {
+  return (
+    error instanceof StreamChangeError ||
+    (error instanceof StoredRowsRefusedError && error.refusal === 'type')
+  );
+}
+
 // What an import publishes when it clears a copy, on a node:diagnostics_channel
 // channel, as elt publishes its passes on passChannels: a subscriber tells
 // its own import by the async context the message comes in.
 export const clearedChannel = channel('context-compiler:copy.cleared');
 
 /**
- * A copy whose stream changed a declaration, such as its primary key, since
- * its checkpoint was saved: the import cleared its rows and its checkpoint,
- * so its next pass loads the stream from the start.
+ * A copy that could not go on from what it stored, for the reason that error
+ * gives: the import cleared its rows and its checkpoint, so its next pass
+ * loads the stream from the start.
  */
 export class CopyCleared {
   readonly copy: Copy<PostgresTable>;
-  readonly error: StreamChangeError;
-  constructor(copy: Copy<PostgresTable>, error: StreamChangeError) {
+  readonly error: ClearableError;
+  constructor(copy: Copy<PostgresTable>, error: ClearableError) {
     this.copy = copy;
     this.error = error;
   }
@@ -445,15 +465,14 @@ export abstract class Connector {
           try {
             await pipeline.run({ signal: stopped });
           } catch (error) {
-            const streamChanged =
-              error instanceof PipelineError &&
-              error.errors.some(
-                (failure: unknown) => failure instanceof StreamChangeError,
-              );
-            if (!streamChanged) throw error;
-            // A cleared copy loads from the start, where its stream cannot
-            // differ from its checkpoint again.
-            await clearChanged(pipeline, error.results);
+            if (
+              !(error instanceof PipelineError) ||
+              !error.errors.some(isClearable)
+            )
+              throw error;
+            // A cleared copy loads from the start, with no checkpoint and no
+            // stored row that its stream could differ from again.
+            await clearRefused(pipeline, error.results);
             await pipeline.run({ signal: stopped });
           }
         } catch (error) {
@@ -469,8 +488,9 @@ export abstract class Connector {
 
   // Keeps this connector's import current: a pass at once, then one for each
   // change its source reports, each recorded in the import's sync history. A
-  // copy cleared because its stream changed loads again when the watch
-  // retries it, as it retries every copy that failed for a system reason.
+  // cleared copy loads again when the watch retries it, seconds later and with
+  // no change of the app, as it retries every copy that failed for a system
+  // reason.
   // The pipeline refreshes the import's derived data after each pass, in the
   // background, so the import never waits on it.
   // Ends once the user turns the connector off or gives it another selection,
@@ -488,7 +508,7 @@ export abstract class Connector {
       async (pipeline, stopped, removal) => {
         for await (const event of pipeline.watch({ signal: stopped }))
           if (event.kind === 'pass')
-            await clearChanged(pipeline, event.outcomes);
+            await clearRefused(pipeline, event.outcomes);
         // A watch ends quietly on abort, where a run throws its reason.
         removal.throwIfAborted();
       },
@@ -676,25 +696,22 @@ export abstract class Connector {
   }
 }
 
-// Clears each copy of a pass whose stream changed a declaration since its
-// checkpoint was saved, which elt leaves to its host (elt ADR 0006), and says
-// so on clearedChannel. A clear drops the rows and the checkpoint, and the
-// next pass loads the stream from the start, where a reset would keep rows
-// keyed the old way beside the same records keyed the new way (#4456). The
-// rows the app no longer holds are lost: an import's rows are disposable,
-// and the host repairs what fails (Ezz, 2026-11-28). Every other copy keeps
-// its rows and its checkpoint.
-async function clearChanged(
+// Clears each copy of a pass that failed with a ClearableError, and says so on
+// clearedChannel. A clear drops the rows and the checkpoint, and the next pass
+// loads the stream from the start. A reset would keep the rows: ones keyed the
+// old way beside the same records keyed the new way (#4456), or ones that the
+// warehouse refuses again (#11451). The rows the app no longer holds are lost:
+// an import's rows are disposable, and the host repairs what fails (Ezz,
+// 2026-11-28). Every other copy keeps its rows and its checkpoint.
+async function clearRefused(
   pipeline: Pipeline<PostgresTable>,
   outcomes: readonly CopyOutcome<PostgresTable>[],
 ): Promise<void> {
   for (const { copy, failures } of outcomes) {
-    const changed = failures
-      .map(({ error }) => error)
-      .find((error) => error instanceof StreamChangeError);
-    if (changed === undefined) continue;
+    const refused = failures.map(({ error }) => error).find(isClearable);
+    if (refused === undefined) continue;
     await pipeline.clear([copy]);
-    clearedChannel.publish(new CopyCleared(copy, changed));
+    clearedChannel.publish(new CopyCleared(copy, refused));
   }
 }
 
