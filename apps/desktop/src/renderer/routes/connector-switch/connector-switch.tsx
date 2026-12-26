@@ -10,13 +10,15 @@ export function ConnectorSwitch({ connector }: { readonly connector: string }) {
   if (known === undefined) return null;
   return (
     <>
+      <div className="max-w-xs empty:hidden">
+        <Refusal answer={answer} />
+      </div>
       <Switch
         aria-label={`Sync ${known.title}`}
         checked={asked ?? known.kind === 'on'}
         disabled={running}
         onCheckedChange={run}
       />
-      <Refusal answer={answer} />
     </>
   );
 }
