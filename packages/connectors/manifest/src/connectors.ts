@@ -15,8 +15,9 @@ export type BrokenConnector = {
 
 // The connectors a host ships with, then those found in the user's folders:
 // each subfolder whose package.json declares a connector. A connector that
-// cannot be read or loaded is reported with its error, and the others still
-// load.
+// cannot be read or loaded, or that gives a view of a connector before it, is
+// reported with its error, and the others still load. So one of the host always
+// wins over one of the user.
 export class Connectors {
   readonly #builtIns: readonly BuiltInConnector[];
   readonly #user: UserFolders;
@@ -50,7 +51,9 @@ export class Connectors {
         continue;
       }
       try {
-        connectors.push(await manifest.load(host));
+        const connector = await manifest.load(host);
+        await connector.refuseSharedViews(connectors);
+        connectors.push(connector);
       } catch (error) {
         failed(manifest.title, error);
       }

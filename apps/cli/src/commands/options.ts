@@ -22,11 +22,7 @@ export class OptionsCommand extends Command {
     const name = z.string().parse(declaration.processedArgs[0]);
     const choices = await this.imports.options(name, this.signal);
     return {
-      data: choices.map(({ title, scope, options }) => ({
-        title,
-        flag: flag(scope),
-        options,
-      })),
+      data: choices,
       text: () =>
         new Table(
           ['Flag', 'ID', 'Name'],

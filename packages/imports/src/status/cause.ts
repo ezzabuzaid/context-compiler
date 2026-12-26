@@ -12,6 +12,7 @@ import type {
   PartialCause,
   StreamFailure,
 } from '../lines/connectors.ts';
+import { begunRows } from './begun.ts';
 import { instant } from './instants.ts';
 import type { Passes } from './passes.ts';
 import { streamFailures } from './stream-failures.ts';
@@ -120,11 +121,12 @@ type FailedStream = CopiedStream &
   StreamFailure & { readonly wrote: boolean; readonly at: unknown };
 
 // The streams of each connector that failed. causes: what each connector's
-// errors mean.
+// errors mean. begun: for each, from when on its passes count.
 export async function readStreamFailures(
   tx: postgres.TransactionSql,
   streams: ReadonlyMap<string, readonly StreamOutcome[]>,
   causes: ReadonlyMap<string, SavedCauses>,
+  begun: ReadonlyMap<string, string>,
 ): Promise<ReadonlyMap<string, StreamFailures>> {
   const wanted = [...streams.values()]
     .flat()
@@ -151,11 +153,14 @@ export async function readStreamFailures(
       ),
     }),
   );
-  const succeeded = await readSucceededStreams(
-    tx,
+  const unreachable = new Set(
     connectors
       .filter(({ meaning }) => meaning?.kind === 'site-unreachable')
       .map(({ name }) => name),
+  );
+  const succeeded = await readSucceededStreams(
+    tx,
+    new Map(begun.entries().filter(([name]) => unreachable.has(name))),
   );
   return new Map(
     connectors.map(({ name, failed, meaning }) => {
@@ -224,19 +229,19 @@ function standsLoaded(
   );
 }
 
-// The streams of each connector named that succeeded once and that it still
-// copies.
+// The streams of each connector named that succeeded once since begun and that
+// it still copies.
 async function readSucceededStreams(
   tx: postgres.TransactionSql,
-  connectors: readonly string[],
+  begun: ReadonlyMap<string, string>,
 ): Promise<ReadonlyMap<string, readonly CopiedStream[]>> {
-  if (connectors.length === 0) return new Map();
+  if (begun.size === 0) return new Map();
   const rows = await tx<(CopiedStream & { readonly name: string })[]>`
-    SELECT split_part(s.connector, ':', 1) AS name, s.connector AS connection,
-      s.stream
-    FROM marts.stream_status s
-    WHERE split_part(s.connector, ':', 1) = ANY(${[...connectors]}::text[])
-      AND s.last_successful_attempt_id IS NOT NULL`;
+    SELECT begun.name, s.connector AS connection, s.stream
+    FROM ${begunRows(tx, begun)}
+      JOIN marts.stream_status s ON split_part(s.connector, ':', 1) = begun.name
+      JOIN marts.sync_attempts a ON a.attempt_id = s.last_successful_attempt_id
+        AND a.started_at >= begun.at`;
   return Map.groupBy(rows, ({ name }) => name);
 }
 

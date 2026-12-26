@@ -2,7 +2,7 @@ import { inspect } from 'node:util';
 
 import type { Command as Declaration } from 'commander';
 
-import type { Imports } from '@workspace/imports';
+import { type Imports, inWords } from '@workspace/imports';
 
 import { isInteractive } from '../interactive.ts';
 import { SyncReport } from '../sync-report.ts';
@@ -79,9 +79,7 @@ export abstract class Command {
         // The stack and every cause and suppressed error, so a crash of the
         // background watch names the layer that threw in its log (#7613).
         process.stderr.write(`${inspect(error, { depth: Infinity })}\n`);
-        declaration.error(
-          `error: ${Error.isError(error) ? error.message : String(error)}`,
-        );
+        declaration.error(`error: ${inWords(error)}`);
       }
     });
   }

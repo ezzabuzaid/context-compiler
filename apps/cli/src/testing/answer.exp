@@ -1,0 +1,12 @@
+# Runs a command in a terminal and presses a key at its yes-or-no question, if
+# it asks one.
+# answer.exp <key> <command> [<argument>...]
+set timeout 60
+# With no size the prompts wrap each character on its own line.
+set stty_init "rows 50 columns 200"
+spawn -noecho {*}[lrange $argv 1 end]
+expect {
+  "Yes" { send [lindex $argv 0]; expect eof }
+  eof {}
+}
+exit [lindex [wait] 3]

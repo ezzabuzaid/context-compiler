@@ -12,6 +12,10 @@
       "types": "./dist/choice.d.ts",
       "default": "./dist/choice.js"
     },
+    "./day-bound": {
+      "types": "./dist/day-bound.d.ts",
+      "default": "./dist/day-bound.js"
+    },
     "./transcription": {
       "types": "./dist/transcription.d.ts",
       "default": "./dist/transcription.js"

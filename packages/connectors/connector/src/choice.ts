@@ -10,11 +10,16 @@ export type Choice = {
   readonly stream: string;
   readonly scope: 'accountIds' | 'collectionIds';
   readonly title: string;
+  // Set when an import that chooses none of it loads none of its records;
+  // without it, that import loads those of all.
+  readonly none?: 'nothing';
   id(row: Row): string;
-  label(row: Row, rows: Rows): string;
+  // null: the app has no name for it, so its id labels it.
+  label(row: Row, rows: Rows): string | null;
 };
 
-export const name = (row: Row) => String(row.name);
+export const name = (row: Row): string | null =>
+  typeof row.name === 'string' && row.name !== '' ? row.name : null;
 export const byId = (row: Row) => String(row.id);
 
 export const accounts = (label: Choice['label']): Choice => ({
@@ -37,6 +42,6 @@ export const collections = (stream: string, title: string): Choice => ({
       ?.find(({ id }) => id === row.accountId);
     return account === undefined
       ? name(row)
-      : `${name(account)} / ${name(row)}`;
+      : `${name(account) ?? byId(account)} / ${name(row) ?? byId(row)}`;
   },
 });

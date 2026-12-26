@@ -1,5 +1,6 @@
 export { BackgroundWatch } from './background-watch.ts';
 export type { Fact } from './facts/fact.ts';
+export { inWords } from './in-words.ts';
 export { Imports, type SyncObserver, type WatchObserver } from './imports.ts';
 export { type Helper, Installation, type Job } from './installation.ts';
 export { Parsing } from './parsing.ts';

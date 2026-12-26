@@ -21,6 +21,7 @@ The installed app writes its errors and the warnings and errors of its page to `
 | `enable <connector...>`               | Turns connectors on with the selection each one had, or with everything.                             |
 | `disable <connector...>`              | Stops the import of connectors. Their data and their selections stay.                                |
 | `options <connector>`                 | Lists the account and collection IDs for the narrowing flags.                                        |
+| `delete <connector> --data`           | Deletes what a connector that is off stored. `--dry-run` only counts its rows.                       |
 | `sync`                                | Loads each enabled connector one time. Ctrl-C stops it, and the next sync resumes.                   |
 | `sync watch`                          | Loads again each time the store of an app changes, until you stop it.                                |
 | `sync watch start`, `restart`, `stop` | Runs `sync watch` in the background as a launchd job of your user.                                   |
@@ -35,7 +36,7 @@ The installed app writes its errors and the warnings and errors of its page to `
 
 `--json` prints JSON and never prompts. `--help` gives the flags of each command.
 
-A command that fails exits with 1 and writes the reason to stderr. With `--json`, the last line of stdout is then `{"error":"…"}`. Two commands also exit with 1 when they do not fail as a whole, and then print their usual lines: `sync` when a connector did not load completely, and `status` when it cannot reach the warehouse.
+A command that fails exits with 1 and writes the reason to stderr. With `--json`, the last line of stdout is then `{"error":"…"}`. Three commands also exit with 1 when they do not fail as a whole, and then print their usual answer: `sync` when a connector did not load completely, `status` when it cannot reach the warehouse, and `setup` when it saved the selection but could not clear what the connector had stored.
 
 `notify` saves what you chose, and looks for no problem itself.
 
@@ -53,26 +54,46 @@ Each command changes only the connectors that you name. The other connectors sta
 
 - `disable` stops the import of a connector, and a pass that runs stops within seconds. The rows in the warehouse, the selection and the checkpoints stay.
 - `enable` turns a connector on with the selection that it had: its accounts, collections, dates and attachments choice. The import resumes from its checkpoints. A connector that had no selection loads everything.
-- `setup --connector <name>` saves a new selection for the connector and turns it on. When the new selection is different from the saved one, `setup` clears the rows of the connector, and the next sync loads it again from the start. This is also true for a connector that is off. When the selection is the same, the rows stay.
-- `setup --connector mail` with no narrowing flag means everything. If Mail was narrowed, this command clears its rows, and the next sync loads all of Mail. To turn on a narrowed connector again, use `enable`.
+- `setup --connector <name>` saves a new selection for the connector and turns it on. When the new selection is different from the saved one, it replaces the import: `setup` clears what the connector stored, and the next sync loads it again from the start. This is also true for a connector that is off. When the selection is the same, the rows stay; the order of the ids makes no difference. When the clear fails, for example because the warehouse is away, the selection is saved, and `setup` says why and exits with 1. With `--json`, `uncleared` names each such connector with its `error`; it is empty when all is well. `status` then shows the connector as `failed` with the reason. The next sync, or background sync by itself, clears it before it loads.
+- `setup --connector mail` with no narrowing flag means everything. If Mail was narrowed, this command clears what it stored, and the next sync loads all of Mail. To turn on a narrowed connector again, use `enable`.
 - `setup` with no `--connector` asks you in the terminal. A connector that you clear in the list is turned off, and its data stays.
 
-`status --json` prints one object: `type` is `snapshot`, `warehouse` is `reachable`, and `connectors` has each connector. A connector gives its saved selection, on or off: `selection` in words, and `scope` and `includeAttachments` as data. The three fields are `null` for a connector that was never set up.
+`options <connector> --json` prints one array with one entry for each list that the connector can be narrowed by: `scope` is `accountIds` (the flag `--account`) or `collectionIds` (the flag `--collection`), and `options` has the `id` and the `label` of each choice. A saved id that the app no longer has is in the list too, with the id as its label.
+
+## Delete what a connector stored
+
+```sh
+context-compiler disable mail                  # the data stays
+context-compiler delete mail --data --dry-run  # counts the rows and deletes nothing
+context-compiler delete mail --data            # deletes them
+```
+
+`delete <connector> --data` deletes the rows of the connector, the copies of its files, and the text that was read out of them. The selection stays, so `enable` loads the same accounts, collections and dates again from the start. The data in the app does not change, but rows that the app no longer has do not come back.
+
+The connector must be off, else the command fails. In a terminal it says how many rows there are and asks once. With `--json`, or with no terminal, it does not ask. Both forms print `{ "connector": "mail", "rows": 1200 }`: the rows that it counted, or the rows that it deleted. A deletion that was cut short, for example because the warehouse went away, is finished by the next `sync` of all connectors or by background sync, also while the connector is off.
+
+## Read the status
+
+`status --json` prints one object: `type` is `snapshot`, `warehouse` is `reachable`, and `connectors` has each connector. Two fields of a connector, on or off, are about its selection:
+
+- `narrowable` says what the connector can be narrowed by. `lists` has the `scope` and the `title` of each list, and `none`, which says what no choice in it imports: `everything` or `nothing`. `datedBy` says what the dates select by, and is `null` when the records have no date. `storesFiles` says whether `--no-attachments` changes anything. It is `false` for a connector of your own that has not named its streams yet; `status --watch` then gives the connector again when it did.
+- `narrowing` is what you saved: `accountIds`, `collectionIds`, `since`, `until` and `attachments`. A field that is `null` has no choice. The two days are days of this Mac's clock, and both are imported whole. `narrowing` is `null` for a connector that was never set up.
 
 Each connector also has `group`, which says what the connector reads: `apple` (an Apple app), `macos` (macOS itself), `apps` (another app on this Mac), `web` (a website), or `own` (a connector that you added, or one that is not loaded). `excludes` lists what the connector declares that it leaves out.
 
-`kind` is `on` or `off`. A connector that is off has `kept`, which says whether the warehouse still holds rows of its streams: `{ "kind": "data" }`, or `{ "kind": "nothing" }` when nothing loaded or `setup` cleared them. `kept` does not count `marts.<connector>_attachment_text`: that view keeps the text of the files that `setup` cleared.
+`kind` is `on` or `off`. A connector that is off has `kept`, which says whether the warehouse still holds rows of its streams: `{ "kind": "data" }`, or `{ "kind": "nothing" }` when nothing loaded, or when `setup` or `delete` cleared them.
 
 A connector that is on has `state`, which says how its newest pass ended:
 
 | `state.kind` | Meaning                                                   | Other fields                                      |
 | ------------ | --------------------------------------------------------- | ------------------------------------------------- |
-| `waiting`    | It did not load completely yet, and nothing failed.       |                                                   |
+| `waiting`    | It did not load completely yet, and nothing failed.       | `for`: `first-sync` or `new-selection`            |
 | `synced`     | It loaded completely.                                     | `loaded`                                          |
 | `partial`    | Some of its streams, or one of its sources, did not load. | `loaded`, `failingSince`, `endedAt`, `cause`      |
 | `failed`     | None of its streams loaded, or it could not start.        | `loaded`, `failingSince`, `endedAt`, `cause`      |
 | `syncing`    | A pass runs now.                                          | `before`, one of the states above, and `progress` |
 
+- `for` is `new-selection` when a new selection removed what the connector had loaded, else `first-sync`, also after `delete`.
 - `loaded` has `lastSuccessAt`, when its last complete pass ended, and `currency`, which says how current the data is. It is `null` while no pass loaded everything.
 - `currency.kind` is `live`, `as-of` or `closed`, from what the source of each loaded stream answered last. `closed` means that the app that writes one of the streams does not run: `app` is its name, `bundle` its bundle identifier, and nothing newer comes until it runs. `as-of` means that an app or macOS writes one of the streams only at times. `live` means neither. `at`, which `live` does not have, is when the oldest of the streams that are `closed`, or `as-of`, last matched its store.
 - `endedAt` is the time when the pass that failed ended. A connector that could not start has no `endedAt`.
@@ -80,7 +101,7 @@ A connector that is on has `state`, which says how its newest pass ended:
 - `failingSince` is the start of the first pass that failed after the last good one. For a connector that could not start, it is the time of the first such failure. For one that `sync` or `sync watch` could not load, for example because its folder is gone, it is the time when they first missed it. Nothing imports such a connector, so each `status` shows this failure until its next import starts. For one that only this `status` does not load, it is the time when a `status` first missed it. When another installation of the CLI, such as a checkout, loads that connector, this second time starts again. Both times start again when you turn the connector off and on.
 - `cause.kind` says why. `streams` has `of`, the number of streams, and `failed`, the name and the error of each stream that failed. `connection` (a source failed with no stream to name), `every-stream` and `not-connected` (it could not start, or its folder is gone) have `error`. A cause that the CLI knows more of has its own `kind`, such as `no-access` with the `permission` that is missing; one that it knows no more of is `every-stream`, or `connection` when none of the streams that it copies now failed.
 
-When `status` cannot reach the warehouse, or the warehouse does not answer within 30 seconds, it exits with 1 and writes the reason to stderr. `warehouse` is then `unreachable`, `error` is the reason, and each connector has only what the settings know: its name, its title, its `group`, its `excludes`, its selection and its `kind`. It has no `state` and no `kept`.
+When `status` cannot reach the warehouse, or the warehouse does not answer within 30 seconds, it exits with 1 and writes the reason to stderr. `warehouse` is then `unreachable`, `error` is the reason, and each connector has only what the settings know: its name, its title, its `group`, its `excludes`, its `narrowable`, its `narrowing` and its `kind`. It has no `state` and no `kept`.
 
 `status --watch --json` prints one JSON object on each line. The first line whose `type` is `snapshot` is the object of `status --json`. Each other line is one of these:
 
@@ -100,7 +121,7 @@ A line comes when a command changes the settings, when a pass starts or ends in 
 
 Every import loads into the one Postgres warehouse on devbox: one view for each stream in `marts`, and `marts.catalog` describes each column. The selections are in `settings.sqlite` in `~/Library/Application Support/Context Compiler/Imports`. `--directory <path>` selects a different folder.
 
-`warehouse apply`, `setup`, `sync`, `sync watch start` and `sync watch restart` create or update the tables and views of the warehouse, so they need to reach it. `warehouse apply` does nothing else. `sync watch` and `status` do not change them. `enable` and `disable` change only `settings.sqlite`. When one connector fails in `sync watch`, `status` shows the error, and the other connectors keep loading.
+`warehouse apply`, `delete`, `sync`, `sync watch start` and `sync watch restart` create or update the tables and views of the warehouse, so they need to reach it, and so does `setup` when it replaces an import. `warehouse apply` does nothing else. `sync watch` and `status` do not change them. `enable` and `disable` change only `settings.sqlite`. When one connector fails in `sync watch`, `status` shows the error, and the other connectors keep loading.
 
 ## Things to know
 

@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import { categories } from '@eltjs/source-opensooq-web/categories';
 import { listings } from '@eltjs/source-opensooq-web/listings';
 import { WebSource } from '@eltjs/source-web-pages/web-source';
@@ -23,6 +24,7 @@ export default class OpenSooqConnector extends Connector {
       stream: categories.name,
       scope: 'collectionIds',
       title: 'categories',
+      none: 'nothing',
       id: ({ url }) => String(url),
       label: category,
     },
@@ -30,36 +32,33 @@ export default class OpenSooqConnector extends Connector {
   protected readonly unscoped = [];
   protected readonly storeCopies = [];
 
-  // The categories alone, for the choices. The home page sends no ETag or
-  // Last-Modified, so a cache saves no download; one file in the OS's
-  // temporary folder serves every listing of the choices.
-  protected sources(): readonly [WebSource] {
+  // The home page sends no ETag or Last-Modified, so a cache saves no download;
+  // one file in the OS's temporary folder serves every listing of the choices.
+  protected sources(scope: ImportScope): readonly [WebSource] {
     return [
-      new WebSource({
-        streams: [{ stream: categories, inputs: [home] }],
-        cachePath: join(
-          tmpdir(),
-          'context-compiler-opensooq',
-          'web-http.sqlite',
-        ),
-      }),
+      this.#web(
+        scope,
+        join(tmpdir(), 'context-compiler-opensooq', 'web-http.sqlite'),
+      ),
     ];
   }
 
-  // The listings of the chosen categories, beside the categories. With no
-  // category chosen, the listings stream has no input and reads nothing.
   protected override importSources(
     { scope }: Selection,
     directory: string,
   ): readonly [WebSource] {
-    return [
-      new WebSource({
-        streams: [
-          { stream: categories, inputs: [home] },
-          { stream: listings, inputs: scope.collectionIds ?? [] },
-        ],
-        cachePath: join(directory, 'web-http.sqlite'),
-      }),
-    ];
+    return [this.#web(scope, join(directory, 'web-http.sqlite'))];
+  }
+
+  // The listings of the chosen categories, beside the categories. With no
+  // category chosen, the listings stream has no input and reads nothing.
+  #web({ collectionIds }: ImportScope, cachePath: string): WebSource {
+    return new WebSource({
+      streams: [
+        { stream: categories, inputs: [home] },
+        { stream: listings, inputs: collectionIds ?? [] },
+      ],
+      cachePath,
+    });
   }
 }

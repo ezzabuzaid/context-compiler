@@ -2,6 +2,8 @@ import { inspect } from 'node:util';
 
 import { CommanderError } from 'commander';
 
+import { inWords } from '@workspace/imports';
+
 import { isInteractive } from './interactive.ts';
 import { json } from './table.ts';
 
@@ -34,7 +36,5 @@ function reason(error: unknown): string {
   // that it does not know, and names no error.
   if (error instanceof CommanderError && error.code === 'commander.help')
     return 'No such command, or none named; --help lists them.';
-  return Error.isError(error)
-    ? error.message.replace(/^error: /, '')
-    : String(error);
+  return inWords(error).replace(/^error: /, '');
 }

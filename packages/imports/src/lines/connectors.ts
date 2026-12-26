@@ -1,24 +1,20 @@
-import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import type {
   ConnectorGroup,
   Permission,
 } from '@workspace/connector/connector';
 
+import type { Narrowable, Narrowing } from './narrowing.ts';
+
 // What a connector is, on or off.
-type Identity = {
+export type Configured = {
   readonly connector: string;
   readonly title: string;
   readonly group: ConnectorGroup;
   // What the connector declares that it leaves out; empty: it declares nothing.
   readonly excludes: readonly string[];
-};
-
-// A connector and what was saved for it.
-export type Configured = Identity & {
-  // The saved selection, on or off: in words, and as data. null: never set up.
-  readonly selection: string | null;
-  readonly scope: ImportScope | null;
-  readonly includeAttachments: boolean | null;
+  readonly narrowable: Narrowable;
+  // null: never set up.
+  readonly narrowing: Narrowing | null;
 };
 
 // How current the store that the connector reads is.
@@ -76,11 +72,16 @@ export type PartialCause =
   | { readonly kind: 'no-google-sign-in'; readonly error: string };
 
 // How the newest pass ended that was not stopped: a stop, such as a restart, a
-// sleep or Ctrl-C, says nothing about a connector. waiting: none has ended yet.
+// sleep or Ctrl-C, says nothing about a connector. waiting: none has ended yet,
+// or none since what it loaded was cleared, as when a new selection replaced it.
 // loaded null: no pass loaded everything yet. endedAt: when that pass ended, as
 // the outcome of its sync says it; of several connections, when the last did.
 export type SettledState =
-  | { readonly kind: 'waiting' }
+  | {
+      readonly kind: 'waiting';
+      // first-sync: nothing ever loaded, or the user deleted what did.
+      readonly for: 'first-sync' | 'new-selection';
+    }
   | { readonly kind: 'synced'; readonly loaded: Loaded }
   | {
       readonly kind: 'partial';

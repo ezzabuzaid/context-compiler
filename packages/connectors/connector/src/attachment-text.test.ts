@@ -3,7 +3,7 @@ import { hash } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { basename, extname, join } from 'node:path';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 
 import { Latch, SemaphoreSlim } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -137,7 +137,7 @@ class FolderSource extends LiveSource {
 
   // Every file each run, and a deletion for each file gone since the last.
   protected override async *extract(
-    _configuration: CopyConfiguration,
+    { fileReads }: CopyConfiguration,
     state: unknown,
   ): AsyncGenerator<SourceMessage> {
     const names = (await readdir(this.#folder)).sort();
@@ -145,7 +145,7 @@ class FolderSource extends LiveSource {
       yield {
         stream: 'documents',
         data: { name },
-        file: join(this.#folder, name),
+        ...(fileReads.length === 0 ? {} : { file: join(this.#folder, name) }),
       };
     if (Array.isArray(state))
       for (const name of state)
@@ -209,14 +209,10 @@ async function importStore(
   const imported = join(directory, 'import');
   // The pipeline and the wiring it runs on, which the caller disposes once
   // the pipeline ends.
-  const pipeline = async () => {
+  const pipeline = async (includeAttachments: boolean) => {
     const wiring = await connector.connections(
       imported,
-      {
-        connector: connector.name,
-        scope: {},
-        includeAttachments: true,
-      },
+      { connector: connector.name, scope: {}, includeAttachments },
       signal,
     );
     return {
@@ -239,13 +235,35 @@ async function importStore(
     // The pipeline a host watches with, reading text with parser.
     watching: (parser: DocumentParser) => {
       host.documentParser = parser;
-      return pipeline();
+      return pipeline(true);
     },
     // One sync as a host runs it: a pass, then the text of what it stored.
     sync: async (parser: DocumentParser, signal?: AbortSignal) => {
       host.documentParser = parser;
-      await using wired = await pipeline();
+      await using wired = await pipeline(true);
       await wired.pipeline.run({ signal });
+    },
+    // One sync of a selection that leaves the attachments out.
+    syncWithoutFiles: async () => {
+      await using wired = await pipeline(false);
+      await wired.pipeline.run();
+    },
+    clear: () => connector.clear(signal),
+    // The tables of the warehouse that hold text anywhere in a row.
+    holding: async (text: string) => {
+      const tables = await read(
+        `SELECT format('%I.%I', schemaname, tablename) AS name FROM pg_tables
+         WHERE schemaname IN ('marts', '_warehouse') ORDER BY 1`,
+      );
+      const found = await Promise.all(
+        tables.map(({ name }) =>
+          read(
+            `SELECT '${String(name)}' AS name FROM ${String(name)} t
+             WHERE position('${text}' IN t::text) > 0 LIMIT 1`,
+          ),
+        ),
+      );
+      return found.flat().map(({ name }) => name);
     },
     read,
     // What a reader searching attachment text sees, by document; none before
@@ -902,4 +920,91 @@ test('enabling or changing an audio model processes stored audio; disabling keep
     (await store.texts()).find(({ name }) => name === 'new.opus')?.status,
     'empty',
   );
+});
+
+// attachments: whether the import copied files when it loaded last.
+async function clears(
+  t: TestContext,
+  attachments: 'on' | 'off',
+): Promise<void> {
+  await using directory = await new TemporaryFiles().directory('clear-');
+  await using database = await warehouses.database({ signal: t.signal });
+  const store = await importStore(
+    directory.path,
+    database.connectionString,
+    t.signal,
+  );
+  const heard = new MacOSDocumentParser([
+    new AudioFormat(
+      new MockTranscriptionModelV4({
+        doGenerate: async () => ({
+          text: 'spoken words',
+          segments: [],
+          language: undefined,
+          durationInSeconds: undefined,
+          warnings: [],
+          response: { timestamp: new Date(0), modelId: 'heard' },
+        }),
+      }),
+    ),
+  ]);
+  await store.put('plan.txt', 'an earlier plan');
+  await store.put('voice.opus', '\u0000audio');
+  await store.sync(heard);
+  await store.put('plan.txt', 'a written plan');
+  await store.sync(heard);
+  const sync =
+    attachments === 'on' ? () => store.sync(heard) : store.syncWithoutFiles;
+  await sync();
+  const files = async () =>
+    (
+      await store.read(
+        'SELECT count(*)::int AS files FROM _warehouse._elt_files',
+      )
+    )[0]?.files;
+  const before = {
+    texts: (
+      await store.read(
+        'SELECT content FROM marts.folder_attachment_text ORDER BY content',
+      )
+    ).map(({ content }) => content),
+    holding: (await store.holding('spoken words')).length > 0,
+    files: await files(),
+  };
+
+  await store.clear();
+  const left = {
+    written: await store.holding('a written plan'),
+    earlier: await store.holding('an earlier plan'),
+    spoken: await store.holding('spoken words'),
+    named: await store.holding('voice.opus'),
+    files: await files(),
+  };
+  await sync();
+
+  assert.deepEqual(before, {
+    texts: ['a written plan', 'spoken words'],
+    holding: true,
+    // The copy of the earlier plan is kept for reads of the past.
+    files: 3,
+  });
+  assert.deepEqual(left, {
+    written: [],
+    earlier: [],
+    spoken: [],
+    named: [],
+    files: 0,
+  });
+  assert.deepEqual(
+    await store.read('SELECT name FROM marts.folder_documents ORDER BY name'),
+    [{ name: 'plan.txt' }, { name: 'voice.opus' }],
+  );
+}
+
+test('a clear removes the rows, the stored files and the text of documents and voice notes, also from what the warehouse keeps of the past, and the next sync loads from the start', async (t) => {
+  await clears(t, 'on');
+});
+
+test('a clear of an import that left the attachments out removes the files and the text that an import before it stored too', async (t) => {
+  await clears(t, 'off');
 });

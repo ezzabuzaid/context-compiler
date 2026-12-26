@@ -36,7 +36,7 @@ npx nx run cli:start --output-style=static -- <command>
 ## Three facts that explain the rest
 
 - **Each connector changes alone.** The CLI keeps one selection per connector: whether it is on, its scope and its attachment choice. `setup --connector`, `enable` and `disable` change only the connectors they name. `disable` keeps the connector's rows, selection and checkpoints, so `enable` resumes where it stopped.
-- **One import per scope.** An import is folded from its connector, its accounts, its collections, its dates and its attachment choice. A `setup` that changes any of them, also on a connector that is off, clears that connector's rows, and the next sync loads it from the start. `setup --connector mail` with no narrowing flag means everything, so on a narrowed Mail it clears and reloads. A `setup` with the selection it already has keeps the rows.
+- **One import per scope.** An import is folded from its connector, its accounts, its collections, its dates and its attachment choice. A `setup` that changes any of them, also on a connector that is off, replaces the import: it clears that connector's rows, files and the text read out of them, and the next sync loads it from the start. `setup --connector mail` with no narrowing flag means everything, so on a narrowed Mail it clears and reloads. A `setup` with the selection it already has keeps the rows.
 - **One owner per import.** Every process that imports, a sync or a watch, takes a claim on an import. A second sync of the same import waits for the running pass and shows its result; a sync of an import a watch owns skips it and reports `watched`.
 
 ## Commands
@@ -47,6 +47,7 @@ npx nx run cli:start --output-style=static -- <command>
 | `status --watch`                | The same, then each connector whose status changes, until stopped.          |
 | `options <connector>`           | The account and collection IDs that `setup` can narrow to.                  |
 | `setup`                         | Turn connectors on and narrow them; prompts unless `--connector` is given.  |
+| `delete <connector> --data`     | Delete what a connector that is off stored; `--dry-run` only counts.        |
 | `enable <connector...>`         | Turn connectors on with the selection each one had, or with everything.     |
 | `disable <connector...>`        | Stop importing connectors; their rows, selections and checkpoints stay.     |
 | `sync`                          | Run one pass of each enabled connector, or of the `--connector` ones.       |
@@ -58,15 +59,15 @@ npx nx run cli:start --output-style=static -- <command>
 | `notify after`, `notify snooze` | Save when the user hears of a problem that lasts.                           |
 | `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.   |
 
-Every command takes `--json`, which prints JSON and never prompts; one that fails then prints `{"error":"…"}` as its last line and exits 1. `--directory <path>` picks another store. It belongs to the program, not to a command, so it must come before the command name; after it, it fails as an unknown option. `speech-model` takes the id of a model, such as `Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf@11a54d6:Q8_0`; a missing id is refused with the installed ids. `google sign-in` opens the user's browser, so run it only when they ask.
+Every command takes `--json`, which prints JSON and never prompts; one that fails then prints `{"error":"…"}` as its last line and exits 1. `setup` prints `{ connectors, uncleared }`: exit 1 with an `uncleared` entry (`connector`, `error`) means that the selection is saved, and that the rows of the old one are still there. Do not run `setup` again for that; the next sync, or the watch by itself, clears them before the connector loads. `--directory <path>` picks another store. It belongs to the program, not to a command, so it must come before the command name; after it, it fails as an unknown option. `speech-model` takes the id of a model, such as `Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf@11a54d6:Q8_0`; a missing id is refused with the installed ids. `google sign-in` opens the user's browser, so run it only when they ask.
 
 ## Set up a connector
 
 Do this in order; each step answers what the next one needs.
 
-**1. Learn the names.** `status --json` lists every connector the CLI knows, with `kind` (`on` or `off`) saying which are imported and `scope` what each is narrowed to: `accounts`, `activity`, `arc`, `books`, `calendar`, `call-history`, `chrome`, `clock`, `contacts`, `dia`, `edge`, `instagram`, `mail`, `messages`, `notes`, `notification-center`, `opensooq`, `reminders`, `safari`, `slack`, `teams`, `wallet`, `whatsapp`.
+**1. Learn the names.** `status --json` lists every connector the CLI knows, with `kind` (`on` or `off`) saying which are imported and `narrowing` what each is narrowed to: `accounts`, `activity`, `arc`, `books`, `calendar`, `call-history`, `chrome`, `clock`, `contacts`, `dia`, `edge`, `instagram`, `mail`, `messages`, `notes`, `notification-center`, `opensooq`, `reminders`, `safari`, `slack`, `teams`, `wallet`, `whatsapp`.
 
-**2. Learn what it can be narrowed to.** `options <connector> --json` returns groups of choices, each with the flag that sets it (`--account` or `--collection`) and the IDs. Listing them opens the app on some connectors, so this is where macOS usually asks for access first.
+**2. Learn what it can be narrowed to.** `options <connector> --json` returns one array of `{ scope, options }`. `accountIds` is set by `--account` and `collectionIds` by `--collection`; each option has its `id` and `label`. A saved id that the app no longer has is listed with the id as its label. Listing them opens the app on some connectors, so this is where macOS usually asks for access first.
 
 ```sh
 npx nx run cli:start --output-style=static -- options mail --json
@@ -126,20 +127,21 @@ A watch follows the selections: a connector that `enable` or `setup` turns on st
 
 `status --json` returns `{ type: "snapshot", warehouse: "reachable", connectors }`, with one object per connector in `connectors`, those that are on first. The fields that matter:
 
-| Field                | Meaning                                                                                  |
-| -------------------- | ---------------------------------------------------------------------------------------- |
-| `kind`               | `on` when it is imported, or `off`.                                                      |
-| `group`              | What it reads: `apple`, `macos`, `apps`, `web`, or `own` for one the user added.         |
-| `excludes`           | What it declares that it leaves out; say so when an answer depends on it.                |
-| `selection`          | The saved selection in words, on or off; null when it was never set up.                  |
-| `scope`              | The same as data: `accountIds`, `collectionIds`, `startAt`, `endAt`; `{}` is everything. |
-| `includeAttachments` | Whether it imports attachment files; null when it was never set up.                      |
-| `state`              | Only when it is on: how its newest pass ended, below.                                    |
-| `kept`               | Only when it is off: whether the warehouse still holds its rows.                         |
+| Field        | Meaning                                                                          |
+| ------------ | -------------------------------------------------------------------------------- |
+| `kind`       | `on` when it is imported, or `off`.                                              |
+| `group`      | What it reads: `apple`, `macos`, `apps`, `web`, or `own` for one the user added. |
+| `excludes`   | What it declares that it leaves out; say so when an answer depends on it.        |
+| `narrowable` | What it can be narrowed by, below.                                               |
+| `narrowing`  | What is saved, on or off, below; null when it was never set up.                  |
+| `state`      | Only when it is on: how its newest pass ended, below.                            |
+| `kept`       | Only when it is off: whether the warehouse still holds its rows.                 |
+
+`narrowable` has `lists` (each with its `scope`, its `title` and `none`: whether no choice in it imports `everything` or `nothing`), `datedBy` (what the dates select by; null when its records have no date) and `storesFiles` (whether `--no-attachments` changes anything; `false` also while a connector of the user has not named its streams yet). `narrowing` has `accountIds`, `collectionIds`, `since` and `until`, each null when there is no choice, and `attachments`. Both days are calendar days of this Mac and are imported whole.
 
 `state` of a connector that is on, by its `kind`:
 
-- `waiting`: it did not load completely yet, and nothing failed.
+- `waiting`: it did not load completely yet, and nothing failed. `for` is `first-sync`, also after a `delete`, or `new-selection` when a `setup` with another selection removed what it had loaded.
 - `synced`: its newest pass loaded.
 - `partial`: some of its streams, or one of its sources, did not load.
 - `failed`: none of its streams loaded, or it could not start.
@@ -147,9 +149,9 @@ A watch follows the selections: a connector that `enable` or `setup` turns on st
 
 `synced`, `partial` and `failed` have `loaded`: `lastSuccessAt`, when the last complete pass ended, and `currency`, the freshness to quote. Its `kind` is `live` (current at the last check), `as-of` (its store is written only at times; current as of `at`) or `closed` (the app named in `app` does not run; current as of `at`, and nothing newer comes until the user opens it). `loaded` is null while no pass loaded everything. `partial` and `failed` have `failingSince`, `endedAt` (when the pass ended; a connector that failed with no pass has none) and `cause`, whose `kind` says why and whose `error`, or the `error` of each stream in `cause.failed` (`state` says whether it `failed` or is `partial`), has the failure and its remedy. A `kind` with no `error` says it all, such as `no-access` with its `permission`.
 
-`kept` is `{ kind: "data" }` when the views of its streams have rows, and `{ kind: "nothing" }` when they have none, because nothing loaded or a `setup` cleared them. It does not count `<connector>_attachment_text`, which keeps the text of cleared files, so query that view before you say that nothing is stored.
+`kept` is `{ kind: "data" }` when the views of its streams have rows, and `{ kind: "nothing" }` when they have none, because nothing loaded, or a `setup` or a `delete` cleared them.
 
-`status` exits 0 even when a connector failed, so treat `state` as the answer, not the exit status. It exits 1 when it cannot reach the warehouse: `warehouse` is then `unreachable`, `error` says why, and each connector has only its settings (`kind`, `selection`, `scope`, `includeAttachments`), its `group` and its `excludes`. A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `waiting` when there is none. The pass of a killed sync reads `failed`. A failed connector keeps `loaded`, so its older rows are still usable: quote `loaded.currency`, or `loaded.lastSuccessAt` when its `kind` is `live`.
+`status` exits 0 even when a connector failed, so treat `state` as the answer, not the exit status. It exits 1 when it cannot reach the warehouse: `warehouse` is then `unreachable`, `error` says why, and each connector has only its settings (`kind`, `narrowable`, `narrowing`), its `group` and its `excludes`. A stopped pass (a restart, a sleep, Ctrl-C) does not show: `state` is that of the newest pass that was not stopped, and `waiting` when there is none. The pass of a killed sync reads `failed`. A failed connector keeps `loaded`, so its older rows are still usable: quote `loaded.currency`, or `loaded.lastSuccessAt` when its `kind` is `live`.
 
 To wait for a pass, read `status --watch --json` instead of running `status` again and again. It prints one JSON object on each line. The first line whose `type` is `snapshot` is that object; a line of another part or a bookmark can come before it. Then it prints a line for each change: `{ type: "connector", status }` with the whole new status of one connector, `{ type: "warehouse", state: "unreachable", error }`, or a new snapshot that replaces the connectors before it. The lines of another `type` each have the whole state of a part beside the connectors: `background-sync`, `permissions`, `voice-notes`, `google`, `instagram` or `alerts`. A line `{ type: "bookmark", read }` says that the lines before it have all that was read again, also when nothing changed. `read.kind` says what: `settings` with `connectors`, `pass` or `progress` with `connector`, `background` after `sync watch start`, `stop` or `restart`, `run` when a run of the background job started or recovered, `setup`, `alerts` or `everything`. A pass gives one at its start and one at its end, for each source of its connector, so read the connector's state to know that it ended. A part that the CLI cannot read prints no line, so say that its state is not known, and never that nothing is wrong. It runs until it is stopped.
 
@@ -171,8 +173,9 @@ The 16 hex digits are the first characters of the SHA-256 of the scope, so the f
 
 ## Rules
 
-- Turn a connector on again with `enable`, never with a bare `setup --connector <name>`: no narrowing flag means everything, so it clears a narrowed connector and loads it again. Read `scope` in `status --json` before you run `setup` on a connector that has one.
+- Turn a connector on again with `enable`, never with a bare `setup --connector <name>`: no narrowing flag means everything, so it clears a narrowed connector and loads it again. Read `narrowing` in `status --json` before you run `setup`, and give every flag that it should keep.
 - To stop an import, use `disable`. It deletes nothing.
+- Run `delete <connector> --data` only when the user asked to delete that data. Under `--json` it does not ask, so run it with `--dry-run` first and tell the user the number of rows. It refuses a connector that is on. It deletes the rows, the files and the text read out of them, and leaves the selection, so a later `enable` loads the same selection from the start. Rows that the app no longer has do not come back.
 - A `setup` that changes a scope clears that connector's rows, so the next sync starts from nothing. Tell the user before doing it, and expect the next pass to be long: widening a date range is the common case.
 - Prefer `sync` for a one-off question, and neither when a watch already keeps the data current: check `loaded.currency` before syncing, since a sync of a `closed` one brings nothing newer.
 - Everything here can be rebuilt by syncing again, so a broken import has one fix: sync it, or set it up again. Do not repair its files by hand.

@@ -1,5 +1,4 @@
-import { hash } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -8,18 +7,17 @@ import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { type Rows, SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
-import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
-
 import { AlertSettings, alertsDeclaration } from './alerts.ts';
 import { FailureCauses, causesDeclaration } from './causes.ts';
 import { type Hint, Hints, warn } from './hints.ts';
 import { PassProgress, progressDeclaration } from './progress.ts';
+import { ReplacedImports, replacedDeclaration } from './replaced.ts';
+import { importFolder, parseRow, rowValues } from './selection-row.ts';
 import {
   type ConnectorFacts,
   type Selection,
   selectionProblems,
 } from './selection.ts';
-import { isStrings } from './strings.ts';
 import {
   TranscriptionChoice,
   transcriptionDeclaration,
@@ -31,23 +29,24 @@ import { WatchRuns, watchRunsDeclaration } from './watch-runs.ts';
 // How long a connection waits out another process writing the settings.
 const writerWaitMs = 30_000;
 
-// What the user chose, and which alerts he has heard, which nothing makes again.
-// A selection names its import by its folder relative to the root, so a store
-// moved to another folder still names its imports. A connector that is off keeps
-// its row, with enabled 0; the default turns on each selection that an earlier
-// declaration saved, which held only connectors that were on.
+// What the user chose, which alerts he has heard, and which rows must go, which
+// nothing makes again. A connector that is off keeps its row, with enabled 0;
+// the default turns on each selection that an earlier declaration saved, which
+// held only connectors that were on.
 const chosenName = '@workspace/settings/settings';
 const chosenTables = new SqliteDeclaration(
   [
-    'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)))',
+    'CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)))',
     ...transcriptionDeclaration.statements,
     ...alertsDeclaration.statements,
+    ...replacedDeclaration.statements,
   ],
   { name: chosenName },
 );
 
 // What the processes that import say of their work, which the next run says
-// again. A failure names its import as a selection does.
+// again. A failure names its import by its folder relative to the root, so a
+// store moved to another folder still names it.
 const rebuiltName = '@workspace/settings/rebuilt';
 const rebuiltTables = new SqliteDeclaration(
   [
@@ -104,30 +103,6 @@ export function openSettingsDatabase(root: string): DatabaseSync {
   return database;
 }
 
-// An import's folder in its connector's folder is named by the first hex
-// digits of the SHA-256 of its selection.
-const keyDigits = 16;
-const importKey = new RegExp(`^[0-9a-f]{${keyDigits}}$`);
-
-function importFolder(selection: Selection): string {
-  const key = hash(
-    'sha256',
-    JSON.stringify([selection.scope, selection.includeAttachments]),
-  ).slice(0, keyDigits);
-  return join(selection.connector, key);
-}
-
-// The values of a selection's row: connector, scope, include_attachments and
-// directory.
-function rowValues(selection: Selection): [string, string, number, string] {
-  return [
-    selection.connector,
-    JSON.stringify(selection.scope),
-    selection.includeAttachments ? 1 : 0,
-    importFolder(selection),
-  ];
-}
-
 // Why a connector's import failed in a way its sync history in the warehouse
 // cannot record: the import never connected, or the history itself could not
 // install or record. since: when the first of such failures in a row came.
@@ -147,31 +122,6 @@ export type SavedSelections = {
   readonly disabled: readonly Selection[];
 };
 
-function isImportScope(value: unknown): value is ImportScope {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    (!('accountIds' in value) || isStrings(value.accountIds)) &&
-    (!('collectionIds' in value) || isStrings(value.collectionIds)) &&
-    (!('startAt' in value) || typeof value.startAt === 'string') &&
-    (!('endAt' in value) || typeof value.endAt === 'string')
-  );
-}
-
-function parseScope(text: string): ImportScope {
-  const scope: unknown = JSON.parse(text);
-  if (!isImportScope(scope)) throw new TypeError('Invalid stored scope');
-  return scope;
-}
-
-function parseRow(row: Record<string, unknown>): Selection {
-  return {
-    connector: String(row.connector),
-    scope: parseScope(String(row.scope)),
-    includeAttachments: row.include_attachments === 1,
-  };
-}
-
 // Ends hints for an owner that cannot wait. The process lives until the end
 // is done; a listener whose end failed is dead to the next process that sends
 // a hint, which removes it.
@@ -188,6 +138,9 @@ export class ConnectorRemovedError extends Error {
     super(`${connector} was turned off or given another selection`);
   }
 }
+
+// signal aborts once what it watches is no longer so. A disposal ends the watch.
+type Watched = Disposable & { readonly signal: AbortSignal };
 
 // One host's settings under root: settings.sqlite holds the selections, each
 // import's connection failure and what the files beside this one keep; each
@@ -207,6 +160,7 @@ export class Settings implements Disposable {
   readonly progress: PassProgress;
   readonly unloaded: UnloadedConnectors;
   readonly unimported: UnimportedConnectors;
+  readonly replaced: ReplacedImports;
 
   // The tables of settings.sqlite, which the host applies before it opens a
   // Settings on root.
@@ -233,6 +187,7 @@ export class Settings implements Disposable {
     this.progress = new PassProgress(this.#database, this.#hints);
     this.unloaded = new UnloadedConnectors(this.#database);
     this.unimported = new UnimportedConnectors(this.#database, this.#hints);
+    this.replaced = new ReplacedImports(this.#database, this.#hints);
   }
 
   // The hints of every process that uses this store, once listen() resolves,
@@ -277,8 +232,9 @@ export class Settings implements Disposable {
   }
 
   // Saves selections that have no problems, turns their connectors on, and
-  // leaves every other connector as it is. The import each one replaces is
-  // left stale and its failure forgotten.
+  // leaves every other connector as it is. The import that a changed selection
+  // replaces is saved as such. Its failure is forgotten, and so is one that the
+  // new selection had when it was saved before.
   select(
     selections: readonly Selection[],
     { facts }: { facts: (connector: string) => ConnectorFacts },
@@ -287,14 +243,60 @@ export class Settings implements Disposable {
     if (problems.length > 0) throw new Error(problems.join('\n'));
     this.#database.transaction(() => {
       const save = this.settings.prepare(
-        'INSERT INTO selections (connector, scope, include_attachments, directory, enabled) VALUES (?, ?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET scope = excluded.scope, include_attachments = excluded.include_attachments, directory = excluded.directory, enabled = 1',
+        'INSERT INTO selections (connector, scope, include_attachments, enabled) VALUES (?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET scope = excluded.scope, include_attachments = excluded.include_attachments, enabled = 1',
       );
-      for (const selection of selections) save.run(...rowValues(selection));
-      this.settings.exec(
-        'DELETE FROM connection_failures WHERE directory NOT IN (SELECT directory FROM selections)',
+      const forget = this.settings.prepare(
+        'DELETE FROM connection_failures WHERE directory = ?',
       );
+      for (const selection of selections) {
+        const previous = this.#find(selection.connector);
+        save.run(...rowValues(selection));
+        if (previous === undefined) continue;
+        const folders = [importFolder(previous), importFolder(selection)];
+        if (folders[0] === folders[1]) continue;
+        this.replaced.add(previous, 'new-selection');
+        for (const folder of folders) forget.run(folder);
+      }
       this.#changed(selections.map(({ connector }) => connector));
     });
+  }
+
+  // The selection of a connector, everything when it never had one.
+  selection(connector: string): Selection {
+    return (
+      this.#find(connector) ?? {
+        connector,
+        scope: {},
+        includeAttachments: true,
+      }
+    );
+  }
+
+  // The selection of a connector that is off; it throws of one that is on, whose
+  // import would load again what goes.
+  kept(connector: string): Selection {
+    if (this.enabled().some((selection) => selection.connector === connector))
+      throw new Error(
+        `${connector} is on, so its data cannot be deleted; run: disable ${connector}`,
+      );
+    return this.selection(connector);
+  }
+
+  // Saves that what a connector loaded must go, one that is off.
+  discard(connector: string): void {
+    this.#database.transaction(() => {
+      this.replaced.add(this.kept(connector), 'deletion');
+      this.#changed([connector]);
+    });
+  }
+
+  #find(connector: string): Selection | undefined {
+    const row = this.settings
+      .prepare(
+        'SELECT connector, scope, include_attachments FROM selections WHERE connector = ?',
+      )
+      .get(connector);
+    return row === undefined ? undefined : parseRow(row);
   }
 
   // Turns connectors on with the selection each one kept, or with everything
@@ -302,7 +304,7 @@ export class Settings implements Disposable {
   enable(connectors: readonly string[]): readonly Selection[] {
     return this.#database.transaction(() => {
       const turnOn = this.settings.prepare(
-        'INSERT INTO selections (connector, scope, include_attachments, directory, enabled) VALUES (?, ?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET enabled = 1',
+        'INSERT INTO selections (connector, scope, include_attachments, enabled) VALUES (?, ?, ?, 1) ON CONFLICT (connector) DO UPDATE SET enabled = 1',
       );
       for (const connector of connectors)
         turnOn.run(
@@ -339,41 +341,40 @@ export class Settings implements Disposable {
     this.#hints.send({ kind: 'settings', connectors });
   }
 
-  // Every import directory but the saved one of each connector, on or off: a
-  // connector that is off resumes the import it kept. A host removes each once
-  // no pass runs it, since a pass keeps its locks inside. Only a folder named
-  // as importFolder names one is an import: the hosts' single flight keeps its
-  // key locks in a folder of root too, and removing one while a process uses
-  // root lets a second leader run the same key.
-  staleImports(): string[] {
-    const { enabled, disabled } = this.saved();
-    const kept = new Set(
-      [...enabled, ...disabled].map((selection) => this.directory(selection)),
+  // Aborts with ConnectorRemovedError once no connector that is on has this
+  // import, or once rows of its connector must go, as after a selection that
+  // changed and changed back. Every host keeps its Settings open past the end of
+  // the import.
+  removal(selection: Selection, clock: Clock): Watched {
+    const folder = importFolder(selection);
+    const enabled = this.settings.prepare(
+      'SELECT connector, scope, include_attachments FROM selections WHERE connector = ? AND enabled = 1',
     );
-    return readdirSync(this.root, { withFileTypes: true })
-      .filter((connector) => connector.isDirectory())
-      .flatMap((connector) =>
-        readdirSync(join(this.root, connector.name))
-          .filter((entry) => importKey.test(entry))
-          .map((entry) => join(this.root, connector.name, entry)),
+    return this.#while(() => {
+      const row = enabled.get(selection.connector);
+      if (
+        row === undefined ||
+        importFolder(parseRow(row)) !== folder ||
+        this.replaced.of(selection.connector).length > 0
       )
-      .filter((directory) => !kept.has(directory));
+        throw new ConnectorRemovedError(selection.connector);
+    }, clock);
   }
 
-  // Aborts with ConnectorRemovedError once no connector that is on has this
-  // import, or with the error that kept it from listening or from reading the
-  // selection. It reads the selection now, again once it listens, since a
-  // change before that sends it no hint, and then at each hint of changed
-  // settings and each time it may have missed one. An app gives globalThis as
-  // clock. Every host keeps its Settings open past the end of the import.
-  removal(
-    selection: Selection,
-    clock: Clock,
-  ): Disposable & { readonly signal: AbortSignal } {
-    const folder = importFolder(selection);
-    const selected = this.settings.prepare(
-      'SELECT 1 FROM selections WHERE directory = ? AND enabled = 1',
-    );
+  // Aborts with the error of kept() once the connector is on. A deletion waits
+  // with it for the import to stop, which an import that is on again never does.
+  off(connector: string, clock: Clock): Watched {
+    return this.#while(() => {
+      this.kept(connector);
+    }, clock);
+  }
+
+  // Aborts once holds throws, with that error, which can also be one that kept
+  // it from listening or from reading the settings. It asks holds now, again
+  // once it listens, since a change before that sends it no hint, and then at
+  // each hint of changed settings and each time it may have missed one. An app
+  // gives globalThis as clock.
+  #while(holds: () => void, clock: Clock): Watched {
     const controller = new AbortController();
     const held = new DisposableStack();
     const stop = (reason: unknown) => {
@@ -384,8 +385,7 @@ export class Settings implements Disposable {
     const check = () => {
       if (held.disposed) return;
       try {
-        if (selected.get(folder) === undefined)
-          stop(new ConnectorRemovedError(selection.connector));
+        holds();
       } catch (error) {
         stop(error);
       }
@@ -447,11 +447,13 @@ export class Settings implements Disposable {
     cause: string | null,
   ): void {
     this.#database.transaction(() => {
+      const selection = this.#find(connector);
+      if (selection === undefined) return;
       const { changes } = this.settings
         .prepare(
-          'UPDATE connection_failures SET cause = ? WHERE cause IS NOT ? AND error = ? AND directory = (SELECT directory FROM selections WHERE connector = ?)',
+          'UPDATE connection_failures SET cause = ? WHERE cause IS NOT ? AND error = ? AND directory = ?',
         )
-        .run(cause, cause, error, connector);
+        .run(cause, cause, error, importFolder(selection));
       if (changes > 0) this.#changed([connector]);
     });
   }

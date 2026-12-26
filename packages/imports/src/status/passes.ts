@@ -2,6 +2,7 @@ import type postgres from 'postgres';
 
 import { type PassStatus, combinedPass, recordedPassStatus } from '@eltjs/elt';
 
+import { begunRows } from './begun.ts';
 import { instant, optionalInstant } from './instants.ts';
 
 // The passes of a connector's connections read as one, which is only as good
@@ -14,9 +15,12 @@ export type Passes = {
   readonly ended: PassStatus | null;
   // Null while one of the connections never loaded completely.
   readonly lastSuccessAt: string | null;
+  // Whether a pass before begun loaded rows, which a clear then took.
+  readonly loadedBefore: boolean;
 };
 
-// The passes of each connector named that has a history. A connection is named
+// The passes of each connector named that has a history. begun: for each, from
+// when on they count. A connection is named
 // `<connector>:<source identity>`, so the part before the colon tells whose it
 // is.
 //
@@ -27,20 +31,29 @@ export type Passes = {
 // that is newer than each that ended runs.
 export async function readPasses(
   tx: postgres.TransactionSql,
-  connectors: readonly string[],
+  begun: ReadonlyMap<string, string>,
 ): Promise<ReadonlyMap<string, Passes>> {
   const rows = await tx<Record<string, unknown>[]>`
-    SELECT split_part(s.connector, ':', 1) AS name, s.last_successful_sync_at,
-      ended.*,
+    SELECT begun.name, ended.*,
+      (SELECT s.last_successful_sync_at FROM marts.sync_attempts a
+        WHERE a.attempt_id = s.last_successful_attempt_id
+          AND a.started_at >= begun.at) AS last_successful_sync_at,
+      EXISTS (SELECT FROM marts.sync_attempts a
+        WHERE a.connector = s.connector AND a.started_at < begun.at
+          AND a.status IN ('succeeded', 'partial')) AS loaded_before,
       CASE WHEN s.status IN ('running', 'cancelled') THEN (
         SELECT a.started_at FROM marts.sync_attempts a
         WHERE a.connector = s.connector AND a.status = 'running'
+          AND a.started_at >= begun.at
           AND a.attempt_id > COALESCE(ended.attempt_id, 0)
         ORDER BY a.attempt_id DESC LIMIT 1) END AS running_since
-    FROM marts.sync_status s LEFT JOIN LATERAL (
+    FROM ${begunRows(tx, begun)}
+    JOIN marts.sync_status s ON split_part(s.connector, ':', 1) = begun.name
+    LEFT JOIN LATERAL (
       SELECT s.latest_attempt_id AS attempt_id, s.status, s.started_at,
         s.completed_at, s.error, s.failure_type
       WHERE s.status NOT IN ('running', 'cancelled')
+        AND s.started_at >= begun.at
       UNION ALL
       (SELECT a.attempt_id, COALESCE(lost.status, a.status), a.started_at,
           COALESCE(lost.completed_at, a.completed_at),
@@ -55,11 +68,10 @@ export async function readPasses(
           LIMIT 1
         ) lost ON true
         WHERE s.status IN ('running', 'cancelled')
-          AND a.connector = s.connector
+          AND a.connector = s.connector AND a.started_at >= begun.at
           AND COALESCE(lost.status, a.status) NOT IN ('running', 'cancelled')
         ORDER BY a.attempt_id DESC LIMIT 1)
-    ) ended ON true
-    WHERE split_part(s.connector, ':', 1) = ANY(${[...connectors]}::text[])`;
+    ) ended ON true`;
   return new Map(
     Array.from(
       Map.groupBy(rows, ({ name }) => String(name)),
@@ -75,6 +87,7 @@ export async function readPasses(
               optionalInstant(row.last_successful_sync_at),
             ),
           ),
+          loadedBefore: connections.some((row) => row.loaded_before === true),
         },
       ],
     ),

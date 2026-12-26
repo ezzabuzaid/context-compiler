@@ -1,0 +1,8 @@
+{
+  "type": "module",
+  "exports": "./notes-inline-connector.ts",
+  "contextCompiler": {
+    "name": "notes-inline",
+    "title": "Notes inline"
+  }
+}

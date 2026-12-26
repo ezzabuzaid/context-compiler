@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -126,4 +128,34 @@ test('enable and disable print the selections as JSON, and connectors that two p
     enabled: [everything('notes')],
     disabled: [everything('books'), everything('clock')],
   });
+});
+
+test('options prints each list that a connector can be narrowed by, with the ids and the names its app has', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('cli-main-');
+  const chrome = join(
+    scratch.path,
+    'Library/Application Support/Google/Chrome',
+  );
+  // A profile that keeps nothing is not listed.
+  await mkdir(join(chrome, 'Default'), { recursive: true });
+  await writeFile(join(chrome, 'Default', 'Bookmarks'), '{"roots":{}}');
+  await writeFile(
+    join(chrome, 'Local State'),
+    JSON.stringify({ profile: { info_cache: { Default: { name: 'Work' } } } }),
+  );
+
+  const run = await new Command(
+    process.execPath,
+    [main, '--directory', scratch.path, 'options', 'chrome', '--json'],
+    {
+      name: 'options',
+      env: { ...process.env, HOME: scratch.path },
+      clock: globalThis,
+    },
+  ).run({ signal: t.signal });
+
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), [
+    { scope: 'collectionIds', options: [{ id: 'Default', label: 'Work' }] },
+  ]);
 });

@@ -26,7 +26,7 @@ import {
 import { MacOSDocumentParser } from '@eltjs/source-apple-macos/macos-document-parser';
 import { Settings } from '@workspace/settings';
 
-import type { Choice } from './choice.ts';
+import { type Choice, name } from './choice.ts';
 import { Connector } from './connector.ts';
 import { installSettings } from './testing/settings.ts';
 
@@ -196,7 +196,7 @@ const choice = (stream: string): Choice => ({
   scope: 'collectionIds',
   title: stream,
   id: ({ id }) => String(id),
-  label: ({ name }) => String(name),
+  label: name,
 });
 
 function selected(
@@ -329,14 +329,16 @@ test("a second source the user must grant leaves the import partial and the user
   assert.match(pass?.error ?? '', /Dia’s archive is behind access\./);
 });
 
-test('the choices of a connector are read from whichever of its sources declares each stream', async (t) => {
+test('the choices of a connector are read from whichever of its sources declares each stream, and one with no name is labelled by its id', async (t) => {
   // Listing choices loads nothing, so no warehouse answers at this address.
   const warehouse = 'postgres://localhost/unused';
   const sources = () =>
     [
       new Store(
         'chromium:dia',
-        { profiles: [{ id: 'p1', name: 'Work' }] },
+        {
+          profiles: [{ id: 'p1', name: 'Work' }, { id: 'p2' }],
+        },
         StoreDeniedError,
       ),
       new Store(
@@ -369,7 +371,13 @@ test('the choices of a connector are read from whichever of its sources declares
   assert.deepEqual(
     listed.map(({ stream, options }) => [stream, options]),
     [
-      ['profiles', [{ id: 'p1', label: 'Work' }]],
+      [
+        'profiles',
+        [
+          { id: 'p1', label: 'Work' },
+          { id: 'p2', label: 'p2' },
+        ],
+      ],
       ['spaces', [{ id: 's1', label: 'Reading' }]],
     ],
   );

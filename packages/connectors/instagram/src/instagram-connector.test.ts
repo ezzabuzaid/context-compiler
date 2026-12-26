@@ -489,3 +489,54 @@ test('an import that keeps attachments, as setup does by default, makes the text
   assert.match(String(found[0].content), /BodyPump 06:30 Hasan/);
   assert.equal(found[1]?.status, 'empty');
 });
+
+test('a clear removes what an everything import loaded after the browser signed out of Instagram, with no request to it', async (t) => {
+  await using database = await warehouses.database({ signal: t.signal });
+  await using imports = await new TemporaryFiles().directory(
+    'instagram-clear-',
+  );
+  const followed = async () => {
+    await using sql = postgres(database.connectionString, {
+      max: 1,
+      onnotice: () => {},
+    });
+    const [row] = await sql<{ readonly count: number }[]>`
+      SELECT count(*)::int AS count FROM marts.instagram_following`;
+    return row?.count;
+  };
+  {
+    await using mac = await signedInMac();
+    await using _wire = instagram(new Map());
+    const signedIn = connector(
+      new MacOSDocumentParser(),
+      mac.path,
+      database.connectionString,
+    );
+    await using wiring = await signedIn.connections(
+      imports.path,
+      { connector: signedIn.name, scope: {}, includeAttachments: false },
+      t.signal,
+    );
+    const {
+      connections: [connection],
+    } = wiring;
+    await new Pipeline({
+      clock: globalThis,
+      admission: new SemaphoreSlim(1),
+      history: new PostgresSyncHistory({ url: database.connectionString }),
+      connections: [connection],
+    }).run();
+  }
+  const loaded = await followed();
+  await using wire = instagram(new Map());
+
+  await connector(
+    new MacOSDocumentParser(),
+    imports.path,
+    database.connectionString,
+  ).clear(t.signal);
+
+  assert.equal(loaded, 2);
+  assert.equal(await followed(), 0);
+  assert.equal(wire.requests.length, 0);
+});

@@ -1,9 +1,8 @@
 import { addAbortListener } from 'node:events';
-import { rmSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 
-import { Cond, SemaphoreSlim, type WallClock } from '@zukhruf/async';
-import { type CampaignOptions, SqliteElection } from '@zukhruf/election';
+import { Cond, type WallClock } from '@zukhruf/async';
+import type { CampaignOptions } from '@zukhruf/election';
 import type { PowerHelper } from '@zukhruf/powerd';
 import { SingleFlight } from '@zukhruf/single-flight';
 import {
@@ -12,14 +11,12 @@ import {
   SocketStore,
 } from '@zukhruf/single-flight/socket';
 
-import { EscalatedFailure, Pipeline } from '@eltjs/elt';
-import { PostgresSyncHistory } from '@eltjs/elt-postgresql';
-import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
+import { EscalatedFailure } from '@eltjs/elt';
+import { type Connector, attachmentText } from '@workspace/connector/connector';
 import {
   type SavedSelections,
   type Selection,
   Settings,
-  selectionProblems,
 } from '@workspace/settings';
 
 import { followProblems } from './alerts.ts';
@@ -29,9 +26,20 @@ import { BackgroundFact } from './facts/background.ts';
 import type { Fact } from './facts/fact.ts';
 import { FullWakes } from './full-wakes.ts';
 import type { Configured, Status } from './lines/connectors.ts';
+import type { ChoiceList } from './lines/narrowing.ts';
 import type { StatusLine } from './lines/status-line.ts';
+import { Narrowables } from './narrowables.ts';
+import { choiceLists, describeNarrowing } from './narrowing.ts';
+import { owners } from './owners.ts';
 import type { Parsing } from './parsing.ts';
 import { keepCause } from './pass-causes.ts';
+import {
+  clearBefore,
+  clearOwned,
+  clearReplaced,
+  keepClearing,
+} from './replaced.ts';
+import { countRows } from './rows.ts';
 import { statusLines } from './status-feed.ts';
 import { lacksGoogleSignIn, refused } from './status/cause.ts';
 import { type Enabled, readPassEnd, readStatus } from './status/status.ts';
@@ -99,12 +107,13 @@ type WatchedImport = {
 // directory, with each selection's folder for the locks of its import, and
 // every import loads into the one warehouse, which keeps their rows, files,
 // checkpoints and sync history. Everything there can be rebuilt by syncing
-// again.
-export class Imports {
+// again. A disposal ends what it asks the connectors in the background.
+export class Imports implements Disposable {
   readonly root: string;
   #connectors: readonly Connector[];
   // The names of those loaded since the settings last heard of a load.
   #arrived: readonly string[];
+  readonly #narrowables = new Narrowables();
   readonly #load: () => Promise<readonly Connector[]>;
   readonly #warehouse: Warehouse;
   readonly #parsing: Parsing;
@@ -219,10 +228,79 @@ export class Imports {
       settings.unimported.missed(connector);
   }
 
-  // What a connector can be narrowed to; opening it is also what makes macOS
-  // ask for access. signal stops it.
-  async options(name: string, signal: AbortSignal): Promise<ChoiceOptions[]> {
-    return this.connector(name).listChoices(signal);
+  // What each list of a connector offers; opening the app is also what makes
+  // macOS ask for access. signal stops it.
+  async options(
+    name: string,
+    signal: AbortSignal,
+  ): Promise<readonly ChoiceList[]> {
+    const choices = await this.connector(name).listChoices(signal);
+    const { enabled, disabled } = this.saved();
+    return choiceLists(
+      choices,
+      [...enabled, ...disabled].find(({ connector }) => connector === name),
+    );
+  }
+
+  // How many rows deleteData would delete now: those of every table that an
+  // import of the connector loads into, and of the text read out of its files.
+  // It owns the import while it counts, so an import that still stops ends
+  // first.
+  async countRows(name: string, signal: AbortSignal): Promise<number> {
+    const connector = this.connector(name);
+    using settings = new Settings(this.root);
+    await using _owner = await this.#ownOff(
+      settings,
+      settings.kept(name),
+      signal,
+    );
+    return await this.#countRows(connector, signal);
+  }
+
+  // Deletes all that a connector that is off loaded, with the files it stored
+  // and the text read out of them, and gives how many rows that were. Its
+  // selection stays, and it stays off. Once it counted the rows, the settings
+  // keep that the data must go until it went, so a deletion that fails or is
+  // stopped is finished by the same call again, or by the next sync or the watch.
+  async deleteData(name: string, signal: AbortSignal): Promise<number> {
+    const connector = this.connector(name);
+    using settings = new Settings(this.root);
+    const kept = settings.kept(name);
+    await this.#warehouse.declare();
+    let rows: number;
+    {
+      // Owned before the settings say that the data must go, which a watch hears
+      // and would clear before the rows are counted.
+      await using _owner = await this.#ownOff(settings, kept, signal);
+      rows = await this.#countRows(connector, signal);
+      settings.discard(name);
+      await clearOwned(settings, connector, kept, signal);
+    }
+    await clearReplaced(settings, connector, this.#clock, signal);
+    return rows;
+  }
+
+  // Owns the import of a connector that is off, once the one that still stops
+  // ended. It rejects once the connector is on again.
+  async #ownOff(settings: Settings, kept: Selection, signal: AbortSignal) {
+    using off = settings.off(kept.connector, this.#clock);
+    return await owners(
+      settings,
+      settings.directory(kept),
+      this.#clock,
+    ).campaign({
+      timeout: Number.POSITIVE_INFINITY,
+      signal: AbortSignal.any([off.signal, signal]),
+    });
+  }
+
+  async #countRows(connector: Connector, signal: AbortSignal): Promise<number> {
+    return await countRows(
+      this.#warehouse.url,
+      connector.name,
+      await connector.tables(signal),
+      signal,
+    );
   }
 
   saved(): SavedSelections {
@@ -231,49 +309,31 @@ export class Imports {
   }
 
   // Saves the selections of the connectors it names and turns them on; every
-  // other connector stays as it is. A connector whose selection changed, on
-  // or off, loses its import: what it loaded into the warehouse is cleared
-  // first, so the next sync reads it again from the start, since its
-  // checkpoints do not say which selection they are of; a sync importing it
-  // now stops, and the next setup or sync removes that import's folder. A
-  // clear that fails, as when Google or Instagram cannot be reached to build
-  // the import's copies, fails the setup and saves nothing. signal stops the
-  // discovery of the copies to clear.
+  // other connector stays as it is. An import that a changed selection replaces,
+  // on or off, stops when one runs it, and what it loaded is then cleared, since
+  // its checkpoints do not say which selection they are of. Gives each clear that
+  // failed: its selection is saved, status shows why, and the next sync or the
+  // watch tries it again before the connector loads. signal stops the wait for
+  // an import to stop, and the clears not begun.
   async select(
     selections: readonly Selection[],
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<readonly { readonly connector: string; readonly error: Error }[]> {
     using settings = new Settings(this.root);
-    const facts = (name: string) => this.connector(name);
-    // Checked before the clear, which settings.select cannot undo.
-    const problems = selectionProblems(selections, facts);
-    if (problems.length > 0) throw new Error(problems.join('\n'));
-    await this.#warehouse.declare();
-    const { enabled, disabled } = settings.saved();
-    for (const previous of [...enabled, ...disabled]) {
-      const directory = settings.directory(previous);
-      const next = selections.find(
-        ({ connector }) => connector === previous.connector,
-      );
-      if (next === undefined || settings.directory(next) === directory)
-        continue;
-      await using wiring = await this.connector(previous.connector).connections(
-        directory,
-        previous,
+    settings.select(selections, { facts: (name) => this.connector(name) });
+    const uncleared = [];
+    for (const { connector } of selections) {
+      const failure = await clearBefore(
+        settings,
+        this.connector(connector),
+        this.#clock,
         signal,
+        () => this.#warehouse.declare(),
       );
-      await new Pipeline({
-        connections: wiring.connections,
-        history: new PostgresSyncHistory({ url: this.#warehouse.url }),
-        clock: this.#clock,
-        // A clear runs no pass, so it takes no permit.
-        admission: new SemaphoreSlim(1),
-      }).clear();
+      if (failure !== undefined)
+        uncleared.push({ connector, error: failure.error });
     }
-    settings.select(selections, { facts });
-    await using store = this.#flightStore();
-    const flights = new SingleFlight(store);
-    await removeStale(settings, flights, this.#clock);
+    return uncleared;
   }
 
   // Turns connectors on with the selection each one kept, or with everything
@@ -308,7 +368,7 @@ export class Imports {
       );
   }
 
-  // Where every setup and sync of these imports meets the others: a pass of
+  // Where every sync of these imports meets the others: a pass of
   // an import runs in one of them at a time, and the rest wait for its lines.
   #flightStore(): SocketStore<readonly SyncLine[]> {
     return new SocketStore(this.root, {
@@ -321,7 +381,8 @@ export class Imports {
   }
 
   // One pass of each enabled connector, or only of those named, shown through
-  // the observer, once the imports that a new selection replaced are removed.
+  // the observer, each once what its new selection replaced is cleared. A sync
+  // of all also finishes the deletion of the data of each connector that is off.
   // A sync that finds another sync running an import's pass waits for that
   // pass and shows it instead of running its own; one that finds a sync watch
   // keeping an import current leaves it to the watch. Once signal aborts, as
@@ -359,6 +420,16 @@ export class Imports {
           directory,
           async (lease) => {
             const stopped = AbortSignal.any([lease.signal, signal]);
+            const uncleared = await clearBefore(
+              settings,
+              connector,
+              this.#clock,
+              stopped,
+            );
+            if (uncleared !== undefined) {
+              own(failed(connector, uncleared.error));
+              return lines;
+            }
             await using owner = await owners(
               settings,
               directory,
@@ -450,7 +521,9 @@ export class Imports {
   // wake watches it again, from a first pass. At each change of the settings
   // it reads the enabled connectors, loads the connectors again when one of
   // them is not loaded, and starts a watch for each import it does not watch
-  // yet; with none enabled it waits for one. Once the user signs in to Google,
+  // yet; with none enabled it waits for one. A connector with rows that must go,
+  // on or off, is cleared first, and tried again until it is (keepClearing).
+  // Once the user signs in to Google,
   // it starts again each import that lacked the sign-in. One process owns an import at a
   // time: a watch that finds another owner, a sync running a pass or another
   // watch, waits and owns the import once that one ends or dies. An import's
@@ -471,11 +544,6 @@ export class Imports {
       if (!settings.enabled().some(({ connector }) => connector === name))
         throw new Error(notEnabled(name));
     await this.#parsing.prepare();
-    {
-      await using store = this.#flightStore();
-      const flights = new SingleFlight(store);
-      await removeStale(settings, flights, this.#clock);
-    }
     using _ = interruptible(observer, signal);
     const watched = new Map<string, WatchedImport>();
     // An EscalatedFailure of an import's watch, the exit of the power helper,
@@ -495,6 +563,10 @@ export class Imports {
     // The imports of connectors that are not loaded, while the save of that
     // waits for another process to give the import up.
     const missed = new Set<string>();
+    // The connectors that are being cleared.
+    const clearing = new Set<string>();
+    // Those whose clear only a person can heal, while their rows must go.
+    let unhealed = new Set<string>();
     // The settings or the sign-in to Google changed, or an import can be watched
     // again.
     const changed = new Cond();
@@ -532,12 +604,19 @@ export class Imports {
       settings
         .enabled()
         .filter(({ connector }) => only?.includes(connector) ?? true);
+    const replaced = () =>
+      settings.replaced
+        .connectors()
+        .filter((connector) => only?.includes(connector) ?? true);
     let idle = false;
     observer.start();
     if (this.#background.runsHere) watches.push(this.#lookForWarehouse(ended));
     try {
       for (;;) {
-        await this.#loadMissing(enabled());
+        await this.#loadMissing([
+          ...enabled(),
+          ...replaced().map((connector) => ({ connector })),
+        ]);
         while (setupChanged) {
           setupChanged = false;
           const now = await this.#signedInToGoogle();
@@ -566,6 +645,34 @@ export class Imports {
           this.#background.idle();
         }
         idle = wanted.length === 0;
+        const uncleared = new Set(replaced());
+        unhealed = unhealed.intersection(uncleared);
+        for (const name of uncleared
+          .difference(clearing)
+          .difference(unhealed)) {
+          const connector = this.#loaded(name);
+          if (connector === undefined) continue;
+          clearing.add(name);
+          watches.push(
+            keepClearing(
+              settings,
+              connector,
+              this.#clock,
+              wakes,
+              (error) => {
+                shown(observer, connector)(failed(connector, error));
+                problems.changed();
+              },
+              ended,
+            )
+              .then((end) => {
+                clearing.delete(name);
+                if (end === 'refused') unhealed.add(name);
+                changed.broadcast();
+              })
+              .catch((error: unknown) => broken.abort(error)),
+          );
+        }
         for (const selection of wanted) {
           const directory = settings.directory(selection);
           if (watched.has(directory)) continue;
@@ -587,6 +694,8 @@ export class Imports {
             );
             continue;
           }
+          // Nothing of it may load before it is cleared.
+          if (uncleared.has(connector.name)) continue;
           const again = new AbortController();
           watched.set(directory, { connector: connector.name, again });
           const toObserver = shown(observer, connector);
@@ -603,19 +712,14 @@ export class Imports {
               this.#clock,
               AbortSignal.any([ended, again.signal]),
             ).then(
-              (removed) => {
-                if (removed) {
-                  stopStep(
-                    `${connector.title}'s watch ended: removed`,
-                    this.#clock,
-                  );
-                  watched.delete(directory);
-                  changed.broadcast();
-                } else
-                  stopStep(
-                    `${connector.title}'s watch ended: returned`,
-                    this.#clock,
-                  );
+              (end) => {
+                stopStep(
+                  `${connector.title}'s watch ended: ${end}`,
+                  this.#clock,
+                );
+                if (end !== 'removed') return;
+                watched.delete(directory);
+                changed.broadcast();
               },
               (error: unknown) => {
                 if (error === again.signal.reason) {
@@ -709,10 +813,10 @@ export class Imports {
     await this.#background.stop();
   }
 
-  // Removes the imports that a new selection replaced; then each enabled
-  // connector, or each one named, run side by side and shown through the
-  // observer, which hears when signal aborts. Gives whether every import loaded.
-  // Once signal aborts, it rejects with its reason after every import ended.
+  // Each enabled connector, or each one named, run side by side and shown
+  // through the observer, which hears when signal aborts. Gives whether every
+  // import loaded. Once signal aborts, it rejects with its reason after every
+  // import ended.
   async #each(
     only: readonly string[] | undefined,
     observer: SyncObserver,
@@ -722,14 +826,24 @@ export class Imports {
     using settings = new Settings(this.root);
     this.#tellLoaded(settings);
     const selections = settings.enabled();
-    if (selections.length === 0)
+    // Those that are off, whose data the user deleted.
+    const deleted =
+      only === undefined
+        ? settings.replaced
+            .connectors()
+            .filter((name) =>
+              selections.every(({ connector }) => connector !== name),
+            )
+            .map((name) => this.#loaded(name))
+            .filter((connector) => connector !== undefined)
+        : [];
+    if (selections.length === 0 && deleted.length === 0)
       throw new Error('No connector is enabled; run: setup');
     await this.#warehouse.declare();
     // Syncs and watches read the files they store.
     await this.#parsing.prepare();
     await using store = this.#flightStore();
     const flights = new SingleFlight(store);
-    await removeStale(settings, flights, this.#clock);
     const imports = [];
     // The enabled connectors that are not loaded cannot sync, and the others
     // still do.
@@ -759,8 +873,8 @@ export class Imports {
         failed({ name }, this.#whyUnloaded(settings, selection)),
       );
     }
-    await Promise.all(
-      imports.map(({ connector, selection }) =>
+    await Promise.all([
+      ...imports.map(({ connector, selection }) =>
         each({
           settings,
           flights,
@@ -769,7 +883,21 @@ export class Imports {
           show: show(connector),
         }),
       ),
-    );
+      ...deleted.map(async (connector) => {
+        try {
+          const uncleared = await clearBefore(
+            settings,
+            connector,
+            this.#clock,
+            signal,
+          );
+          if (uncleared !== undefined)
+            show(connector)(failed(connector, uncleared.error));
+        } catch (error) {
+          if (!signal.aborted) throw error;
+        }
+      }),
+    ]);
     signal.throwIfAborted();
     observer.finish();
     return ends.every((status) =>
@@ -790,19 +918,30 @@ export class Imports {
   ): Promise<Status> {
     using settings = new Settings(this.root);
     this.#tellLoaded(settings);
+    // Read before the first wait, so it is all of one moment.
     const saved = settings.saved();
+    const enabled = saved.enabled.map((selection) => ({
+      refusal: this.#refusal(settings, selection),
+      causes: settings.causes.of(selection.connector),
+      phases: settings.progress.of(selection.connector),
+      begun: begun(settings, selection.connector),
+      configured: this.#configured(selection.connector, selection),
+    }));
+    const disabled = [
+      ...saved.disabled.map((selection) => ({
+        name: selection.connector,
+        selection,
+      })),
+      ...this.#neverSetUp(saved).map((name) => ({ name, selection: null })),
+    ].map(({ name, selection }) => ({
+      configured: this.#configured(name, selection),
+      text: this.#loaded(name)?.view(attachmentText),
+    }));
+    await this.#narrowables.discover(this.connectors, signal);
     return await readStatus(
       this.#warehouse.url,
-      saved.enabled.map((selection) => ({
-        configured: this.#described(selection),
-        refusal: this.#refusal(settings, selection),
-        causes: settings.causes.of(selection.connector),
-        phases: settings.progress.of(selection.connector),
-      })),
-      [
-        ...saved.disabled.map((selection) => this.#described(selection)),
-        ...this.#neverSetUp(saved),
-      ],
+      enabled,
+      disabled,
       only,
       signal,
     );
@@ -819,6 +958,16 @@ export class Imports {
   ): AsyncGenerator<StatusLine, never> {
     using settings = new Settings(this.root);
     await using hints = settings.hints(this.#clock);
+    // Nothing that another process holds changed, so only this feed hears it.
+    const corrected = (connector: string) => {
+      hints.emit('hint', { kind: 'settings', connectors: [connector] });
+    };
+    this.#narrowables.on('corrected', corrected);
+    using _ = {
+      [Symbol.dispose]: () => {
+        this.#narrowables.off('corrected', corrected);
+      },
+    };
     return yield* statusLines(
       hints,
       (names) =>
@@ -831,31 +980,29 @@ export class Imports {
     );
   }
 
-  #neverSetUp({ enabled, disabled }: SavedSelections): Configured[] {
+  #neverSetUp({ enabled, disabled }: SavedSelections): readonly string[] {
     const saved = new Set(
       [...enabled, ...disabled].map(({ connector }) => connector),
     );
-    return this.connectors
-      .filter(({ name }) => !saved.has(name))
-      .map(({ name }) => ({
-        ...this.#identity(name),
-        selection: null,
-        scope: null,
-        includeAttachments: null,
-      }));
+    return this.names.filter((name) => !saved.has(name));
   }
 
   // A connector that is not loaded is taken for the user's own: the built-in
-  // ones ship with the host.
-  #identity(
-    name: string,
-  ): Pick<Configured, 'connector' | 'title' | 'group' | 'excludes'> {
+  // ones ship with the host. What it can be narrowed by is read when the status
+  // copies it, after the warehouse answered, so what a discovery told meanwhile
+  // counts.
+  #configured(name: string, saved: Selection | null): Configured {
     const connector = this.#loaded(name);
+    const narrowables = this.#narrowables;
     return {
       connector: name,
       title: this.title(name),
       group: connector?.group ?? 'own',
       excludes: connector?.excludes ?? [],
+      get narrowable() {
+        return narrowables.of(connector);
+      },
+      narrowing: saved && describeNarrowing(saved),
     };
   }
 
@@ -882,23 +1029,8 @@ export class Imports {
     return refused(connector, refusal);
   }
 
-  // A saved selection as status shows it, on or off.
-  #described({
-    connector: name,
-    scope,
-    includeAttachments,
-  }: Selection): Configured {
-    const connector = this.#loaded(name);
-    return {
-      ...this.#identity(name),
-      // A connector that is not loaded cannot describe the saved scope.
-      selection:
-        connector === undefined
-          ? 'its saved selection'
-          : connector.describe(scope),
-      scope,
-      includeAttachments,
-    };
+  [Symbol.dispose](): void {
+    this.#narrowables[Symbol.dispose]();
   }
 }
 
@@ -942,22 +1074,19 @@ function shown(
   };
 }
 
-// Owns the import once no other process does, then watches it in each full
-// wake until the watch ends on its own, and says whether its connector was
-// turned off or given another selection. An import that a new selection
-// replaced is removed while the watch still owns it; the import of a connector
-// that was turned off stays. Once signal aborts, the wait or the watch stops,
-// and it rejects with the signal's reason.
+// Owns the import once no other process does, then watches it in each full wake
+// until the watch ends on its own. removed: its connector was turned off or
+// given another selection. returned: its watch stopped by itself. Once signal
+// aborts, the wait or the watch stops, and it rejects with the signal's reason.
 async function keepCurrent(
   run: ImportRun<PassSummary | Skip>,
   observer: WatchObserver,
   wakes: FullWakes,
   clock: WallClock,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<'removed' | 'returned'> {
   const { settings, connector, selection, show } = run;
-  const directory = settings.directory(selection);
-  const election = owners(settings, directory, clock);
+  const election = owners(settings, settings.directory(selection), clock);
   // Every owner stops once its connector is removed, so a watch that waits
   // always gets the import, and then hears of the removal itself.
   let owner = await election.campaign({ signal });
@@ -990,62 +1119,20 @@ async function keepCurrent(
   } else if (outcome.status === 'removed')
     show({ connector: connector.name, status: 'removed' });
   else observer.stopped(connector);
-  if (settings.staleImports().includes(directory))
-    rmSync(directory, { recursive: true, force: true });
-  return outcome.status === 'removed';
+  return outcome.status === 'removed' ? 'removed' : 'returned';
+}
+
+// From when on the passes of a connector say what its import is, as Postgres
+// reads an instant: never while rows of an earlier one must still go.
+function begun(settings: Settings, connector: string): Enabled['begun'] {
+  const cleared = settings.replaced.begun(connector);
+  if (cleared === undefined) return { at: '-infinity', why: null };
+  return settings.replaced.of(connector).length > 0
+    ? { at: 'infinity', why: cleared.why }
+    : cleared;
 }
 
 // Why a connector named to a sync or a watch does not run, and what to do.
 function notEnabled(name: string): string {
   return `${name} is not enabled; run: enable ${name}`;
-}
-
-// Who owns an import: the process holding its claim, a sync for one pass or a
-// sync watch until it stops. The claim sits at the store's root, beside the
-// settings, so the removal of an import's folder never deletes a claim a
-// waiting watch holds open.
-function owners(
-  settings: Settings,
-  directory: string,
-  clock: WallClock,
-): SqliteElection {
-  const name = relative(settings.root, directory).replaceAll(sep, '.');
-  return new SqliteElection({
-    directory: settings.root,
-    claimFile: `${name}.owner.lock`,
-    epochFile: `${name}.owner.epoch`,
-    clock,
-  });
-}
-
-// Removes each import that a new selection replaced, unless a sync runs its
-// pass now or a sync watch still owns it: joining that pass's flight gives up
-// the wait at once, a watch hears of the removal, and the next setup or sync
-// removes it. While a removal runs, a sync of the import waits.
-async function removeStale(
-  settings: Settings,
-  flights: SingleFlight<readonly SyncLine[]>,
-  clock: WallClock,
-): Promise<void> {
-  for (const directory of settings.staleImports()) {
-    const joined = new AbortController();
-    await flights
-      .run(
-        directory,
-        async () => {
-          await using owner = await owners(
-            settings,
-            directory,
-            clock,
-          ).campaign();
-          if (owner !== undefined)
-            rmSync(directory, { recursive: true, force: true });
-          return [];
-        },
-        { onJoin: () => joined.abort(), signal: joined.signal },
-      )
-      .catch((error: unknown) => {
-        if (!joined.signal.aborted) throw error;
-      });
-  }
 }

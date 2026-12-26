@@ -11,13 +11,15 @@ const conversation: Choice['label'] = (row, rows) => {
     .get('workspaces')
     ?.find(({ id }) => id === row.workspaceId);
   const label = conversationLabel(row);
-  return workspace === undefined ? label : `${name(workspace)} / ${label}`;
+  return workspace === undefined
+    ? label
+    : `${name(workspace) ?? byId(workspace)} / ${label}`;
 };
 
 function conversationLabel(row: Parameters<typeof name>[0]): string {
   if (row.kind === 'im') return `direct message ${String(row.imUserId)}`;
-  if (row.kind === 'mpim') return name(row);
-  return `#${name(row)}`;
+  const label = name(row) ?? byId(row);
+  return row.kind === 'mpim' ? label : `#${label}`;
 }
 
 export default class SlackConnector extends Connector {

@@ -13,7 +13,7 @@ import { OpenFolders } from './open-folders.ts';
 
 const fixtures = fileURLToPath(new URL('./fixtures/', import.meta.url));
 
-test('every connector folder loads as its connector for the host, and one that cannot load is reported by its title while the rest still load', async () => {
+test('every connector folder loads as its connector for the host, and one that cannot load is reported by its title while the rest still load', async (t) => {
   const { connectors, broken } = await new Connectors(
     builtInConnectors,
     new OpenFolders([
@@ -59,6 +59,25 @@ test('every connector folder loads as its connector for the host, and one that c
     'wallet',
     'whatsapp',
   ]);
+  // Every status waits for a shipped connector to say this.
+  const storingFiles = await Promise.all(
+    connectors.map(async (connector) =>
+      (await connector.storesFiles(t.signal)) ? [connector.name] : [],
+    ),
+  );
+  assert.deepEqual(storingFiles.flat().sort(), [
+    'books',
+    'calendar',
+    'contacts',
+    'instagram',
+    'mail',
+    'messages',
+    'notes',
+    'safari',
+    'slack',
+    'wallet',
+    'whatsapp',
+  ]);
   const titles = Object.fromEntries(
     connectors.map(({ name, title }) => [name, title]),
   );
@@ -81,6 +100,11 @@ test('every connector folder loads as its connector for the host, and one that c
         error: `${fixtures}not-a-connector/not-a-connector-connector.ts does not export a Connector class by default.`,
       },
       { title: 'Notes again', error: 'Another connector is named notes.' },
+      {
+        title: 'Notes inline',
+        error:
+          'Notes inline and Notes both give the view marts.notes_inline_attachments, which only one connector can fill; give Notes inline another name',
+      },
     ],
   );
 });

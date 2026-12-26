@@ -17,9 +17,9 @@ import {
 
 import type { ImportScope } from '@eltjs/source-apple-macos/import-scope';
 import type { ChoiceOptions, Connector } from '@workspace/connector/connector';
+import { type DayBound, since, until } from '@workspace/connector/day-bound';
 import { type Selection, selectionProblems } from '@workspace/settings';
 
-import { type DayBound, since, until } from '../day-bound.ts';
 import { Command, type Output } from './command.ts';
 
 type Narrowed = {
@@ -135,17 +135,34 @@ export class SetupCommand extends Command {
         includeAttachments,
       }),
     );
-    await this.imports.select(selections, this.signal);
-    // A sync reports itself.
+    const uncleared = await this.#select(selections);
+    // A sync clears again what this could not, and reports itself.
     if (sync) {
       await this.sync(undefined, interactive);
       return undefined;
     }
     return {
-      data: { connectors: selections },
+      data: { connectors: selections, uncleared },
       text: () =>
-        `Saved ${this.#flagged.map(({ connector, scope }) => connector.titled(scope)).join(', ')}.`,
+        [
+          `Saved ${this.#flagged.map(({ connector, scope }) => connector.titled(scope)).join(', ')}.`,
+          ...uncleared.map(({ error }) => error),
+        ].join('\n'),
     };
+  }
+
+  // Saves the selections, and gives each connector whose earlier rows are still
+  // in the warehouse, with why. Those leave exit status 1, since nothing of the
+  // new selection loads until a later run clears them.
+  async #select(
+    selections: readonly Selection[],
+  ): Promise<readonly { connector: string; error: string }[]> {
+    const uncleared = await this.imports.select(selections, this.signal);
+    if (uncleared.length > 0) process.exitCode = 1;
+    return uncleared.map(({ connector, error }) => ({
+      connector,
+      error: error.message,
+    }));
   }
 
   // Which connectors, then which of them to narrow and how. Each chosen
@@ -207,7 +224,7 @@ export class SetupCommand extends Command {
       narrowable.length === 0
         ? []
         : await multiselect<Connector>({
-            message: 'Narrow any connector? (leave empty to import everything)',
+            message: 'Narrow any connector? (leave empty to narrow none)',
             signal: this.signal,
             options: narrowable.map((connector) => ({
               value: connector,
@@ -247,12 +264,14 @@ export class SetupCommand extends Command {
       }
       selections.push({ connector: connector.name, scope, includeAttachments });
     }
-    await this.imports.select(selections, this.signal);
+    const uncleared = await this.#select(selections);
     this.imports.disable(
       ticked
         .filter((connector) => !chosen.includes(connector))
         .map(({ name }) => name),
     );
+
+    for (const { error } of uncleared) log.warn(error);
 
     const sync = await confirm({
       message: 'Sync now?',
@@ -274,7 +293,7 @@ export class SetupCommand extends Command {
     for (const choice of choices) {
       if (choice.options.length === 0) continue;
       const ids = await multiselect<string>({
-        message: `${title}: ${choice.title} (leave empty for all)`,
+        message: `${title}: ${choice.title} (leave empty for ${choice.none === 'nothing' ? 'none' : 'all'})`,
         signal: this.signal,
         options: choice.options.map(({ id, label }) => ({ value: id, label })),
         initialValues: (previous[choice.scope] ?? []).filter((id) =>

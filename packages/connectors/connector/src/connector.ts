@@ -2,7 +2,7 @@ import { channel } from 'node:diagnostics_channel';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { SemaphoreSlim } from '@zukhruf/async';
+import { type SemaphoreSlim, timeout, untilAborted } from '@zukhruf/async';
 import {
   CheckpointStore,
   ConsumerGroup,
@@ -18,9 +18,12 @@ import {
   CopyConfiguration,
   type CopyOutcome,
   type DerivedDataset,
+  DerivedDatasetError,
+  DerivedDatasetsError,
   type DocumentParser,
   DocumentText,
   EscalatedFailure,
+  type FailureType,
   Pipeline,
   type PipelineClock,
   PipelineError,
@@ -30,7 +33,9 @@ import {
   type Stream,
   StreamChangeError,
   StreamStatus,
+  TargetOwnedError,
   WatchError,
+  errorMessage,
 } from '@eltjs/elt';
 import {
   ComputedDataset,
@@ -52,6 +57,7 @@ import {
 } from '@workspace/settings';
 
 import { type Choice, type Row, type Rows, isRow } from './choice.ts';
+import { since, until } from './day-bound.ts';
 
 export type { Selection } from '@workspace/settings';
 
@@ -143,6 +149,11 @@ export type Preset = {
   readonly file: string;
 };
 
+// none: what an import that chooses none of the list loads.
+type ChoiceTitle = Pick<Choice, 'scope' | 'title'> & {
+  readonly none: 'everything' | 'nothing';
+};
+
 export type ChoiceOptions = Choice & {
   readonly options: readonly { readonly id: string; readonly label: string }[];
 };
@@ -165,6 +176,14 @@ function isClearable(error: unknown): error is ClearableError {
     (error instanceof StoredRowsRefusedError && error.refusal === 'type')
   );
 }
+
+// How long the views of two connectors whose names could give one view are
+// waited for while a host loads them: no source of a shipped connector reads
+// anything to name its streams.
+const viewsLimitMs = 5000;
+
+// The dataset of every connector that stores files, as view() takes it.
+export const attachmentText = 'attachmentText';
 
 // What an import publishes when it clears a copy, on a node:diagnostics_channel
 // channel, as elt publishes its passes on passChannels: a subscriber tells
@@ -194,6 +213,16 @@ export type ImportOutcome =
   | { readonly status: 'removed' }
   // No connection could be built; the settings keep why, for status.
   | { readonly status: 'unconnected'; readonly error: unknown };
+
+// What a pipeline of an import runs. The caller disposes it once the pipeline
+// ends, which closes the connection of the file storage (elt ADR 0040).
+type Wiring = {
+  readonly connections: readonly [
+    Connection<PostgresTable>,
+    ...Connection<PostgresTable>[],
+  ];
+  readonly derived: readonly DerivedDataset<PostgresTable>[];
+} & AsyncDisposable;
 
 // The connector for one Mac app. A subclass declares the app's facts and its
 // sources; this class lists what it can be narrowed by, builds its load and
@@ -262,7 +291,8 @@ export abstract class Connector {
 
   // The elt sources that read the app, such as the Chromium source every
   // Chromium browser shares and one that reads what only Dia keeps. An import
-  // loads all of them into the warehouse, one connection for each.
+  // loads all of them into the warehouse, one connection for each. They declare
+  // every stream that importSources gives, since a clear knows only these.
   protected abstract sources(
     scope: ImportScope,
   ): readonly [Source, ...Source[]];
@@ -286,6 +316,32 @@ export abstract class Connector {
     return this.choices.some(({ scope }) => scope === kind);
   }
 
+  // The lists that an import can be narrowed by, with no read of the app.
+  get lists(): readonly ChoiceTitle[] {
+    return this.choices.map(({ scope, title, none }) => ({
+      scope,
+      title,
+      none: none ?? 'everything',
+    }));
+  }
+
+  // Whether an import copies files, and so has attachments to leave out. signal
+  // stops the discovery of the sources' streams, which tells it.
+  async storesFiles(signal: AbortSignal): Promise<boolean> {
+    const catalogs = await Promise.all(
+      this.sources(this.defaultScope()).map((source) =>
+        discovered(source, signal),
+      ),
+    );
+    return catalogs.some(({ streams }) =>
+      streams.some((stream) => this.#transfersFiles(stream)),
+    );
+  }
+
+  #transfersFiles({ name, supportsFileTransfer }: Stream): boolean {
+    return supportsFileTransfer === true && !this.storeCopies.includes(name);
+  }
+
   async signedInToGoogle(): Promise<boolean> {
     return (await this.host.google?.signedIn()) ?? false;
   }
@@ -302,11 +358,10 @@ export abstract class Connector {
       }),
       ...(scope.startAt === undefined
         ? []
-        : [`from ${localDay(Date.parse(scope.startAt))}`]),
-      // endAt is exclusive: the last day covered is the one before it.
+        : [`from ${since.show(scope.startAt)}`]),
       ...(scope.endAt === undefined
         ? []
-        : [`until ${localDay(Date.parse(scope.endAt) - 1)}`]),
+        : [`until ${until.show(scope.endAt)}`]),
     ];
     return parts.length === 0 ? 'everything' : parts.join(', ');
   }
@@ -339,7 +394,7 @@ export abstract class Connector {
     const declared = await Promise.all(
       this.sources(this.defaultScope()).map(async (source) => ({
         source,
-        catalog: await source.discover({ signal }),
+        catalog: await discovered(source, signal),
       })),
     );
     const streams =
@@ -438,7 +493,7 @@ export abstract class Connector {
       ...choice,
       options: (rows.get(choice.stream) ?? []).map((row) => ({
         id: choice.id(row),
-        label: choice.label(row, rows),
+        label: choice.label(row, rows) ?? choice.id(row),
       })),
     }));
   }
@@ -596,51 +651,157 @@ export abstract class Connector {
   // stream are two writers of its table, which the destination refuses rather
   // than mixing their rows. Its derived datasets are its own and, when it
   // stores files, attachment_text, the text of each file any of its sources
-  // stored. The caller disposes the result once its pipeline ends, which
-  // closes the connection of the file storage (elt ADR 0040). signal stops
-  // the discovery of each source's streams, which shape the copies.
+  // stored. signal stops the discovery of each source's streams, which shape
+  // the copies.
   async connections(
     directory: string,
     selection: Selection,
     signal: AbortSignal,
-  ): Promise<
-    {
-      connections: readonly [
-        Connection<PostgresTable>,
-        ...Connection<PostgresTable>[],
-      ];
-      derived: readonly DerivedDataset<PostgresTable>[];
-    } & AsyncDisposable
-  > {
+  ): Promise<Wiring> {
     const { scope, includeAttachments } = selection;
     const sources = await this.importSources(selection, directory);
     const narrowed = Object.keys(scope).length > 0;
-    const withFiles = (stream: Stream) =>
-      includeAttachments &&
-      stream.supportsFileTransfer === true &&
-      !this.storeCopies.includes(stream.name);
     // The folder of the files a source keeps of its own, such as an HTTP
     // cache.
     mkdirSync(directory, { recursive: true, mode: 0o700 });
+    return this.#wired(
+      sources,
+      {
+        copied: ({ name }) => !(narrowed && this.unscoped.includes(name)),
+        withFiles: (stream) =>
+          includeAttachments && this.#transfersFiles(stream),
+      },
+      signal,
+    );
+  }
+
+  // Empties every table that an import of this connector loads into, with the
+  // files it stored and the text read out of them, and forgets how far it got,
+  // whatever its selection left out: an import before it can have loaded that,
+  // so it reads no selection, and one that a source refuses is cleared too.
+  // It reads nothing of the app, so it needs no access and no sign-in. Until it
+  // resolves, some of it can remain, and the same clear again removes the rest.
+  // A table that another connector writes holds no row of this one, so it stays
+  // as it is. The caller owns the import. signal stops the discovery of the
+  // streams.
+  async clear(signal: AbortSignal): Promise<void> {
+    // elt keeps the checkpoint of a copy that stores files apart from that of
+    // one that does not, and only the first knows the files.
+    for (const files of (await this.storesFiles(signal))
+      ? [true, false]
+      : [false]) {
+      await using wiring = await this.#everyCopy(files, signal);
+      const { connections, derived } = wiring;
+      await clearOwn(
+        new Pipeline({
+          connections,
+          derived,
+          history: new PostgresSyncHistory({ url: this.host.warehouse }),
+          clock: this.host.clock,
+          // A clear runs no pass, so it takes no permit.
+          admission: this.host.admission,
+        }),
+      );
+    }
+  }
+
+  // Whether what clear rejected with can pass by itself, in elt's words: only a
+  // person heals a config failure. elt wraps the failure of a derived dataset.
+  clearFailureType(error: unknown): FailureType {
+    return error instanceof DerivedDatasetError ||
+      error instanceof DerivedDatasetsError
+      ? this.clearFailureType(error.cause)
+      : new PostgresSyncHistory({ url: this.host.warehouse }).failureType(
+          error,
+        );
+  }
+
+  // The names of the reader views over the tables that clear empties, whether
+  // the warehouse has them or not.
+  async tables(signal: AbortSignal): Promise<readonly string[]> {
+    await using wiring = await this.#everyCopy(true, signal);
+    return [
+      ...wiring.connections.flatMap(({ steps }) =>
+        steps.map(({ to }) => to.name),
+      ),
+      ...wiring.derived
+        .filter((dataset) => dataset instanceof ComputedDataset)
+        .map(({ name }) => name),
+    ];
+  }
+
+  // Throws when a view of this connector is also one of those: a view has one
+  // writer, so the rows of the other would never load. Only connectors whose
+  // names begin alike, as notes and notes-x do, can share a view, and only those
+  // are asked for their streams.
+  async refuseSharedViews(others: readonly Connector[]): Promise<void> {
+    const near = others.filter(
+      (other) =>
+        other.view('').startsWith(this.view('')) ||
+        this.view('').startsWith(other.view('')),
+    );
+    if (near.length === 0) return;
+    using limit = timeout(viewsLimitMs, { clock: this.host.clock, ref: true });
+    for (const other of near) {
+      let views;
+      try {
+        views = await Promise.all(
+          [this, other].map((connector) => connector.tables(limit.signal)),
+        );
+      } catch (error) {
+        throw new Error(
+          `The views of ${this.title} could not be compared with those of ${other.title}, whose name begins alike: ${limit.signal.aborted ? `one of them did not name its streams within ${viewsLimitMs / 1000} seconds` : errorMessage(error)}`,
+          { cause: error },
+        );
+      }
+      const [own = [], taken = []] = views;
+      const shared = own.find((view) => taken.includes(view));
+      if (shared !== undefined)
+        throw new Error(
+          `${this.title} and ${other.title} both give the view marts.${shared}, which only one connector can fill; give ${this.title} another name`,
+        );
+    }
+  }
+
+  #everyCopy(files: boolean, signal: AbortSignal) {
+    return this.#wired(
+      this.sources(this.defaultScope()),
+      {
+        copied: () => true,
+        withFiles: (stream) => files && this.#transfersFiles(stream),
+      },
+      signal,
+    );
+  }
+
+  async #wired(
+    sources: readonly [Source, ...Source[]],
+    {
+      copied,
+      withFiles,
+    }: {
+      readonly copied: (stream: Stream) => boolean;
+      readonly withFiles: (stream: Stream) => boolean;
+    },
+    signal: AbortSignal,
+  ): Promise<Wiring> {
     const destination = new PostgresDestination({ url: this.host.warehouse });
     const files = destination.files();
     const load = async (source: Source) => {
       const connectionName = `${this.name}:${source.identity}`;
-      const { streams } = await source.discover({ signal });
-      const copies = streams
-        .filter(({ name }) => !(narrowed && this.unscoped.includes(name)))
-        .map((stream) => ({
-          stream,
-          target: destination.table(
-            this.view(stream.name),
-            withFiles(stream)
-              ? (columns) => [
-                  ...PostgresColumns.fromSchema(stream.jsonSchema),
-                  columns.text('attachmentRef').from(stream.file.store(files)),
-                ]
-              : undefined,
-          ),
-        }));
+      const { streams } = await discovered(source, signal);
+      const copies = streams.filter(copied).map((stream) => ({
+        stream,
+        target: destination.table(
+          this.view(stream.name),
+          withFiles(stream)
+            ? (columns) => [
+                ...PostgresColumns.fromSchema(stream.jsonSchema),
+                columns.text('attachmentRef').from(stream.file.store(files)),
+              ]
+            : undefined,
+        ),
+      }));
       const connection = new Connection({
         name: connectionName,
         source,
@@ -679,7 +840,7 @@ export abstract class Connector {
           : [
               new ComputedDataset({
                 into: destination,
-                name: this.view('attachmentText'),
+                name: this.view(attachmentText),
                 description:
                   'One row per file this import stored, with the text its parser extracted, read after each sync. A stored file not read yet has no row, so search results are complete only once the text caught up with the sync. Primary key ref.',
                 from: stored,
@@ -693,6 +854,28 @@ export abstract class Connector {
       ],
       [Symbol.asyncDispose]: () => files[Symbol.asyncDispose](),
     };
+  }
+}
+
+// The streams of a source, or the reason of signal once it aborts, also of a
+// source that does not hear it.
+function discovered(source: Source, signal: AbortSignal): Promise<Catalog> {
+  return untilAborted(source.discover({ signal }), signal);
+}
+
+// Clears every copy whose target no other copy writes. elt's error does not say
+// which target it refused, so only then is each copy cleared on its own.
+async function clearOwn(pipeline: Pipeline<PostgresTable>): Promise<void> {
+  try {
+    await pipeline.clear();
+  } catch (error) {
+    if (!(error instanceof TargetOwnedError)) throw error;
+    for (const copy of pipeline.connections.flatMap(({ steps }) => steps))
+      try {
+        await pipeline.clear([copy]);
+      } catch (refused) {
+        if (!(refused instanceof TargetOwnedError)) throw refused;
+      }
   }
 }
 
@@ -713,12 +896,4 @@ async function clearRefused(
     await pipeline.clear([copy]);
     clearedChannel.publish(new CopyCleared(copy, refused));
   }
-}
-
-// The calendar day an instant falls on, on the clock of the Mac the host
-// runs on, which is the clock a person picks the days of a selection by.
-function localDay(epochMilliseconds: number): string {
-  const instant = new Date(epochMilliseconds);
-  const pad = (part: number) => String(part).padStart(2, '0');
-  return `${instant.getFullYear()}-${pad(instant.getMonth() + 1)}-${pad(instant.getDate())}`;
 }

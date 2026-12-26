@@ -23,6 +23,7 @@ import { Settings, openSettingsDatabase } from '@workspace/settings';
 import { AppInstallation } from './app-installation.ts';
 import { CheckoutInstallation } from './checkout-installation.ts';
 import { ApproveCommand } from './commands/approve.ts';
+import { DeleteCommand } from './commands/delete.ts';
 import { DisableCommand } from './commands/disable.ts';
 import { EnableCommand } from './commands/enable.ts';
 import { GoogleSignInCommand } from './commands/google-sign-in.ts';
@@ -169,7 +170,7 @@ try {
     return connectors;
   }
 
-  const imports = new Imports(
+  using imports = new Imports(
     await loadConnectors(),
     loadConnectors,
     directory,
@@ -185,6 +186,7 @@ try {
     new EnableCommand(imports, shutdown.signal),
     new DisableCommand(imports, shutdown.signal),
     new OptionsCommand(imports, shutdown.signal),
+    new DeleteCommand(imports, shutdown.signal),
     new SyncCommand(imports, shutdown.signal),
     new StatusCommand(imports, shutdown.signal, [
       new PermissionsFact(imports),

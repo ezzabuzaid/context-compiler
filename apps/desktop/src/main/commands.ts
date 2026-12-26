@@ -2,6 +2,7 @@ import { WaitGroup, type WaitOptions, untilAborted } from '@zukhruf/async';
 import { Command, ExitError } from '@zukhruf/process';
 import { dialog, shell } from 'electron';
 import log from 'electron-log/node';
+import { z } from 'zod';
 
 import type { LastingProblem, NotifyLimit } from '../contract/alerts.ts';
 import type { Currency, Permission } from '../contract/connectors.ts';
@@ -25,6 +26,31 @@ const sites: Readonly<Record<Site, string>> = {
   'google-cloud': 'https://console.cloud.google.com/apis/credentials',
   instagram: 'https://www.instagram.com/',
 };
+
+// setup saves the selection and then clears what the one before it loaded. It
+// ends with 1 also when only the clear failed, and then its answer still names
+// what it saved. That is no refusal: the status says what is wrong, and the next
+// sync clears it.
+const saved = z.union([
+  nothing,
+  z
+    .object({
+      exitCode: z.literal(1),
+      stdout: z
+        .string()
+        .transform((stdout, context): unknown => {
+          try {
+            return JSON.parse(stdout);
+          } catch (error) {
+            if (!(error instanceof SyntaxError)) throw error;
+            context.addIssue({ code: 'custom', message: error.message });
+            return z.NEVER;
+          }
+        })
+        .pipe(z.object({ connectors: z.array(z.unknown()) })),
+    })
+    .transform(() => null),
+]);
 
 // What the user can do from the page, the tray or a notification. A command
 // outlives the window that asked for it: only quit ends it. What it changed
@@ -86,7 +112,7 @@ export class Commands implements Omit<Desktop, 'onFeed' | 'onOpen'> {
     return this.#answer(async () => {
       await this.#cli.run(
         ['setup', '--connector', connector, ...narrowingFlags(narrowing)],
-        nothing,
+        saved,
         this.#quit,
       );
       // Not awaited, so a sync that fails never says that nothing was saved.

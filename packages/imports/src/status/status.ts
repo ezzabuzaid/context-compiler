@@ -5,8 +5,9 @@ import postgres from 'postgres';
 
 import type { SyncStatus } from '@eltjs/elt';
 import { PostgresSyncHistory } from '@eltjs/elt-postgresql';
-import type { PassPhases } from '@workspace/settings';
+import type { ClearReason, PassPhases } from '@workspace/settings';
 
+import { inWords } from '../in-words.ts';
 import type {
   Configured,
   ConnectorStatus,
@@ -14,7 +15,6 @@ import type {
   SettledState,
   Status,
 } from '../lines/connectors.ts';
-import { describe } from '../stop-timeline.ts';
 import {
   type Failure,
   type Refusal,
@@ -46,9 +46,25 @@ export type Enabled = {
   readonly causes: SavedCauses;
   // The phases of its newest pass that said them; undefined: none did.
   readonly phases: PassPhases | undefined;
+  // From when on its passes say what its import is: a clear took what those
+  // before it loaded. '-infinity', with no reason: nothing was cleared;
+  // 'infinity': a clear waits.
+  readonly begun: { readonly at: string; readonly why: ClearReason | null };
 };
 
-const unrecorded: Passes = { running: [], ended: null, lastSuccessAt: null };
+// A connector that is off. text: the view over the text of its files; undefined:
+// the connector is not loaded.
+type Disabled = {
+  readonly configured: Configured;
+  readonly text: string | undefined;
+};
+
+const unrecorded: Passes = {
+  running: [],
+  ended: null,
+  lastSuccessAt: null,
+  loadedBefore: false,
+};
 
 // The status of every connector, or of those that only names: what the
 // settings know of it and what the sync history views of the warehouse at url
@@ -58,24 +74,19 @@ const unrecorded: Passes = { running: [], ended: null, lastSuccessAt: null };
 export async function readStatus(
   url: string,
   enabled: readonly Enabled[],
-  disabled: readonly Configured[],
+  disabled: readonly Disabled[],
   only: readonly string[] | undefined,
   signal: AbortSignal,
 ): Promise<Status> {
   await using sql = client(url, signal);
-  const wanted = ({ connector }: Configured) =>
-    only?.includes(connector) ?? true;
+  const wanted = ({ configured }: Enabled | Disabled) =>
+    only?.includes(configured.connector) ?? true;
   try {
     return {
       warehouse: 'reachable',
       connectors: await sql.begin(
         'ISOLATION LEVEL REPEATABLE READ READ ONLY',
-        (tx) =>
-          recorded(
-            tx,
-            enabled.filter(({ configured }) => wanted(configured)),
-            disabled.filter(wanted),
-          ),
+        (tx) => recorded(tx, enabled.filter(wanted), disabled.filter(wanted)),
       ),
     };
   } catch (error) {
@@ -85,13 +96,13 @@ export async function readStatus(
       throw error;
     return {
       warehouse: 'unreachable',
-      error: unreachableReason(error),
+      error: inWords(error),
       connectors: [
         ...enabled.map(({ configured }) => ({
           ...configured,
           kind: 'on' as const,
         })),
-        ...disabled.map((configured) => ({
+        ...disabled.map(({ configured }) => ({
           ...configured,
           kind: 'off' as const,
         })),
@@ -132,7 +143,7 @@ export async function readPassEnd(
 // A client of one connection, which signal closes.
 //
 // recordedStart in progress.ts has a copy: change both.
-function client(url: string, signal: AbortSignal): postgres.Sql {
+export function client(url: string, signal: AbortSignal): postgres.Sql {
   return postgres(url, {
     max: 1,
     query_timeout: statementLimit,
@@ -153,26 +164,24 @@ function client(url: string, signal: AbortSignal): postgres.Sql {
   });
 }
 
-// Why the warehouse cannot be reached. Node gives a host name whose every
-// address refused an AggregateError with no message of its own.
-function unreachableReason(error: unknown): string {
-  return error instanceof AggregateError
-    ? error.errors.map(describe).join('; ')
-    : describe(error);
-}
-
 async function recorded(
   tx: postgres.TransactionSql,
   enabled: readonly Enabled[],
-  disabled: readonly Configured[],
+  disabled: readonly Disabled[],
 ): Promise<readonly ConnectorStatus[]> {
-  const on = enabled.map(({ configured }) => configured.connector);
-  const off = disabled.map(({ connector }) => connector);
+  const begunAt = new Map(
+    enabled.map(({ configured, begun: { at } }) => [configured.connector, at]),
+  );
   const [passes, streams, currencies, holding] = await Promise.all([
-    readPasses(tx, on),
-    readStreams(tx, on),
-    readCurrencies(tx, on),
-    readHolding(tx, off),
+    readPasses(tx, begunAt),
+    readStreams(tx, begunAt),
+    readCurrencies(tx, [...begunAt.keys()]),
+    readHolding(
+      tx,
+      new Map(
+        disabled.map(({ configured, text }) => [configured.connector, text]),
+      ),
+    ),
   ]);
   const streamFailures = await readStreamFailures(
     tx,
@@ -180,16 +189,22 @@ async function recorded(
     new Map(
       enabled.map(({ configured, causes }) => [configured.connector, causes]),
     ),
+    begunAt,
   );
-  const read = enabled.map(({ configured, refusal, causes, phases }) => {
+  const read = enabled.map(({ configured, refusal, causes, phases, begun }) => {
     const name = configured.connector;
-    const { running, ended, lastSuccessAt } = passes.get(name) ?? unrecorded;
+    const { running, ended, lastSuccessAt, loadedBefore } =
+      passes.get(name) ?? unrecorded;
     const currency = currencies.get(name);
     return {
       configured,
       refusal,
       progress: readProgress(running, phases),
       ended,
+      waitsFor:
+        loadedBefore && begun.why === 'new-selection'
+          ? ('new-selection' as const)
+          : ('first-sync' as const),
       loaded:
         lastSuccessAt === null || currency === undefined
           ? null
@@ -204,20 +219,24 @@ async function recorded(
       }),
     };
   });
-  const failingSince = await readFailingSince(
-    tx,
+  const failing = new Set(
     read
       .filter(
         ({ refusal, failure }) => refusal === undefined && failure !== null,
       )
       .map(({ configured }) => configured.connector),
   );
+  const failingSince = await readFailingSince(
+    tx,
+    new Map(begunAt.entries().filter(([name]) => failing.has(name))),
+  );
   return [
-    ...read.map(({ configured, refusal, progress, ended, loaded, failure }) => {
+    ...read.map((connector) => {
+      const { configured, refusal, progress, loaded, failure } = connector;
       const before =
         failure === null
-          ? settled(ended, loaded)
-          : failing(
+          ? settled(connector)
+          : failed(
               failure,
               loaded,
               refusal?.since ?? failingSince.get(configured.connector),
@@ -231,7 +250,7 @@ async function recorded(
             : { kind: 'syncing' as const, before, progress },
       };
     }),
-    ...disabled.map((configured) => ({
+    ...disabled.map(({ configured }) => ({
       ...configured,
       kind: 'off' as const,
       kept: {
@@ -246,13 +265,20 @@ async function recorded(
 // The state of a connector with no failure. One of its connections can have
 // loaded while the passes of another were all stopped: it waits for its first
 // complete load.
-function settled(ended: Passes['ended'], loaded: Loaded | null): SettledState {
+function settled({
+  ended,
+  loaded,
+  waitsFor,
+}: Pick<Passes, 'ended'> & {
+  readonly loaded: Loaded | null;
+  readonly waitsFor: 'first-sync' | 'new-selection';
+}): SettledState {
   return ended === null || loaded === null
-    ? { kind: 'waiting' }
+    ? { kind: 'waiting', for: waitsFor }
     : { kind: 'synced', loaded };
 }
 
-function failing(
+function failed(
   failure: Failure,
   loaded: Loaded | null,
   failingSince: string | undefined,

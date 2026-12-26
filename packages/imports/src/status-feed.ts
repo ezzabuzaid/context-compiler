@@ -259,23 +259,13 @@ function known({ connectors }: Held): ReadonlyMap<string, KnownConnector> {
   return byName(
     Array.from(
       connectors.values(),
-      ({
+      ({ connector, title, group, excludes, narrowable, narrowing, kind }) => ({
         connector,
         title,
         group,
         excludes,
-        selection,
-        scope,
-        includeAttachments,
-        kind,
-      }) => ({
-        connector,
-        title,
-        group,
-        excludes,
-        selection,
-        scope,
-        includeAttachments,
+        narrowable,
+        narrowing,
         kind,
       }),
     ),

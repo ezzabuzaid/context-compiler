@@ -268,3 +268,82 @@ test('an import of the categories chosen in setup loads their listings and the c
   // The HTTP cache is the import's own, so it goes with the import.
   assert.ok(existsSync(join(settings.directory(selection), 'web-http.sqlite')));
 });
+
+test('an import of a category that is no URL cannot load, and is cleared all the same, so a right category loads', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('opensooq-');
+  await using database = await warehouses.database({ signal: t.signal });
+  const opensooq = connector(database.connectionString);
+  const root = join(scratch.path, 'Imports');
+  {
+    using database = openSettingsDatabase(root);
+    Settings.declaration.apply(database, { rows: 'keep' });
+  }
+  using settings = new Settings(root);
+  const of = (category: string) => ({
+    connector: opensooq.name,
+    scope: { collectionIds: [category] },
+    includeAttachments: true,
+  });
+  const select = (category: string) =>
+    settings.select([of(category)], { facts: () => opensooq });
+  const right = 'https://jo.opensooq.com/en/cars/motorcycles';
+  await using _wire = openSooq();
+  select('autos');
+  const refused = await opensooq.import(settings, of('autos'), t.signal);
+  select(right);
+
+  await opensooq.clear(t.signal);
+  settings.replaced.cleared(of('autos'));
+  await opensooq.import(settings, of(right), t.signal);
+
+  assert.strictEqual(refused.status, 'unconnected');
+  assert.match(String(refused.error), /autos is not an http or https URL/);
+  assert.deepEqual(
+    await query(
+      database.connectionString,
+      'SELECT count(*)::int AS count FROM marts.opensooq_opensooq_listings',
+    ),
+    [{ count: 1 }],
+  );
+});
+
+test('a clear of an import of chosen categories removes the listings too, with no request to the site', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('opensooq-');
+  await using database = await warehouses.database({ signal: t.signal });
+  const opensooq = connector(database.connectionString);
+  const root = join(scratch.path, 'Imports');
+  {
+    using database = openSettingsDatabase(root);
+    Settings.declaration.apply(database, { rows: 'keep' });
+  }
+  using settings = new Settings(root);
+  const selection = {
+    connector: opensooq.name,
+    scope: { collectionIds: ['https://jo.opensooq.com/en/cars/motorcycles'] },
+    includeAttachments: true,
+  };
+  settings.select([selection], { facts: () => opensooq });
+  const rows = () =>
+    query(
+      database.connectionString,
+      `SELECT (SELECT count(*)::int FROM marts.opensooq_opensooq_listings) AS listings,
+         (SELECT count(*)::int FROM marts.opensooq_opensooq_categories) AS categories`,
+    );
+  {
+    await using _wire = openSooq();
+    await opensooq.import(settings, selection, t.signal);
+  }
+  const loaded = await rows();
+
+  await using wire = openSooq();
+  await opensooq.clear(t.signal);
+  const cleared = { rows: await rows(), requests: wire.requests.length };
+  await opensooq.import(settings, selection, t.signal);
+
+  assert.deepEqual(loaded, [{ listings: 1, categories: 4 }]);
+  assert.deepEqual(cleared, {
+    rows: [{ listings: 0, categories: 0 }],
+    requests: 0,
+  });
+  assert.deepEqual(await rows(), loaded);
+});

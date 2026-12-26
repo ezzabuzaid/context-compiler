@@ -53,12 +53,29 @@ function syncCells(connector: Listed): readonly string[] {
   ];
 }
 
+// The narrowing in few words: "accounts: 2, since 2026-01-01".
+function scope({ narrowable, narrowing }: Listed): string | null {
+  if (narrowing === null) return null;
+  const { since, until, attachments } = narrowing;
+  const parts = [
+    ...narrowable.lists.flatMap(({ scope: list, title, none }) => {
+      const ids = narrowing[list];
+      if (ids !== null) return [`${title}: ${ids.length}`];
+      return none === 'nothing' ? [`${title}: none`] : [];
+    }),
+    ...(since === null ? [] : [`since ${since}`]),
+    ...(until === null ? [] : [`until ${until}`]),
+    ...(narrowable.storesFiles && !attachments ? ['no attachments'] : []),
+  ];
+  return parts.length === 0 ? 'everything' : parts.join(', ');
+}
+
 function cells(connector: Listed): readonly (string | null)[] {
   return [
     connector.title,
     connector.kind,
     ...syncCells(connector),
-    connector.selection,
+    scope(connector),
   ];
 }
 

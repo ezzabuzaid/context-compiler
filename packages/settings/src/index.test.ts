@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, renameSync, statSync } from 'node:fs';
+import { renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -190,7 +190,7 @@ test('a saved scope that is not one is refused rather than read as everything', 
   });
 });
 
-test('a changed selection leaves its previous import stale, and a selection with problems changes nothing', async () => {
+test('a changed selection saves the import that it replaces until that is cleared, and a selection with problems changes nothing', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
   using store = new Settings(scratch.path);
@@ -200,7 +200,6 @@ test('a changed selection leaves its previous import stale, and a selection with
     includeAttachments: true,
   };
   store.select([everything], options);
-  mkdirSync(store.directory(everything), { recursive: true });
 
   assert.throws(
     () =>
@@ -217,13 +216,67 @@ test('a changed selection leaves its previous import stale, and a selection with
     /books: cannot be narrowed by account IDs/,
   );
   assert.deepEqual(store.enabled(), [everything]);
-  assert.deepEqual(store.staleImports(), []);
+  assert.deepEqual(store.replaced.of('notes'), []);
+  assert.equal(store.replaced.begun('notes'), undefined);
+  assert.deepEqual(store.replaced.connectors(), []);
 
   const metadata = { ...everything, includeAttachments: false };
   store.select([metadata], options);
-  mkdirSync(store.directory(metadata), { recursive: true });
+  store.select([metadata], options);
   assert.deepEqual(store.enabled(), [metadata]);
-  assert.deepEqual(store.staleImports(), [store.directory(everything)]);
+  assert.deepEqual(store.replaced.of('notes'), [everything]);
+  assert.deepEqual(store.replaced.connectors(), ['notes']);
+
+  store.replaced.cleared(everything);
+  assert.deepEqual(store.replaced.of('notes'), []);
+  assert.deepEqual(store.replaced.connectors(), []);
+  assert.equal(store.replaced.begun('notes')?.why, 'new-selection');
+});
+
+test('the same ids in another order are the same selection', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using store = new Settings(scratch.path);
+  const narrowed = (accountIds: string[], collectionIds: string[]) => ({
+    connector: 'notes',
+    scope: { accountIds, collectionIds },
+    includeAttachments: true,
+  });
+  store.select([narrowed(['work', 'home'], ['b', 'a'])], options);
+
+  store.select([narrowed(['home', 'work'], ['a', 'b'])], options);
+
+  assert.deepEqual(store.replaced.of('notes'), []);
+  assert.deepEqual(store.enabled(), [narrowed(['home', 'work'], ['a', 'b'])]);
+  assert.equal(
+    store.directory(narrowed(['work', 'home'], ['b', 'a'])),
+    store.directory(narrowed(['home', 'work'], ['a', 'b'])),
+  );
+});
+
+test('only the data of a connector that is off can be discarded, and its selection stays', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using store = new Settings(scratch.path);
+  const notes = {
+    connector: 'notes',
+    scope: { accountIds: ['work'] },
+    includeAttachments: true,
+  };
+  store.select([notes], options);
+
+  assert.throws(() => store.discard('notes'), {
+    message: 'notes is on, so its data cannot be deleted; run: disable notes',
+  });
+  const whileOn = store.replaced.of('notes');
+  store.disable(['notes']);
+  store.discard('notes');
+
+  assert.deepEqual(whileOn, []);
+  assert.deepEqual(store.replaced.of('notes'), [notes]);
+  assert.deepEqual(store.replaced.connectors(), ['notes']);
+  assert.equal(store.replaced.begun('notes')?.why, 'deletion');
+  assert.deepEqual(store.saved(), { enabled: [], disabled: [notes] });
 });
 
 test('a connector that is turned off keeps its selection, its import and its connection failure, and resumes them', async () => {
@@ -237,19 +290,18 @@ test('a connector that is turned off keeps its selection, its import and its con
   };
   const books = { connector: 'books', scope: {}, includeAttachments: true };
   store.select([notes, books], options);
-  mkdirSync(store.directory(notes), { recursive: true });
   store.saveConnectionFailure(notes, 'Notes could not be opened.');
 
   const kept = store.disable(['notes']);
   const whileOff = store.saved();
   // A selection of another connector forgets the failures of replaced imports.
   store.select([books], options);
-  const staleWhileOff = store.staleImports();
+  const replacedWhileOff = store.replaced.of('notes');
   const resumed = store.enable(['notes']);
 
   assert.deepEqual(kept, [notes]);
   assert.deepEqual(whileOff, { enabled: [books], disabled: [notes] });
-  assert.deepEqual(staleWhileOff, []);
+  assert.deepEqual(replacedWhileOff, []);
   assert.deepEqual(resumed, [notes]);
   assert.deepEqual(store.saved(), { enabled: [notes, books], disabled: [] });
   assert.equal(
@@ -382,6 +434,20 @@ test('an import whose connector is off stops at once', async () => {
   store.select([notes], options);
   store.disable(['notes']);
 
+  using removal = store.removal(notes, globalThis);
+
+  assert.ok(removal.signal.reason instanceof ConnectorRemovedError);
+});
+
+test('a selection changed and changed back stops its import, whose rows must go first', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  const notes = { connector: 'notes', scope: {}, includeAttachments: true };
+  using store = new Settings(scratch.path);
+  store.select([notes], options);
+
+  store.select([{ ...notes, includeAttachments: false }], options);
+  store.select([notes], options);
   using removal = store.removal(notes, globalThis);
 
   assert.ok(removal.signal.reason instanceof ConnectorRemovedError);

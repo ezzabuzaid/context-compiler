@@ -1,5 +1,7 @@
 import type postgres from 'postgres';
 
+import { begunRows } from './begun.ts';
+
 // How the newest attempt of a stream ended that was not stopped. never: none
 // ended yet.
 export type StreamOutcome =
@@ -11,28 +13,31 @@ export type StreamOutcome =
       readonly attempt: string;
     };
 
-// The streams of each connector named. A pass reads only the streams whose
+// The streams of each connector named. begun: for each, from when on its passes
+// count. A pass reads only the streams whose
 // change signal changed, so a stream's newest attempt can be older than the
 // newest pass. It can also have failed in a pass that was stopped while it
 // read other streams.
 export async function readStreams(
   tx: postgres.TransactionSql,
-  connectors: readonly string[],
+  begun: ReadonlyMap<string, string>,
 ): Promise<ReadonlyMap<string, readonly StreamOutcome[]>> {
   const rows = await tx<Record<string, unknown>[]>`
-    SELECT split_part(s.connector, ':', 1) AS name, s.stream,
-      ended.attempt_id, ended.status
-    FROM marts.stream_status s LEFT JOIN LATERAL (
+    SELECT begun.name, s.stream, ended.attempt_id, ended.status
+    FROM ${begunRows(tx, begun)}
+    JOIN marts.stream_status s ON split_part(s.connector, ':', 1) = begun.name
+    LEFT JOIN LATERAL (
       SELECT s.latest_attempt_id AS attempt_id, s.status
       WHERE s.status NOT IN ('running', 'cancelled')
+        AND s.started_at >= begun.at
       UNION ALL
       (SELECT c.attempt_id, c.status FROM marts.extraction_coverage c
         WHERE s.status IN ('running', 'cancelled')
           AND c.connector = s.connector AND c.stream = s.stream
+          AND c.started_at >= begun.at
           AND c.status NOT IN ('running', 'cancelled')
         ORDER BY c.attempt_id DESC LIMIT 1)
-    ) ended ON true
-    WHERE split_part(s.connector, ':', 1) = ANY(${[...connectors]}::text[])`;
+    ) ended ON true`;
   return new Map(
     Array.from(
       Map.groupBy(rows, ({ name }) => String(name)),
