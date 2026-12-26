@@ -130,8 +130,8 @@ async function pixels(png: Buffer) {
   return sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
 }
 
-// Undefined when no pixel of the screenshot differs from the state's baseline,
-// and otherwise what differs and how to approve it.
+// Undefined when no pixel of the screenshot differs visibly from the state's
+// baseline, and otherwise what differs and how to approve it.
 async function screenshotDifference(
   name: string,
   screenshot: Buffer,
@@ -161,8 +161,10 @@ async function screenshotDifference(
     return `The page is ${after.info.width}x${after.info.height}, and its baseline ${width}x${height}. ${approve}`;
   }
   const difference = Buffer.alloc(before.data.length);
+  // The page is not drawn bit for bit the same twice: of 77 states, 16 to 20
+  // differed by 1 to 42 pixels and at most 6 of 255 between runs of one build.
+  // So the color tolerance is pixelmatch's own default, not zero.
   const count = pixelmatch(before.data, after.data, difference, width, height, {
-    threshold: 0,
     includeAA: true,
   });
   if (count === 0) return undefined;
