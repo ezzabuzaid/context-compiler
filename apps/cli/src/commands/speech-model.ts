@@ -27,7 +27,7 @@ export class SpeechModelCommand extends Command {
   protected async run(declaration: Declaration): Promise<Output> {
     const id = z.string().parse(declaration.processedArgs[0]);
     const model = id === 'off' ? null : id;
-    await this.#parsing.configure(model);
+    await this.#parsing.configure(model, this.signal);
     return {
       data: { model },
       text: () =>
