@@ -16,8 +16,8 @@
     "@eltjs/elt-sqlite": "*",
     "@eltjs/sdk-web-crawler": "*",
     "@eltjs/source-web-pages": "0.0.1",
-    "@zukhruf/async": "^0.8.802",
-    "@zukhruf/shutdown": "^0.8.802",
-    "@zukhruf/sqlite-open": "^0.8.802"
+    "@zukhruf/async": "^0.8.810",
+    "@zukhruf/shutdown": "^0.8.810",
+    "@zukhruf/sqlite-open": "^0.8.810"
   }
 }
