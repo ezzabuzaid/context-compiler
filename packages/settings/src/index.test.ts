@@ -457,3 +457,81 @@ test('the transcription choice persists independently of connector selections an
   assert.equal(settings.transcription.model(), null);
   assert.equal(settings.enabled()[0]?.connector, 'notes');
 });
+
+test('runs of the watch that die before launchd says how the last one ended still count from the first failed one', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using settings = new Settings(scratch.path);
+  const { watchRuns } = settings;
+
+  for (const pid of [1, 2, 3])
+    watchRuns.started({ pid, startedAt: `2026-12-26T10:00:0${pid}.000Z` });
+
+  assert.deepEqual(watchRuns.newest(), {
+    pid: 3,
+    startedAt: '2026-12-26T10:00:03.000Z',
+    kind: 'crashing',
+    failingSince: '2026-12-26T10:00:01.000Z',
+  });
+});
+
+test('a run of the watch tells of its start before launchd says how the last one ended', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using settings = new Settings(scratch.path);
+  await using hints = settings.hints(globalThis);
+  await hints.listen();
+  const hint = new Promise((resolve) => {
+    hints.once('hint', resolve);
+  });
+
+  settings.watchRuns.started({ pid: 1, startedAt: '2026-12-26T10:00:01.000Z' });
+
+  assert.deepEqual(await hint, { kind: 'run' });
+});
+
+test('a run of the watch blames no run before it that launchd says did not fail', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using settings = new Settings(scratch.path);
+  const { watchRuns } = settings;
+  const run = { pid: 2, startedAt: '2026-12-26T10:00:02.000Z' };
+  watchRuns.started({ pid: 1, startedAt: '2026-12-26T10:00:01.000Z' });
+  watchRuns.started(run);
+
+  watchRuns.judged(run, { failed: false });
+
+  assert.deepEqual(watchRuns.newest(), { ...run, kind: 'starting' });
+});
+
+test('a run of the watch whose start could not be recorded is recorded once launchd answered', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using settings = new Settings(scratch.path);
+  const { watchRuns } = settings;
+  const run = { pid: 2, startedAt: '2026-12-26T10:00:02.000Z' };
+  watchRuns.started({ pid: 1, startedAt: '2026-12-26T10:00:01.000Z' });
+
+  watchRuns.judged(run, { failed: true });
+
+  assert.deepEqual(watchRuns.newest(), {
+    ...run,
+    kind: 'retrying',
+    failingSince: '2026-12-26T10:00:01.000Z',
+  });
+});
+
+test('a replaced job of the watch leaves none of its runs, and an unchanged one keeps its run', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  install(scratch.path);
+  using settings = new Settings(scratch.path);
+  const { watchRuns } = settings;
+  watchRuns.started({ pid: 1, startedAt: '2026-12-26T10:00:01.000Z' });
+
+  watchRuns.forgetBefore(new Date('2026-12-26T10:00:00.500Z'));
+  const kept = watchRuns.newest();
+  watchRuns.forgetBefore(new Date('2026-12-26T10:00:01.500Z'));
+
+  assert.equal(kept?.pid, 1);
+  assert.equal(watchRuns.newest(), undefined);
+});

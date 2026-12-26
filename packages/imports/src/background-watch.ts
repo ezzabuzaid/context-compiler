@@ -1,5 +1,6 @@
 import { hash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { statSync } from 'node:fs';
 import { constants } from 'node:os';
 import { resolve } from 'node:path';
 
@@ -90,14 +91,14 @@ export class BackgroundWatch {
       pid: process.pid,
       startedAt: new Date(this.#clock.Date.now()).toISOString(),
     };
-    const before = record(() => {
+    record(() => {
       using settings = new Settings(this.#root);
-      return settings.watchRuns.started(run);
+      settings.watchRuns.started(run);
     });
     void this.#lastRunFailed().then((failed) =>
       record(() => {
         using settings = new Settings(this.#root);
-        settings.watchRuns.judged(run, failed ? before : undefined);
+        settings.watchRuns.judged(run, { failed });
       }),
     );
     const hear = (message: unknown) => {
@@ -128,21 +129,22 @@ export class BackgroundWatch {
 
   // Only launchd knows how the run before this one ended. No signal stops the
   // question: a program that throws right after its start would leave it open
-  // each time. When launchd cannot be asked, no failure is known.
+  // each time. When launchd cannot be asked, what the start recorded stays.
   async #lastRunFailed(): Promise<boolean> {
     try {
       const job = await this.#service().state();
       return job.state !== 'not loaded' && isFailure(job.lastExit);
     } catch (error) {
       warn(error);
-      return false;
+      return true;
     }
   }
 
   // How the job is. launchd says whether it runs and how its last run ended;
   // only the job itself can say since when it runs, and which starts failed.
   // One failed start is no crash loop, so the run after it, once it reports,
-  // is running.
+  // is running. A run counts the one before it as failed until it asked
+  // launchd, so the answer here decides.
   async state(signal: AbortSignal): Promise<BackgroundSync> {
     const job = await this.#service().state({ signal });
     if (job.state === 'not loaded') return { kind: 'off' };
@@ -151,7 +153,7 @@ export class BackgroundWatch {
     const { log } = this;
     const { lastExit } = job;
     const reported = job.state === 'running' && job.pid === run?.pid;
-    if (reported && run.kind !== 'crashing')
+    if (reported && !(run.kind === 'crashing' && isFailure(lastExit)))
       return { kind: 'running', since: run.startedAt };
     if (run !== undefined && run.kind !== 'healthy' && isFailure(lastExit))
       return {
@@ -174,7 +176,7 @@ export class BackgroundWatch {
   async start(signal: AbortSignal): Promise<void> {
     using settings = new Settings(this.#root);
     try {
-      await this.#agents().install(
+      const { file } = await this.#agents().install(
         {
           Label: this.#label,
           ...this.#job,
@@ -193,6 +195,11 @@ export class BackgroundWatch {
         },
         { signal },
       );
+      // An install writes the job's file only when the job changed, and before
+      // launchd runs it, so a run from before the file is the old job's.
+      record(() => {
+        settings.watchRuns.forgetBefore(statSync(file).mtime);
+      });
     } catch (error) {
       settings.tell({ kind: 'run' });
       throw error;

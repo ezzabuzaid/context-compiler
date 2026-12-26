@@ -25,17 +25,18 @@ type Health =
 
 type WatchRun = Run & Health;
 
-// The health of a new run after this one failed; undefined: none did.
-function after(failed: WatchRun | undefined): Health {
-  switch (failed?.kind) {
+// The health of a new run after this one, which failed unless it was healthy;
+// undefined: none is known.
+function after(before: WatchRun | undefined): Health {
+  switch (before?.kind) {
     case undefined:
     case 'healthy':
       return { kind: 'starting' };
     case 'starting':
-      return { kind: 'retrying', failingSince: failed.startedAt };
+      return { kind: 'retrying', failingSince: before.startedAt };
     case 'retrying':
     case 'crashing':
-      return { kind: 'crashing', failingSince: failed.failingSince };
+      return { kind: 'crashing', failingSince: before.failingSince };
   }
 }
 
@@ -74,25 +75,22 @@ export class WatchRuns {
     return row === undefined ? undefined : parseRun(row);
   }
 
-  // Gives the run before. The new one blames nothing on it until judged does,
-  // and sends no hint: a loop of failed starts would show as running between
-  // the two.
-  started(run: Run): WatchRun | undefined {
-    return this.#database.transaction(() => {
-      const before = this.newest();
-      this.#save({ ...run, kind: 'starting' });
-      return before;
+  // The run began. The one before it counts as failed unless it proved healthy:
+  // only launchd knows, and a run that dies before launchd answered would
+  // otherwise lose the failures before it.
+  started(run: Run): void {
+    this.#database.transaction(() => {
+      this.#begin(run);
     });
   }
 
-  // How the run before this one ended is known. failed: that run, when it
-  // failed. A run that proved healthy meanwhile stays so.
-  judged(run: Run, failed: WatchRun | undefined): void {
+  // launchd told how the run before this one ended. A run that proved healthy
+  // meanwhile stays so, and one whose start could not be recorded starts here.
+  judged(run: Run, { failed }: { readonly failed: boolean }): void {
     this.#database.transaction(() => {
-      const row = this.#recorded(run);
-      if (row === undefined || row.kind === 'starting')
-        this.#save({ ...run, ...after(failed) });
-      this.#hints.send({ kind: 'run' });
+      if (this.#recorded(run) === undefined) this.#begin(run);
+      if (!failed && this.newest()?.kind !== 'healthy')
+        this.#save({ ...run, kind: 'starting' });
     });
   }
 
@@ -125,6 +123,18 @@ export class WatchRuns {
       connection.exec('DELETE FROM watch_run');
       this.#hints.send({ kind: 'background' });
     });
+  }
+
+  // Forgets a run that began before this time, as one of a job since replaced.
+  forgetBefore(time: Date): void {
+    this.#database.connection
+      .prepare('DELETE FROM watch_run WHERE started_at < ?')
+      .run(time.toISOString());
+  }
+
+  #begin(run: Run): void {
+    this.#save({ ...run, ...after(this.newest()) });
+    this.#hints.send({ kind: 'run' });
   }
 
   // The row, when it is this run's.
