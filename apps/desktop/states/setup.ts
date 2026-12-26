@@ -3,7 +3,14 @@ import type {
   Permission,
   SettledState,
 } from '../src/contract/connectors.ts';
-import { connectors, lastSync, names, off, on } from './connectors.ts';
+import {
+  connectors,
+  lastSync,
+  names,
+  notNarrowed,
+  off,
+  on,
+} from './connectors.ts';
 import { feed } from './feed.ts';
 import type { State } from './state.ts';
 
@@ -203,7 +210,16 @@ export const states: Readonly<Record<string, State>> = {
     route: '/connectors/calendar',
     feed: {
       kind: 'follows',
-      lines: feed({ google: { kind: 'not-needed', connectors: ['calendar'] } }),
+      lines: feed({
+        connectors: connectors({
+          ...on('calendar', {
+            kind: 'synced',
+            loaded: { lastSuccessAt: lastSync, currency: { kind: 'live' } },
+          }),
+          narrowing: { ...notNarrowed, attachments: false },
+        }),
+        google: { kind: 'not-needed', connectors: ['calendar'] },
+      }),
     },
     answers: {},
     press: [],

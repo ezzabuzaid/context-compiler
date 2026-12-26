@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { IdleHandle } from '@zukhruf/async';
 
 import type { Reread, StatusLine } from '../src/contract/feed.ts';
+import { choices } from './connectors.ts';
 import type { CommandAnswer, State } from './state.ts';
 import { stateNamed } from './states.ts';
 
@@ -43,11 +44,19 @@ const state = stateNamed(name);
 if (command === 'status --watch') await play(state.feed);
 else
   await answer(
-    state.answers[command] ?? {
-      kind: 'refuses',
-      message: `The state ${name} does not say how to answer ${command}.`,
-    },
+    state.answers[command] ??
+      listing(command) ?? {
+        kind: 'refuses',
+        message: `The state ${name} does not say how to answer ${command}.`,
+      },
   );
+
+// The page of each connector that is on asks for its choices.
+function listing(asked: string): CommandAnswer | undefined {
+  const [verb, connector = ''] = asked.split(' ');
+  const lists = verb === 'options' ? choices(connector) : undefined;
+  return lists && { kind: 'prints', lines: [lists], then: [] };
+}
 
 // Each process plays one state. When the file names another, the process ends,
 // and e2e/show-state.ts has the app start the feed again.

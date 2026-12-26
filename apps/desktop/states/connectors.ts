@@ -1,5 +1,9 @@
 import type { Connector, SyncState } from '../src/contract/connectors.ts';
-import type { Narrowable, Narrowing } from '../src/contract/narrowing.ts';
+import type {
+  ChoiceList,
+  Narrowable,
+  Narrowing,
+} from '../src/contract/narrowing.ts';
 
 // The time at which the states' instants make sense. A test sets the page's
 // clock to it.
@@ -211,11 +215,23 @@ type Name = keyof typeof shipped;
 
 export const names = Object.keys(shipped).filter(isName);
 
+// What options prints of a connector in a state that is not about its choices.
+export function choices(connector: string): readonly ChoiceList[] | undefined {
+  if (!isName(connector)) return undefined;
+  return shipped[connector].narrowable.lists.map(({ scope }) => ({
+    scope,
+    options: [
+      { id: 'personal', label: 'Personal' },
+      { id: 'work', label: 'Work' },
+    ],
+  }));
+}
+
 function isName(name: string): name is Name {
   return name in shipped;
 }
 
-const notNarrowed: Narrowing = {
+export const notNarrowed: Narrowing = {
   accountIds: null,
   collectionIds: null,
   since: null,

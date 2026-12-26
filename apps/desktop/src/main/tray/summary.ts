@@ -45,8 +45,12 @@ export function summary(feed: Feed): Summary {
   if (backgroundSync.kind === 'off')
     return { text: 'Background sync is off', tone: 'off' };
   if (allGood(feed)) return calm('Up to date');
-  if (on.some(({ state }) => state.kind === 'waiting'))
-    return calm('Waiting for first sync');
+  const waitsFor = on.flatMap(({ state }) =>
+    state.kind === 'waiting' ? [state.for] : [],
+  );
+  if (waitsFor.includes('first-sync')) return calm('Waiting for first sync');
+  if (waitsFor.includes('new-selection'))
+    return calm('Waiting to import a new selection');
   // One that needed the user is in needs, so this one lacks only what its next
   // sync loads.
   if (on.some(({ state }) => state.kind === 'partial'))

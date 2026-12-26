@@ -19,9 +19,22 @@ export function useConnectorStatus(id: string): ConnectorStatus {
   const { state } = connector;
   switch (state.kind) {
     case 'waiting':
-      return { status: 'neutral', text: 'Waiting for first sync' };
+      return {
+        status: 'neutral',
+        text:
+          state.for === 'new-selection'
+            ? 'Waiting to import the new selection'
+            : 'Waiting for first sync',
+      };
     case 'syncing':
-      return { status: 'in-progress', text: 'Syncing…' };
+      return {
+        status: 'in-progress',
+        text:
+          state.before.kind === 'waiting' &&
+          state.before.for === 'new-selection'
+            ? 'Importing again with the new selection…'
+            : 'Syncing…',
+      };
     case 'partial':
       return state.cause.kind === 'no-google-sign-in'
         ? lackedGoogle(google)
