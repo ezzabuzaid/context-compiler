@@ -18,6 +18,7 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 
 import { FuseV1Options, FuseVersion, flipFuses } from '@electron/fuses';
 import { sign } from '@electron/osx-sign';
@@ -59,6 +60,13 @@ if (
     `RELEASE_TAG is "${releaseTag}"; a release has a tag such as v1.2.3, above ${localTag}.`,
   );
 const version = (releaseTag ?? localTag).slice(1);
+
+// A machine without the certificate, such as the release workflow's build with
+// no secret, proves everything up to the signing with --unsigned. That app does
+// not open: the fuses change it after its last signature.
+const {
+  values: { unsigned },
+} = parseArgs({ options: { unsigned: { type: 'boolean', default: false } } });
 
 const project = fileURLToPath(new URL('..', import.meta.url));
 // Not in dist: cli:build's cached outputs are the scripts in it, and a restore
@@ -401,13 +409,9 @@ await run('/usr/bin/plutil', [
   join(contents, 'Info.plist'),
 ]);
 
-// The approvals helper keeps the user's approvals of connectors in a keychain
-// access group. macOS lets a program use that entitlement only with a
-// provisioning profile, so xcodebuild gets the profile and signs the helper
-// with it. The build does not sign the helper again, so its signature stays.
+// The approvals helper, which this build signs below.
 const approvals = join(project, 'app/approvals');
 const archive = join(out, 'approvals/Approvals.xcarchive');
-const exported = join(out, 'approvals/export');
 await run('xcodebuild', [
   'archive',
   '-project',
@@ -422,25 +426,19 @@ await run('xcodebuild', [
   archive,
   '-derivedDataPath',
   join(out, 'approvals/derived-data'),
-  '-allowProvisioningUpdates',
   '-quiet',
+  'CODE_SIGNING_ALLOWED=NO',
   `MACOSX_DEPLOYMENT_TARGET=${minimum}`,
   `MARKETING_VERSION=${version}`,
   `CURRENT_PROJECT_VERSION=${version}`,
 ]);
-await run('xcodebuild', [
-  '-exportArchive',
-  '-archivePath',
-  archive,
-  '-exportPath',
-  exported,
-  '-exportOptionsPlist',
-  join(approvals, 'ExportOptions.plist'),
-  '-allowProvisioningUpdates',
-]);
-const approvalsApp = 'Context Compiler Approvals.app';
-const approvalsHelper = join(contents, 'Helpers', approvalsApp);
-await cp(join(exported, approvalsApp), approvalsHelper, { recursive: true });
+const approvalsName = 'Context Compiler Approvals';
+const approvalsHelper = join(contents, 'Helpers', `${approvalsName}.app`);
+await cp(
+  join(archive, 'Products/Applications', `${approvalsName}.app`),
+  approvalsHelper,
+  { recursive: true },
+);
 
 // The app's Electron runs the app's archive alone, as the app: no
 // ELECTRON_RUN_AS_NODE, NODE_OPTIONS or --inspect makes it a Node.js that runs
@@ -461,6 +459,11 @@ await flipFuses(app, {
   [FuseV1Options.GrantFileProtocolExtraPrivileges]: false,
   [FuseV1Options.WasmTrapHandlers]: true,
 });
+
+if (unsigned) {
+  process.stdout.write(`${relative(process.cwd(), app)} (unsigned)\n`);
+  process.exit();
+}
 
 const signer = await identity();
 
@@ -493,6 +496,56 @@ await run('codesign', [
   cli,
 ]);
 
+// The approvals helper keeps the user's approvals of connectors in a keychain
+// access group. macOS lets a program use that entitlement only when a
+// provisioning profile in the program allows it for the certificate that signed
+// it. The profile is a file of the repository, as Zed's is: it is no secret,
+// every copy of the app holds it, and it is valid to 2044-12-08. So neither a
+// Mac nor a runner asks Apple for one. It names the certificates of the team
+// that existed on 2026-12-13; a newer one needs a new profile.
+await cp(
+  join(approvals, 'Approvals.provisionprofile'),
+  join(approvalsHelper, 'Contents/embedded.provisionprofile'),
+);
+const approvalsEntitlements = join(out, 'approvals/Approvals.entitlements');
+await writeFile(
+  approvalsEntitlements,
+  (
+    await readFile(join(approvals, 'Approvals/Approvals.entitlements'), 'utf8')
+  ).replaceAll('$(AppIdentifierPrefix)', `${team}.`),
+);
+for (const [key, value] of [
+  ['com.apple.application-identifier', `${team}.${identifier}.approvals`],
+  ['com.apple.developer.team-identifier', team],
+] as const)
+  await run('/usr/bin/plutil', [
+    '-insert',
+    key.replaceAll('.', String.raw`\.`),
+    '-string',
+    value,
+    approvalsEntitlements,
+  ]);
+await run('codesign', [
+  '--force',
+  '--options',
+  'runtime',
+  '--timestamp',
+  '--entitlements',
+  approvalsEntitlements,
+  '--sign',
+  signer,
+  approvalsHelper,
+]);
+// macOS kills a program whose profile does not allow its entitlements or its
+// certificate, and no check of the signature tells. With no command the helper
+// reads no approval and ends with its usage, 64.
+const started = await new Command(
+  join(approvalsHelper, 'Contents/MacOS', approvalsName),
+  [],
+  { env: process.env, clock: globalThis },
+).run();
+if (started.exitCode !== 64) throw new ExitError(approvalsName, started);
+
 // osx-sign signs the rest inside out, each nested program and library first
 // and the app last, with the hardened runtime and a timestamp, and then
 // verifies the app with codesign --verify --deep --strict. It picks the files
@@ -500,7 +553,7 @@ await run('codesign', [
 // code: one signature, and one request to Apple's timestamp service, for
 // each. So only Mach-O files are signed; the app's signature seals every
 // other file (see docs/copied-from-text2sql-mac-signing.md).
-const unsigned = await notMachO(contents);
+const notCode = await notMachO(contents);
 await sign({
   app,
   identity: signer,
@@ -508,7 +561,7 @@ await sign({
     file === cli ||
     file === approvalsHelper ||
     file.startsWith(`${approvalsHelper}/`) ||
-    unsigned.has(file),
+    notCode.has(file),
   optionsForFile: (file) => {
     const helper = helpers.find(
       ({ name }) => file === join(contents, 'Helpers', name),
@@ -587,8 +640,8 @@ async function machOFiles(folder: string): Promise<string[]> {
   return files.filter((path) => machO.has(path));
 }
 
-// A Developer ID certificate of the team in the login keychain, by its hash:
-// the keychain may hold several of the same name, which codesign refuses as
+// A Developer ID certificate of the team in the keychains that macOS searches,
+// by its hash: they may hold several of the same name, which codesign refuses as
 // ambiguous. macOS ties a grant to the team, not to one certificate.
 async function identity(): Promise<string> {
   const { stdout } = await run('security', [

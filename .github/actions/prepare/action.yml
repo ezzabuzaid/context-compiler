@@ -1,0 +1,72 @@
+name: Prepare both repositories
+description: Checks out this repository and elt beside it, as context-compiler and elt in the workspace, installs both and builds elt, so that a step in context-compiler builds the app.
+
+inputs:
+  elt-commit:
+    description: The commit of elt. A run for a release tag leaves it out; the message of the tag names it.
+    required: false
+
+runs:
+  using: composite
+  steps:
+    # The history and the tags are for the release notes. The files of old
+    # commits are not needed.
+    - name: Check out this repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        path: context-compiler
+        fetch-depth: 0
+        filter: blob:none
+        persist-credentials: false
+
+    - name: Find the commit of elt
+      id: elt
+      shell: bash
+      working-directory: context-compiler
+      env:
+        GIVEN: ${{ inputs.elt-commit }}
+        TAG: ${{ github.ref_name }}
+      run: |
+        commit=${GIVEN:-$(sh apps/cli/scripts/release-elt.sh "$TAG")}
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+    - name: Check out elt
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: ezzabuzaid/elt
+        ref: ${{ steps.elt.outputs.commit }}
+        path: elt
+        persist-credentials: false
+
+    # The app embeds this Node.js. No npm cache: another run could have written
+    # it.
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: lts/*
+        package-manager-cache: false
+
+    # The lockfile and allowScripts are npm 12's.
+    - name: Install npm
+      shell: bash
+      run: npm install --global npm@latest # zizmor: ignore[adhoc-packages]
+
+    # The workspaces of this repository include elt's packages, so its npm ci
+    # clears the folders node_modules in them. elt's own npm ci, which puts
+    # packages there, comes after it.
+    - name: Install this repository
+      shell: bash
+      working-directory: context-compiler
+      run: npm ci --no-audit --include=dev
+
+    - name: Install elt
+      shell: bash
+      working-directory: elt
+      run: npm ci --no-audit --include=dev
+
+    - name: Build elt
+      shell: bash
+      working-directory: elt
+      env:
+        NX_PARALLEL: 100%
+      run: npx nx run-many -t build

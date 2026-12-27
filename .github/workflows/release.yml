@@ -1,0 +1,107 @@
+name: Release
+
+# Builds, signs, notarizes and publishes Context Compiler.app when a tag of
+# cli:release-tag is pushed. Started by hand, it proves that a runner can
+# install and build this branch with a commit of elt, and needs no secret.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      elt:
+        description: The commit of elt to build with
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    working-directory: context-compiler
+
+jobs:
+  # Everything up to the signing. A tag passes it before the owner is asked to
+  # approve the release job.
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Prepare both repositories
+        uses: $/.github/actions/prepare
+        with:
+          elt-commit: ${{ inputs.elt }}
+
+      - name: Check that nothing is uncommitted
+        run: npx nx run cli:deploy-check
+
+      - name: Build the app without a signature
+        run: npx nx run cli:app --unsigned
+
+      # publish-release.sh refuses such an app, but only after the notarization.
+      - name: Check the commits that the app names
+        run: |
+          built='apps/cli/out/macos/Context Compiler.app/Contents/Resources/version.txt'
+          cat "$built"
+          if grep -Fq '(uncommitted changes)' "$built"; then
+            echo '::error::The install or the build changed a file of a checkout.'
+            exit 1
+          fi
+
+  # It builds again: only the zip and its checksum leave a runner.
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    environment: release
+    # Two tags never release at once, and a release is never cancelled.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Prepare both repositories
+        uses: $/.github/actions/prepare
+
+      - name: Check that nothing is uncommitted
+        run: npx nx run cli:deploy-check
+
+      # Nx takes these builds from its cache in the signed build, so no build
+      # tool but the app's own runs while the certificate is there.
+      - name: Build what the app bundles
+        run: npx nx run-many -t build -p cli,desktop
+
+      - name: Import the certificate
+        id: certificate
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+        run: sh apps/cli/scripts/import-certificate.sh "$RUNNER_TEMP/release.keychain-db"
+
+      - name: Build, sign and verify the app
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: npx nx run cli:verify-app
+
+      # import-certificate.sh deletes the keychain itself when it fails.
+      - name: Delete the certificate
+        if: always() && steps.certificate.outcome == 'success'
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db"
+
+      - name: Notarize the app
+        env:
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: sh apps/cli/scripts/notarize.sh
+
+      - name: Package the app and check the download
+        run: sh apps/cli/scripts/package-release.sh
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: sh apps/cli/scripts/publish-release.sh "$GITHUB_REF_NAME"

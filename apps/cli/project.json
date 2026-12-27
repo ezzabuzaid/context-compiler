@@ -30,6 +30,11 @@
         "commands": ["npx nx run cli:app", "sh apps/cli/scripts/install-app.sh"]
       },
       "cache": false
+    },
+    "release-tag": {
+      "dependsOn": ["deploy-check"],
+      "command": "sh apps/cli/scripts/release-tag.sh",
+      "cache": false
     }
   }
 }

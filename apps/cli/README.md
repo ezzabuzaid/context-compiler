@@ -13,9 +13,33 @@ Context Compiler.app holds two programs. Its executable, `Context Compiler`, is 
 
 The installed app writes its errors and the warnings and errors of its page to `~/Library/Application Support/Context Compiler/Desktop/logs/main.log`.
 
-`RELEASE_TAG=v1.2.3 npx nx run cli:app` builds a release: the tag is the version in `Info.plist`, `v` and three integers, above `v0.0.0`. With no `RELEASE_TAG` the build is a local one. `Contents/Resources/version.txt` in the app holds what `--version` prints.
+`RELEASE_TAG=v1.2.3 npx nx run cli:app` builds a release: the tag is the version in `Info.plist`, `v` and three integers, above `v0.0.0`. With no `RELEASE_TAG` the build is a local one. `Contents/Resources/version.txt` in the app holds what `--version` prints. `npx nx run cli:app --unsigned` builds everything up to the signing, on a Mac without the certificate. That app does not open.
 
-`npx nx run cli:verify-app` builds the app and checks a copy of it in a temporary folder outside the repository. It checks the Developer ID signature, the hardened runtime and the entitlements of each Mach-O file, that the CLI has the app's designated requirement, the keys of Info.plist, the version and the commits, the Electron fuses, and that the archive holds only the desktop build, whose main process imports only `electron` and Node.js. Then LaunchServices starts the copy hidden (`open -j`) with a temporary home, so no window shows and the focus stays where it is, and the test checks that the window lists the same connectors as the CLI in the bundle, that no window of the app is on screen, that the app ends by SIGTERM after its drain, and that the end of the status feed and the page's errors are in the app's log. macOS keeps an app's defaults by its bundle identifier in your real home, so the copy writes the keys of AppKit and Chromium to `~/Library/Preferences/com.ezzabuzaid.context-compiler.plist`, as the installed app does. It does not need the warehouse. It needs the team's Developer ID in the login keychain, so it is not part of `test`: its file, `app/app.verify.spec.ts`, does not end in `.test.ts`, which the `test` target selects.
+`npx nx run cli:verify-app` builds the app and checks a copy of it in a temporary folder outside the repository. It checks the Developer ID signature, the hardened runtime and the entitlements of each Mach-O file, that the CLI has the app's designated requirement, the keys of Info.plist, the version and the commits, the Electron fuses, and that the archive holds only the desktop build, whose main process imports only `electron` and Node.js. Then LaunchServices starts the copy hidden (`open -j`) with a temporary home, so no window shows and the focus stays where it is, and the test checks that the window lists the same connectors as the CLI in the bundle, that no window of the app is on screen, that the app ends by SIGTERM after its drain, and that the end of the status feed and the page's errors are in the app's log. macOS keeps an app's defaults by its bundle identifier in your real home, so the copy writes the keys of AppKit and Chromium to `~/Library/Preferences/com.ezzabuzaid.context-compiler.plist`, as the installed app does. It does not need the warehouse. It needs the team's Developer ID in a keychain of the search list, so it is not part of `test`: its file, `app/app.verify.spec.ts`, does not end in `.test.ts`, which the `test` target selects.
+
+### Release a version
+
+GitHub builds, signs, notarizes and publishes a version, from a tag that names the commits of both repositories:
+
+```sh
+npx nx run cli:release-tag -- v1.2.3   # makes the tag; both checkouts are clean and pushed
+git push origin v1.2.3                 # starts the workflow
+```
+
+`.github/workflows/release.yml` first builds the app without the certificate. Then its `release` job waits for the approval of the environment `release`, the only place that holds the certificate and the App Store Connect key. It builds again, signs, runs `cli:verify-app`, and runs these scripts of `scripts/`, which a person can also run from the workspace root:
+
+| Script                  | What it does                                                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `import-certificate.sh` | Puts the certificate into a new keychain. The workflow deletes it after the build.                                                                |
+| `notarize.sh`           | Has Apple notarize the built app, and staples the ticket to it.                                                                                   |
+| `package-release.sh`    | Makes the arm64 zip and its SHA-256 file in `out/release`, and checks the app out of the zip: its signature, Gatekeeper's verdict and the ticket. |
+| `publish-release.sh`    | Makes a draft release with both files and notes that name the version and the commits, and publishes it when GitHub gives back the same files.    |
+
+Started by hand (`gh workflow run release.yml -f elt=<commit of elt>`), the workflow runs the first build alone and needs no secret.
+
+`app/approvals/Approvals.provisionprofile` lets the Approvals helper use its keychain access group, and `build.ts` signs the helper with it. It is no secret: every copy of the app holds it. It ends on 2044-12-08 and names the team's Developer ID certificates of 2026-12-13, so a newer certificate needs a new profile.
+
+### Commands
 
 | Command                               | What it does                                                                                                                                         |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |

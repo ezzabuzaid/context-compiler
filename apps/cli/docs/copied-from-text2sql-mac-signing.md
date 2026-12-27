@@ -1,4 +1,4 @@
-# Code copied from text2sql: Mach-O-only signing
+# Code copied from text2sql: Mach-O-only signing and the release workflow
 
 `cli:app` signs only the Mach-O files of Context Compiler.app. text2sql's Electron app does the same, for the same reason, so the rule has two copies. Shared code is extracted when a third app needs the rule. Until then, a fix in one copy is made in the other copy too, and the commit names both files. Backlog: zukhruf #9676 (extract at a third Electron app).
 
@@ -12,10 +12,24 @@ The path on the left is in [JanuaryLabs/text2sql](https://github.com/JanuaryLabs
 Both skip symbolic links and every file that macOS `file(1)` does not call `Mach-O `, and both keep folders, so that `.app` and `.framework` bundles get their signatures.
 
 - `machOFiles()` in `build.ts` classifies every file of the bundle with one `file --files-from -` run through `@zukhruf/process`, `notMachO()` returns the files that it does not name, before `sign()` starts, and the `ignore` predicate reads the result. `minimumMacOS()` runs it once more, before the signing. text2sql runs `execFileSync('/usr/bin/file')` once for each file inside the predicate.
-- A file that `file(1)` cannot classify is not signed. text2sql signs it, because an unsigned Mach-O fails notarization, which this app does not use yet.
-- The `ignore` also skips the Approvals app, whose xcodebuild signature must stay, and the CLI, which `build.ts` signs before `sign()`.
+- A file that `file(1)` cannot classify is not signed. text2sql signs it, because an unsigned Mach-O fails notarization. Here `app/app.verify.spec.ts` checks each Mach-O file before the notarization.
+- The `ignore` also skips the Approvals app and the CLI, which `build.ts` signs before `sign()`.
 
 Why: this repository bans `node:child_process` (eslint.config.mjs), and `ignore` is synchronous, so the classification runs before it, through `@zukhruf/process`.
+
+**`.github/workflows/desktop-release-macos.yml` → `../../.github/workflows/release.yml`, `../../.github/actions/prepare` and `scripts/import-certificate.sh`, `notarize.sh`, `package-release.sh` and `publish-release.sh`.**
+Both take the Developer ID certificate from a base64 `.p12` into a keychain that ends with the run, notarize with an App Store Connect API key, make a draft release, and publish it only after the checks. The five secrets have the same names and encodings: the `.p12` and the `.p8` are base64. This is the second copy; a third app that notarizes in a workflow makes an extraction due. Backlog: zukhruf #11682.
+
+- The certificate comes in through `openssl` and `security -i`, not through `apple-actions/import-codesign-certs`. That action is one more program that reads the certificate, and `security import -P` shows the password to each process of the machine.
+- The key id and the issuer id are options of `notarytool`; there is no profile in a keychain, since the run notarizes one time. text2sql's Forge notarizes, so it needs the profile.
+- `notarize.sh` reads the status of the submission and prints Apple's log when Apple refuses the app.
+- The download is a zip and no `.dmg`: text2sql's `.dmg` step failed two times when it detached the image. The zip has no extended attributes, because `unzip` leaves them as `._` files, which break the signature.
+- The secrets are in the environment `release`, which only a tag `v*` can use and the owner approves. The actions are pinned to commits. A first job builds without a secret.
+- There is no feed for an update inside the app, so there is no `latest-mac.yml`, no blockmap and no test of an update.
+- No step raises the limit of open files: only the Mach-O files are signed, and the app has about 400 files, not 46,000.
+- The tag names the commit of elt, because the app bundles the packages of a second repository.
+
+Why: the repository is public, and code signed with this certificate and identifier can use the privacy access that the user gave the installed app.
 
 ## A third place, kept apart on purpose
 
