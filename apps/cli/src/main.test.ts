@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,39 @@ test('a watch that fails runs its cleanup before it exits 1', async (t) => {
   assert.deepEqual(end, { exitCode: 1 });
   assert.match(cli.stderrTail(), /error: zukhruf-power-events ended/);
   assert.match(cli.stderrTail(), /the cleanup finished/);
+});
+
+test('--version prints the version of a checkout and the commit of each repository, and makes no store', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('cli-main-');
+  const store = join(scratch.path, 'Imports');
+  const repository = fileURLToPath(new URL('../../..', import.meta.url));
+  const git = async (folder: string, ...args: string[]) => {
+    const run = await new Command(
+      'git',
+      ['--no-optional-locks', '-C', folder, ...args],
+      { env: process.env, clock: globalThis },
+    ).run({ signal: t.signal });
+    if (run.exitCode !== 0) throw new ExitError('git', run);
+    return run.stdout.trim();
+  };
+  const built = async (folder: string) => {
+    const head = await git(folder, 'rev-parse', 'HEAD');
+    const changes = await git(folder, 'status', '--porcelain');
+    return changes === '' ? head : `${head} (uncommitted changes)`;
+  };
+
+  const run = await new Command(
+    process.execPath,
+    [main, '--directory', store, '--version'],
+    { name: '--version', env: process.env, clock: globalThis },
+  ).run({ signal: t.signal });
+
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.equal(
+    run.stdout,
+    `0.0.0\ncontext-compiler ${await built(repository)}\nelt ${await built(join(repository, '../elt'))}\n`,
+  );
+  await assert.rejects(access(store), { code: 'ENOENT' });
 });
 
 test('each narrowing flag of setup applies to the --connector before it, and a selection that cannot be imported is refused', async (t) => {

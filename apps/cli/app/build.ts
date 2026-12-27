@@ -45,6 +45,21 @@ async function run(
 
 const { identifier, team } = appBundle;
 
+// The version of a release is its tag, which the release workflow gives. A
+// build without one is local: 0.0.0, below every release. Info.plist takes
+// three integers alone, so a tag such as v1.2.3-beta.1 is refused.
+const localTag = 'v0.0.0';
+const releaseTag = process.env['RELEASE_TAG'];
+if (
+  releaseTag !== undefined &&
+  (releaseTag === localTag ||
+    !/^v(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(releaseTag))
+)
+  throw new Error(
+    `RELEASE_TAG is "${releaseTag}"; a release has a tag such as v1.2.3, above ${localTag}.`,
+  );
+const version = (releaseTag ?? localTag).slice(1);
+
 const project = fileURLToPath(new URL('..', import.meta.url));
 // Not in dist: cli:build's cached outputs are the scripts in it, and a restore
 // of them would write into the bundle (#9851).
@@ -86,6 +101,14 @@ const threads = [
   /@zukhruf\/(sqlite-queue)\/dist\/thread\/engine-thread\.js$/,
 ];
 
+// The commits that the app is built from, as the checkout's CLI names them
+// before the bundling starts: its first line is the checkout's own version.
+const { stdout: checkout } = await run(process.execPath, [
+  join(project, 'dist/main.js'),
+  '--version',
+]);
+const [, ...commits] = checkout.split('\n');
+
 await rm(out, { recursive: true, force: true });
 
 // The bundle starts as the Electron app that desktop:build builds. Its
@@ -98,8 +121,8 @@ const [packaged] = await packager({
   out: join(out, 'packager'),
   name: appBundle.name,
   appBundleId: identifier,
-  appVersion: '0.0.1',
-  buildVersion: '1',
+  appVersion: version,
+  buildVersion: version,
   asar: true,
   ignore: (path) =>
     !/^(?:\/package\.json|\/dist|\/dist\/(?:main|preload|renderer)(?:\/.*)?)?$/.test(
@@ -116,6 +139,10 @@ const [packaged] = await packager({
   },
 });
 await rename(join(packaged ?? '', `${appBundle.name}.app`), app);
+await writeFile(
+  join(contents, 'Resources/version.txt'),
+  [version, ...commits].join('\n'),
+);
 await rm(join(out, 'packager'), { recursive: true });
 
 // Electron's own Info.plist asks for devices and a network exception this app
@@ -398,6 +425,8 @@ await run('xcodebuild', [
   '-allowProvisioningUpdates',
   '-quiet',
   `MACOSX_DEPLOYMENT_TARGET=${minimum}`,
+  `MARKETING_VERSION=${version}`,
+  `CURRENT_PROJECT_VERSION=${version}`,
 ]);
 await run('xcodebuild', [
   '-exportArchive',

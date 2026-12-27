@@ -18,6 +18,8 @@ const built = resolve(import.meta.dirname, '../out/macos/Context Compiler.app');
 // The PATH a Mac app gets from launchd, so the app finds nothing that only a
 // developer's shell has.
 const launchdPath = '/usr/bin:/bin:/usr/sbin:/sbin';
+// The version of the build: the release tag that cli:app built, or a local one.
+const version = (process.env['RELEASE_TAG'] ?? 'v0.0.0').slice(1);
 
 // A property list that plutil converted to JSON.
 const dictionary = z.record(z.string(), z.unknown());
@@ -393,13 +395,17 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       .flat()
       .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
       .at(-1);
-    assert.equal(approvals['LSMinimumSystemVersion'], needed);
+    assert.partialDeepStrictEqual(approvals, {
+      CFBundleShortVersionString: version,
+      CFBundleVersion: version,
+      LSMinimumSystemVersion: needed,
+    });
     assert.partialDeepStrictEqual(info, {
       CFBundleIdentifier: 'com.ezzabuzaid.context-compiler',
       CFBundleName: 'Context Compiler',
       CFBundleExecutable: 'Context Compiler',
-      CFBundleShortVersionString: '0.0.1',
-      CFBundleVersion: '1',
+      CFBundleShortVersionString: version,
+      CFBundleVersion: version,
       LSApplicationCategoryType: 'public.app-category.productivity',
       LSMinimumSystemVersion: needed,
       LSUIElement: true,
@@ -427,6 +433,36 @@ describe('Context Compiler.app', { concurrency: true }, () => {
         'NSRemindersFullAccessUsageDescription',
       ],
     );
+  });
+
+  test('the bundle names its version and the commit of each repository, and its CLI prints them', async () => {
+    // Arrange
+    await using copy = await copyApp();
+
+    // Act
+    const named = await readFile(
+      join(copy.app, 'Contents/Resources/version.txt'),
+      'utf8',
+    );
+    const { stdout } = await run(
+      join(copy.app, 'Contents/MacOS/context-compiler'),
+      ['--version'],
+      { env: { HOME: copy.home, PATH: launchdPath }, cwd: copy.home },
+    );
+
+    // Assert
+    const [first, ...commits] = named.trimEnd().split('\n');
+    assert.equal(first, version);
+    assert.deepEqual(
+      commits.map((line) =>
+        line.replace(
+          / [0-9a-f]{40}(?: \(uncommitted changes\))?$/,
+          ' <commit>',
+        ),
+      ),
+      ['context-compiler <commit>', 'elt <commit>'],
+    );
+    assert.equal(stdout, named);
   });
 
   test('the fuses let the app run its signed archive alone, and as Electron only', async () => {
@@ -508,15 +544,21 @@ describe('Context Compiler.app', { concurrency: true }, () => {
     // NSTreatUnknownArgumentsAsOpen, to the domain of the installed app,
     // which writes the same keys.
     const env = { HOME: copy.home, PATH: launchdPath };
-    const { stdout } = await run(
+    // Without the warehouse, as on a GitHub runner, status lists the same
+    // connectors and exits 1.
+    const { exitCode, stdout, stderr } = await new Command(
       join(copy.app, 'Contents/MacOS/context-compiler'),
       ['status', '--json'],
-      { env, cwd: copy.home },
-    );
-    const titles = z
-      .object({ connectors: z.array(z.object({ title: z.string() })) })
-      .parse(JSON.parse(stdout))
-      .connectors.map(({ title }) => title);
+      { env, cwd: copy.home, clock: globalThis },
+    ).run();
+    const status = z
+      .object({
+        warehouse: z.enum(['reachable', 'unreachable']),
+        connectors: z.array(z.object({ title: z.string() })),
+      })
+      .parse(JSON.parse(stdout), { error: () => stderr });
+    assert.equal(exitCode, status.warehouse === 'reachable' ? 0 : 1, stderr);
+    const titles = status.connectors.map(({ title }) => title);
     await withApp(t, copy, async ({ pid, page }) => {
       // Act
       const connectors = page.locator('a[href^="/connectors/"]');

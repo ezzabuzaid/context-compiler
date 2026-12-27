@@ -6,7 +6,7 @@ import { isSea } from 'node:sea';
 
 import { PowerHelper } from '@zukhruf/powerd';
 import { Shutdown } from '@zukhruf/shutdown';
-import { Command as Program } from 'commander';
+import { CommanderError, Command as Program } from 'commander';
 
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
@@ -42,6 +42,7 @@ import { VoiceNotesFact } from './facts/voice-notes.ts';
 import { HostWarehouse } from './host-warehouse.ts';
 import { reportFailure } from './report-failure.ts';
 import { TerminalHost } from './terminal-host.ts';
+import { version } from './version.ts';
 
 if (process.platform !== 'darwin')
   throw new Error('The connectors read apps on a Mac.');
@@ -100,6 +101,7 @@ try {
       'directory for settings and imports',
       join(homedir(), 'Library/Application Support/Context Compiler/Imports'),
     )
+    .option('--version', 'print the version and the commits it is built from')
     .showHelpAfterError('(add --help for additional information)')
     // Each command reads its own options, so sync watch --connector reaches
     // watch rather than sync.
@@ -114,7 +116,13 @@ try {
   // Read the storage option before constructing the commands' shared imports.
   // Commander leaves the command and its arguments for the full parse below.
   const { operands, unknown } = program.parseOptions(process.argv.slice(2));
-  const { directory } = program.opts<{ directory: string }>();
+  const options = program.opts<{ directory: string; version?: true }>();
+  if (options.version) {
+    process.stdout.write(await version());
+    // As commander ends --help: an error with status 0.
+    throw new CommanderError(0, 'commander.version', 'the version is printed');
+  }
+  const { directory } = options;
   // The one database every import loads into, on devbox, which trusts this
   // Mac's tailnet address for the role.
   const warehouse = new HostWarehouse(

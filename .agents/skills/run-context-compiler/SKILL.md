@@ -59,6 +59,8 @@ npx nx run cli:start --output-style=static -- <command>
 | `notify after`, `notify snooze` | Save when the user hears of a problem that lasts.                           |
 | `approve <folder>`              | In Context Compiler.app only: approve your connector folder as it is now.   |
 
+`context-compiler --version` prints the version and the commits of context-compiler and elt that the CLI is built from; 0.0.0 is a local build or a checkout.
+
 Every command takes `--json`, which prints JSON and never prompts; one that fails then prints `{"error":"…"}` as its last line and exits 1. `setup` prints `{ connectors, uncleared }`: exit 1 with an `uncleared` entry (`connector`, `error`) means that the selection is saved, and that the rows of the old one are still there. Do not run `setup` again for that; the next sync, or the watch by itself, clears them before the connector loads. `--directory <path>` picks another store. It belongs to the program, not to a command, so it must come before the command name; after it, it fails as an unknown option. `speech-model` takes the id of a model, such as `Hugging Face:handy-computer/cohere-transcribe-arabic-07-2026-gguf@11a54d6:Q8_0`; a missing id is refused with the installed ids. `google sign-in` opens the user's browser, so run it only when they ask.
 
 ## Set up a connector
