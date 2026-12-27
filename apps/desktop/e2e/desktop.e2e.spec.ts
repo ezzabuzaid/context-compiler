@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { type TestContext, describe, test } from 'node:test';
 
-import { poll } from '@zukhruf/async';
+import { poll, timeout, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 import { Postgres } from '@zukhruf/testing/postgres';
@@ -185,6 +185,35 @@ async function frontPid(signal: AbortSignal): Promise<number> {
   return Number(/pid = (\d+)/.exec(info)?.[1]);
 }
 
+// Whether the screen of this user's login session is locked, as the window
+// server publishes it in the I/O Registry. Only a locked session has the key.
+async function screenIsLocked(signal: AbortSignal): Promise<boolean> {
+  const sessions = z
+    .array(
+      z.object({
+        kCGSSessionUserIDKey: z.number(),
+        CGSSessionScreenIsLocked: z.boolean().optional(),
+      }),
+    )
+    .parse(
+      JSON.parse(
+        await command(
+          '/bin/sh',
+          [
+            '-c',
+            'ioreg -n Root -d1 -a | plutil -extract IOConsoleUsers json -o - -',
+          ],
+          signal,
+        ),
+      ),
+    );
+  return sessions.some(
+    (session) =>
+      session.kCGSSessionUserIDKey === process.getuid?.() &&
+      session.CGSSessionScreenIsLocked === true,
+  );
+}
+
 // Each test starts its own app with its own HOME, profile and ports.
 describe('the desktop app', { concurrency: true }, () => {
   test('the page is isolated from Node, keeps to its own origin and gets no permission', async (t) => {
@@ -326,7 +355,7 @@ describe('the desktop app', { concurrency: true }, () => {
     });
   });
 
-  test('the window opens in the background, lists the connectors of the real CLI, and a second launch hands off and brings it forward', async (t) => {
+  test('the window opens in the background and lists the connectors of the real CLI', async (t) => {
     // Arrange: a connector of the user in the test's HOME, which only a CLI that
     // reads this HOME lists.
     await using home = await new TemporaryFiles().directory('cc-e2e-', {
@@ -348,7 +377,7 @@ describe('the desktop app', { concurrency: true }, () => {
           ),
       },
     });
-    await withApp(t, home.path, async ({ page, main, pid, launchAgain }) => {
+    await withApp(t, home.path, async ({ page, main, pid }) => {
       // Act
       await page.getByRole('link').filter({ hasText: 'Photos' }).waitFor();
       const links = await page.getByRole('link').allTextContents();
@@ -363,6 +392,27 @@ describe('the desktop app', { concurrency: true }, () => {
           };
         }),
       };
+
+      // Assert
+      assert.ok(links.some((text) => text.includes('Photos')));
+      assert.ok(links.some((text) => text.includes('Accounts')));
+      assert.notEqual(launched.front, pid);
+      assert.equal(launched.onScreen, 0);
+      assert.deepEqual(launched.window, { windows: 1, focused: false });
+    });
+  });
+
+  test('a second launch hands off and brings the window forward', async (t) => {
+    if (await screenIsLocked(t.signal)) {
+      t.skip('the screen is locked, and macOS gives no app the focus');
+      return;
+    }
+    // Arrange
+    await using home = await new TemporaryFiles().directory('cc-e2e-', {
+      parent: '/tmp',
+    });
+    await withApp(t, home.path, async ({ main, launchAgain }) => {
+      // Act
       // The event and not the state: a Space change can take the focus away
       // again at once. The handle exists only once the listener is registered.
       const focus = await main.evaluateHandle(({ app, BrowserWindow }) => ({
@@ -376,18 +426,23 @@ describe('the desktop app', { concurrency: true }, () => {
         }),
       }));
       await launchAgain();
-      const forward = await focus.evaluate(({ forward }) => forward);
+      using limit = timeout(10_000, { clock: globalThis, ref: true });
+      const forward = await untilAborted(
+        focus.evaluate(({ forward }) => forward),
+        limit.signal,
+      ).catch((error: unknown) => {
+        if (!limit.signal.aborted) throw error;
+        throw new Error(
+          'No window of the app got the focus in the 10 s after the second launch: browser-window-focus did not come.',
+          { cause: error },
+        );
+      });
       // Forward only as long as the check takes: hiding gives the focus back.
       await main.evaluate(({ app }) => {
         app.hide();
       });
 
       // Assert
-      assert.ok(links.some((text) => text.includes('Photos')));
-      assert.ok(links.some((text) => text.includes('Accounts')));
-      assert.notEqual(launched.front, pid);
-      assert.equal(launched.onScreen, 0);
-      assert.deepEqual(launched.window, { windows: 1, focused: false });
       assert.deepEqual(forward, { windows: 1, visible: true });
     });
   });
