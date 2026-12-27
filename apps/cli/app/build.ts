@@ -92,8 +92,7 @@ await rm(out, { recursive: true, force: true });
 // archive holds that build alone, an allowlist so that no source, test or
 // node_modules ships: main and preload bundle every import but electron.
 // Packager writes Info.plist, with the hash of the archive that Electron
-// checks, so the CLI's keys join it there. Electron's Info.plist would raise
-// the minimum macOS with each Electron major, so the app names its own.
+// checks, so the CLI's keys join it there.
 const [packaged] = await packager({
   dir: join(project, '../desktop'),
   out: join(out, 'packager'),
@@ -109,7 +108,6 @@ const [packaged] = await packager({
   extendInfo: {
     // Electron's own says developer tools.
     LSApplicationCategoryType: 'public.app-category.productivity',
-    LSMinimumSystemVersion: '26.0',
     LSUIElement: true,
     NSCalendarsFullAccessUsageDescription:
       'Context Compiler imports your calendars.',
@@ -363,6 +361,19 @@ for (const [source, file] of named)
 const lib = join(contents, 'Resources/lib', `darwin-${process.arch}`);
 await cp(libraries[0] ?? '', lib, { recursive: true });
 
+// macOS refuses to open the app below the minimum that its Info.plist names, but
+// a program built for a newer macOS fails only when the app starts it. So the
+// app needs what its most demanding program needs, and the approvals helper,
+// which is built next, is built for the same macOS.
+const minimum = await minimumMacOS(contents);
+await run('/usr/bin/plutil', [
+  '-replace',
+  'LSMinimumSystemVersion',
+  '-string',
+  minimum,
+  join(contents, 'Info.plist'),
+]);
+
 // The approvals helper keeps the user's approvals of connectors in a keychain
 // access group. macOS lets a program use that entitlement only with a
 // provisioning profile, so xcodebuild gets the profile and signs the helper
@@ -386,6 +397,7 @@ await run('xcodebuild', [
   join(out, 'approvals/derived-data'),
   '-allowProvisioningUpdates',
   '-quiet',
+  `MACOSX_DEPLOYMENT_TARGET=${minimum}`,
 ]);
 await run('xcodebuild', [
   '-exportArchive',
@@ -492,17 +504,45 @@ function entitlements(keys: readonly string[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n${keys.map((key) => `<key>${key}</key><true/>`).join('\n')}\n</dict></plist>\n`;
 }
 
-// The symbolic links and the files that are not Mach-O under folder, as macOS
-// file(1) tells them by their magic numbers.
+// The highest macOS that a Mach-O file under folder is built for, over each
+// architecture of the file.
+async function minimumMacOS(folder: string): Promise<string> {
+  const versions = await Promise.all(
+    (await machOFiles(folder)).map(async (file) => {
+      const { stdout } = await run('/usr/bin/vtool', ['-show-build', file]);
+      const found = [...stdout.matchAll(/^\s*minos (\S+)$/gm)];
+      if (found.length === 0)
+        throw new Error(`${file} names no minimum macOS.`);
+      return found.map(([, version]) => version ?? '');
+    }),
+  );
+  const highest = versions
+    .flat()
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+    .at(-1);
+  if (highest === undefined) throw new Error(`${folder} has no Mach-O file.`);
+  return highest;
+}
+
+// The symbolic links and the files that are not Mach-O under folder.
 async function notMachO(folder: string): Promise<Set<string>> {
-  const entries = (
+  const machO = new Set(await machOFiles(folder));
+  return new Set(
+    (await readdir(folder, { recursive: true, withFileTypes: true }))
+      .filter((entry) => !entry.isDirectory())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .filter((path) => !machO.has(path)),
+  );
+}
+
+// The Mach-O files under folder, as macOS file(1) tells them by their magic
+// numbers.
+async function machOFiles(folder: string): Promise<string[]> {
+  const files = (
     await readdir(folder, { recursive: true, withFileTypes: true })
   )
-    .map((entry) => ({ entry, path: join(entry.parentPath, entry.name) }))
-    .filter(({ entry }) => !entry.isDirectory());
-  const files = entries
-    .filter(({ entry }) => entry.isFile())
-    .map(({ path }) => path);
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name));
   const { stdout } = await run(
     '/usr/bin/file',
     ['--no-pad', '--print0', '--files-from', '-'],
@@ -515,9 +555,7 @@ async function notMachO(folder: string): Promise<Set<string>> {
       .filter(([, type]) => /^:\s*Mach-O /.test(type ?? ''))
       .map(([path]) => path),
   );
-  return new Set(
-    entries.map(({ path }) => path).filter((path) => !machO.has(path)),
-  );
+  return files.filter((path) => machO.has(path));
 }
 
 // A Developer ID certificate of the team in the login keychain, by its hash:

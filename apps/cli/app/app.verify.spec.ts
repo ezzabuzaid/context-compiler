@@ -352,23 +352,48 @@ describe('Context Compiler.app', { concurrency: true }, () => {
     });
   });
 
-  test('Info.plist names the app, keeps it out of the Dock, files it under productivity, pins its minimum macOS, holds the hash of its archive and asks only for the calendars and reminders', async () => {
+  test('Info.plist names the app, keeps it out of the Dock, files it under productivity, names the minimum macOS that its programs need, holds the hash of its archive and asks only for the calendars and reminders', async () => {
     // Arrange
     await using copy = await copyApp();
     const contents = join(copy.app, 'Contents');
     const { headerString } = getRawHeader(join(contents, 'Resources/app.asar'));
 
     // Act
-    const { stdout } = await run('/usr/bin/plutil', [
-      '-convert',
-      'json',
-      '-o',
-      '-',
-      join(contents, 'Info.plist'),
-    ]);
+    const [info, approvals] = await Promise.all(
+      [
+        'Info.plist',
+        'Helpers/Context Compiler Approvals.app/Contents/Info.plist',
+      ].map(async (file) => {
+        const { stdout } = await run('/usr/bin/plutil', [
+          '-convert',
+          'json',
+          '-o',
+          '-',
+          join(contents, file),
+        ]);
+        return dictionary.parse(JSON.parse(stdout));
+      }),
+    );
+    const minimums = await Promise.all(
+      (await machOFiles(contents)).map(async (file) => {
+        const { stdout } = await run('/usr/bin/vtool', [
+          '-show-build',
+          join(contents, file),
+        ]);
+        const versions = [...stdout.matchAll(/^\s*minos (\S+)$/gm)];
+        assert.notEqual(versions.length, 0, `${file} names no minimum macOS`);
+        return versions.map(([, version]) => version ?? '');
+      }),
+    );
 
     // Assert
-    const info = dictionary.parse(JSON.parse(stdout));
+    assert.ok(info);
+    assert.ok(approvals);
+    const needed = minimums
+      .flat()
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+      .at(-1);
+    assert.equal(approvals['LSMinimumSystemVersion'], needed);
     assert.partialDeepStrictEqual(info, {
       CFBundleIdentifier: 'com.ezzabuzaid.context-compiler',
       CFBundleName: 'Context Compiler',
@@ -376,7 +401,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       CFBundleShortVersionString: '0.0.1',
       CFBundleVersion: '1',
       LSApplicationCategoryType: 'public.app-category.productivity',
-      LSMinimumSystemVersion: '26.0',
+      LSMinimumSystemVersion: needed,
       LSUIElement: true,
       NSCalendarsFullAccessUsageDescription:
         'Context Compiler imports your calendars.',
