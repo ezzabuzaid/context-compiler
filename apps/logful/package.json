@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/exporter-logs-otlp-http": "0.300.0",
     "@opentelemetry/exporter-metrics-otlp-http": "0.300.0",
     "@opentelemetry/exporter-trace-otlp-http": "0.300.0",
@@ -16,8 +16,8 @@
     "@eltjs/elt-sqlite": "*",
     "@eltjs/sdk-web-crawler": "*",
     "@eltjs/source-web-pages": "0.0.1",
-    "@zukhruf/async": "^0.8.810",
-    "@zukhruf/shutdown": "^0.8.810",
-    "@zukhruf/sqlite-open": "^0.8.810"
+    "@zukhruf/async": "^0.8.833",
+    "@zukhruf/shutdown": "^0.8.833",
+    "@zukhruf/sqlite-open": "^0.8.833"
   }
 }
