@@ -11,7 +11,7 @@ Do not run `sync`, `setup`, `sync watch`, `delete <connector> --data` or `wareho
 
 ## Command-line tool
 
-While the installed app is older than the checkout, run each command of the checkout's CLI with `--directory`, `HOME` and `XDG_CONFIG_HOME` in temporary folders. A command gives the settings store that it opens the tables of the checkout, and the older app needs its own. `--help` and a usage error open no store.
+While the installed app is older than the checkout, run each command of the checkout's CLI with `--directory`, `HOME` and `XDG_CONFIG_HOME` in temporary folders. A command gives the settings store that it opens the tables of the checkout, and the older app needs its own. `--help`, `--version` and a usage error open no store.
 
 ```sh
 npx nx run cli:build
