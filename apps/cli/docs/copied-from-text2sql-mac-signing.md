@@ -13,7 +13,7 @@ Both take the Developer ID certificate from a base64 `.p12` into a keychain that
 - `scripts/sign-app.sh` signs with macOS's `codesign`, as Zed, Ghostty and Ollama do, and names the code of the app by its place. text2sql signs with `@electron/osx-sign`, which is a package of npm. Its `mac-signing.ts` keeps osx-sign from signing Electron's data files, each of which costs a request to Apple's timestamp service. That has no copy here, since `sign-app.sh` never picks a file by its bytes.
 - The certificate comes in through `openssl` and `security -i`, not through `apple-actions/import-codesign-certs`. That action is one more program that reads the certificate, and `security import -P` shows the password to each process of the machine.
 - The key id and the issuer id are options of `notarytool`; there is no profile in a keychain, since the run notarizes one time. text2sql's Forge notarizes, so it needs the profile.
-- `notarize.sh` reads the status of the submission and prints Apple's log when Apple refuses the app.
+- `notarize.sh` reads the status of the submission and prints Apple's log for each submission: it names why Apple refuses an app, and it can hold warnings about one that Apple accepts.
 - The download is a zip and no `.dmg`: text2sql's `.dmg` step failed two times when it detached the image. The zip has no extended attributes, because `unzip` leaves them as `._` files, which break the signature.
 - The secrets are in the environment `release`, which only a tag `v*` can use and the owner approves. The actions are pinned to commits.
 - There is no feed for an update inside the app, so there is no `latest-mac.yml`, no blockmap and no test of an update.
@@ -25,7 +25,7 @@ Why: the repository is public, and code signed with this certificate and identif
 ## Two places in this app, kept apart on purpose
 
 **`app/build.ts` `machOFiles()` and `minimumMacOS()` → `app/app.verify.spec.ts` `machOFiles()` and the test of `Info.plist`.**
-Both find the Mach-O files with the same `file --no-pad --print0 --files-from -` run and the same `Mach-O ` match. The build reads the highest `minos` of them with `vtool -show-build` and writes it as `LSMinimumSystemVersion`. The verify test reads it again and compares, and it also checks the signature of each file.
+Both find the Mach-O files with the same `file --no-pad --print0 --files-from -` run and the same `Mach-O ` match. The build reads the highest `minos` of them with `vtool -show-build` and writes it as `LSMinimumSystemVersion`. The verify test reads it again and compares. The build also refuses a file that the team did not sign, and the verify test checks more of each signature: the hardened runtime and the entitlements.
 
 - The test's `machOFiles()` returns the real paths of the Mach-O files, relative to `Contents`; the build's returns their paths as they lie in the bundle.
 - The test runs on a copy of the app, after the build.
