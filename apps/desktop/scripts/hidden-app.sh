@@ -1,7 +1,8 @@
 #!/bin/sh
 # Starts the built app under a name, hidden, with a folder of its own, so
-# several sessions can each look at their own app. The page comes from
-# desktop:dev, which they share, and the CLI is the stand-in of states/cli.ts.
+# several sessions can each look at their own app. out-of-reach.ts keeps it from
+# the person at the Mac, the page comes from desktop:dev, which they share, and
+# the CLI is the stand-in of states/cli.ts.
 # desktop:hidden runs it. In /tmp/context-compiler-hidden/<name>:
 #   state, lines   what the stand-in plays
 #   app            the copy of the build that runs, which a new build leaves as it is
@@ -37,5 +38,6 @@ printf all-good >"$folder/state"
 export ELECTRON_APP="$desktop/../../node_modules/electron/dist/Electron.app"
 export ELECTRON_RENDERER_URL=http://localhost:5737
 export CONTEXT_COMPILER_CLI="[\"node\",\"$desktop/states/cli.ts\",\"--folder\",\"$folder\"]"
-exec "$desktop/scripts/hidden-electron.sh" "$folder/app" \
+exec "$desktop/scripts/hidden-electron.sh" \
+  --require "$desktop/scripts/out-of-reach.ts" "$folder/app" \
   --user-data-dir="$folder/profile" --remote-debugging-port=0 2>"$folder/app.log"
