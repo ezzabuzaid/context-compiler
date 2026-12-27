@@ -1,23 +1,26 @@
 #!/bin/sh
-# Publishes what package-release.sh made and checked as the GitHub release of
-# the tag $1. The release stays a draft until GitHub gives back the same files,
-# so nobody sees half of one. gh needs a token that writes releases. Run it from
-# the workspace root.
+# Publishes the zip that package-release.sh made, with a file of its SHA-256, as
+# the GitHub release of the tag $1. The release stays a draft until GitHub gives
+# back the same files, so nobody sees half of one, and a tag is published once.
+# gh needs a token that writes releases. Run it from the workspace root; it needs
+# no Mac.
 set -eu
 
 tag=$1
-built="apps/cli/out/macos/Context Compiler.app/Contents/Resources/version.txt"
 zip="Context-Compiler-${tag#v}-arm64.zip"
 release=apps/cli/out/release
 
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+(cd "$release" && shasum -a 256 "$zip") > "$work/$zip.sha256"
+built="$work/version.txt"
+unzip -p "$release/$zip" 'Context Compiler.app/Contents/Resources/version.txt' > "$built"
 if [ "v$(head -n 1 "$built")" != "$tag" ] || grep -Fq '(uncommitted changes)' "$built"; then
-  printf '%s\n' "The built app is not $tag from two clean checkouts:" >&2
+  printf '%s\n' "The app is not $tag from two clean checkouts:" >&2
   cat "$built" >&2
   exit 1
 fi
-
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 
 # In a code block, a subject such as "@zukhruf follows elt" notifies nobody.
 {
@@ -42,8 +45,8 @@ if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); the
 fi
 
 gh release create "$tag" --draft --verify-tag --title "Context Compiler ${tag#v}" \
-  --notes-file "$work/notes.md" "$release/$zip" "$release/$zip.sha256"
+  --notes-file "$work/notes.md" "$release/$zip" "$work/$zip.sha256"
 gh release download "$tag" --dir "$work/download"
 cmp "$release/$zip" "$work/download/$zip"
-cmp "$release/$zip.sha256" "$work/download/$zip.sha256"
+cmp "$work/$zip.sha256" "$work/download/$zip.sha256"
 gh release edit "$tag" --draft=false

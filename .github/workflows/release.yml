@@ -3,6 +3,14 @@ name: Release
 # Builds, signs, notarizes and publishes Context Compiler.app when a tag of
 # cli:release-tag is pushed. Started by hand, it proves that a runner can
 # install and build this branch with a commit of elt, and needs no secret.
+#
+# Each job runs on a machine of its own and holds one right at most. An npm
+# package can change whatever runs after it on its machine, so the machine with
+# the certificate and the App Store Connect key runs none, and neither does the
+# one that can write to this repository. SHA-256 sums join the jobs.
+#
+# This repository is public, so everyone can download the artifacts of a run:
+# they hold the app alone, as the release does.
 on:
   push:
     tags: ['v*']
@@ -19,24 +27,35 @@ defaults:
     working-directory: context-compiler
 
 jobs:
-  # Everything up to the signing. A tag passes it before the owner is asked to
-  # approve the release job.
+  # No secret. A tag passes it before the owner is asked to approve the signing.
   build:
     runs-on: xcode-27
     timeout-minutes: 60
     permissions:
       contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - name: Prepare both repositories
         uses: $/.github/actions/prepare
         with:
           elt-commit: ${{ inputs.elt }}
 
+      - name: Build elt
+        working-directory: elt
+        env:
+          NX_PARALLEL: 100%
+        run: npx nx run-many -t build
+
       - name: Check that nothing is uncommitted
         run: npx nx run cli:deploy-check
 
       - name: Build the app without a signature
-        run: npx nx run cli:app --unsigned
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            export RELEASE_TAG="$GITHUB_REF_NAME"
+          fi
+          npx nx run cli:app --unsigned
 
       # publish-release.sh refuses such an app, but only after the notarization.
       - name: Check the commits that the app names
@@ -48,30 +67,62 @@ jobs:
             exit 1
           fi
 
-  # It builds again: only the zip and its checksum leave a runner.
-  release:
+      # tar keeps the links and the modes, which an artifact of a folder loses.
+      - name: Pack the app
+        id: pack
+        run: |
+          mkdir "$RUNNER_TEMP/unsigned"
+          /usr/bin/tar --no-xattrs --no-mac-metadata -czf "$RUNNER_TEMP/unsigned/app.tar.gz" \
+            -C apps/cli/out/macos 'Context Compiler.app'
+          sha256=$(shasum -a 256 "$RUNNER_TEMP/unsigned/app.tar.gz" | cut -d ' ' -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      # A week, so that a later job can run again.
+      - name: Hand the app over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned/app.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  # The only machine with a secret. It has this repository alone, and it runs
+  # GitHub's own actions, scripts of apps/cli/scripts and programs of macOS and
+  # Xcode: nothing of a registry, and nothing out of the app that it signs.
+  sign:
     needs: build
     if: github.event_name == 'push'
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 60
     environment: release
-    # Two tags never release at once, and a release is never cancelled.
-    concurrency:
-      group: release
-      cancel-in-progress: false
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
     steps:
-      - name: Prepare both repositories
-        uses: $/.github/actions/prepare
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: context-compiler
+          persist-credentials: false
 
-      - name: Check that nothing is uncommitted
-        run: npx nx run cli:deploy-check
+      # Beside the checkout, so that no artifact can replace a script in it.
+      - name: Fetch the unsigned app
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned
 
-      # Nx takes these builds from its cache in the signed build, so no build
-      # tool but the app's own runs while the certificate is there.
-      - name: Build what the app bundles
-        run: npx nx run-many -t build -p cli,desktop
+      # macOS's tar refuses an entry that leads out of the folder.
+      - name: Check and unpack the app
+        env:
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          printf '%s  %s\n' "$SHA256" "$RUNNER_TEMP/unsigned/app.tar.gz" | shasum -a 256 --check
+          mkdir -p apps/cli/out/macos
+          /usr/bin/tar -xzf "$RUNNER_TEMP/unsigned/app.tar.gz" -C apps/cli/out/macos
 
       - name: Import the certificate
         id: certificate
@@ -80,10 +131,8 @@ jobs:
           APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
         run: sh apps/cli/scripts/import-certificate.sh "$RUNNER_TEMP/release.keychain-db"
 
-      - name: Build, sign and verify the app
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: npx nx run cli:verify-app
+      - name: Sign the app
+        run: sh apps/cli/scripts/sign-app.sh
 
       # import-certificate.sh deletes the keychain itself when it fails.
       - name: Delete the certificate
@@ -97,8 +146,89 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
         run: sh apps/cli/scripts/notarize.sh
 
-      - name: Package the app and check the download
-        run: sh apps/cli/scripts/package-release.sh
+      - name: Package the app
+        id: package
+        run: |
+          sh apps/cli/scripts/package-release.sh
+          sha256=$(shasum -a 256 "apps/cli/out/release/Context-Compiler-${GITHUB_REF_NAME#v}-arm64.zip" | cut -d ' ' -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Hand the download over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: context-compiler/apps/cli/out/release/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  # No secret. It runs the app out of the download, which the machine that signed
+  # it never does.
+  verify:
+    needs: sign
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Prepare both repositories
+        uses: $/.github/actions/prepare
+
+      - name: Fetch the download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: context-compiler/apps/cli/out/release
+
+      - name: Check the download
+        env:
+          SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: |
+          printf '%s  %s\n' "$SHA256" "apps/cli/out/release/Context-Compiler-${GITHUB_REF_NAME#v}-arm64.zip" | shasum -a 256 --check
+          sh apps/cli/scripts/verify-release.sh "$GITHUB_REF_NAME"
+
+      - name: Check what the app does
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: npx nx run cli:verify-app --excludeTaskDependencies
+
+  # The only job that can write to this repository. It needs no Mac, and GitHub
+  # has too few of them.
+  publish:
+    needs: [sign, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Two runs of one tag would delete each other's draft.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      # The history and the tags are for the release notes.
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: context-compiler
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Fetch the download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+
+      - name: Check the download
+        env:
+          SHA256: ${{ needs.sign.outputs.sha256 }}
+        run: |
+          mkdir -p apps/cli/out/release
+          zip="Context-Compiler-${GITHUB_REF_NAME#v}-arm64.zip"
+          mv "$RUNNER_TEMP/signed/$zip" apps/cli/out/release/
+          printf '%s  %s\n' "$SHA256" "apps/cli/out/release/$zip" | shasum -a 256 --check
 
       - name: Publish the release
         env:

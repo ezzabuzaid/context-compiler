@@ -1,5 +1,5 @@
 name: Prepare both repositories
-description: Checks out this repository and elt beside it, as context-compiler and elt in the workspace, installs both and builds elt, so that a step in context-compiler builds the app.
+description: Checks out this repository and elt beside it, as context-compiler and elt in the workspace, and installs both. For a release tag it refuses a commit that is not on main.
 
 inputs:
   elt-commit:
@@ -9,8 +9,8 @@ inputs:
 runs:
   using: composite
   steps:
-    # The history and the tags are for the release notes. The files of old
-    # commits are not needed.
+    # Of both the whole history, which tells whether main holds the commit. The
+    # files of old commits are not needed.
     - name: Check out this repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -36,7 +36,18 @@ runs:
         repository: ezzabuzaid/elt
         ref: ${{ steps.elt.outputs.commit }}
         path: elt
+        fetch-depth: 0
+        filter: blob:none
         persist-credentials: false
+
+    # Before the install runs code of either commit.
+    - name: Check that main holds both commits
+      if: github.event_name == 'push'
+      shell: bash
+      working-directory: context-compiler
+      run: |
+        sh apps/cli/scripts/pushed-commit.sh .
+        sh apps/cli/scripts/pushed-commit.sh ../elt
 
     # The app embeds this Node.js. No npm cache: another run could have written
     # it.
@@ -63,10 +74,3 @@ runs:
       shell: bash
       working-directory: elt
       run: npm ci --no-audit --include=dev
-
-    - name: Build elt
-      shell: bash
-      working-directory: elt
-      env:
-        NX_PARALLEL: 100%
-      run: npx nx run-many -t build

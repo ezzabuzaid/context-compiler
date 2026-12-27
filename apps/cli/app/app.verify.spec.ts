@@ -320,7 +320,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       ]),
       'Helpers/transcribe-local': signed([]),
       'Helpers/zukhruf-power-events': signed([]),
-      // xcodebuild's signature, with the keychain group of its profile.
+      // sign-app.sh signs it with the keychain group that its profile allows.
       'Helpers/Context Compiler Approvals.app/Contents/MacOS/Context Compiler Approvals':
         signed([
           'com.apple.application-identifier',
@@ -352,6 +352,22 @@ describe('Context Compiler.app', { concurrency: true }, () => {
         jit,
       ]),
     });
+  });
+
+  test('macOS runs the approvals helper: its profile allows its entitlements and the certificate that signed it', async () => {
+    // Arrange
+    await using copy = await copyApp();
+    const name = 'Context Compiler Approvals';
+
+    // Act: with no command it reads no approval and prints its usage.
+    const { exitCode } = await new Command(
+      join(copy.app, `Contents/Helpers/${name}.app/Contents/MacOS`, name),
+      [],
+      { env: { HOME: copy.home, PATH: launchdPath }, clock: globalThis },
+    ).run();
+
+    // Assert
+    assert.equal(exitCode, 64);
   });
 
   test('Info.plist names the app, keeps it out of the Dock, files it under productivity, names the minimum macOS that its programs need, holds the hash of its archive and asks only for the calendars and reminders', async () => {

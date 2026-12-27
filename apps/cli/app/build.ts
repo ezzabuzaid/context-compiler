@@ -21,7 +21,6 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { FuseV1Options, FuseVersion, flipFuses } from '@electron/fuses';
-import { sign } from '@electron/osx-sign';
 import { packager } from '@electron/packager';
 import { isErrno } from '@zukhruf/fs';
 import { Command, type Completed, ExitError } from '@zukhruf/process';
@@ -37,14 +36,13 @@ async function run(
   input?: string,
 ): Promise<Completed> {
   const completed = await new Command(file, args, {
+    cwd: workspace,
     env: process.env,
     clock: globalThis,
   }).run({ input });
   if (completed.exitCode !== 0) throw new ExitError(basename(file), completed);
   return completed;
 }
-
-const { identifier, team } = appBundle;
 
 // The version of a release is its tag, which the release workflow gives. A
 // build without one is local: 0.0.0, below every release. Info.plist takes
@@ -61,14 +59,15 @@ if (
   );
 const version = (releaseTag ?? localTag).slice(1);
 
-// A machine without the certificate, such as the release workflow's build with
-// no secret, proves everything up to the signing with --unsigned. That app does
-// not open: the fuses change it after its last signature.
+// The release workflow signs on another machine, which holds the certificate
+// and runs no npm package, so it builds with --unsigned. That app does not open:
+// the fuses change it after its last signature.
 const {
   values: { unsigned },
 } = parseArgs({ options: { unsigned: { type: 'boolean', default: false } } });
 
 const project = fileURLToPath(new URL('..', import.meta.url));
+const workspace = join(project, '../..');
 // Not in dist: cli:build's cached outputs are the scripts in it, and a restore
 // of them would write into the bundle (#9851).
 const out = join(project, 'out/macos');
@@ -83,24 +82,20 @@ const helpers = [
   {
     specifier: '@eltjs/source-apple-macos/vision-worker',
     name: bundledHelpers['vision-worker'],
-    entitlements: [],
   },
   {
     specifier: '@eltjs/transcription-local/transcribe-local',
     name: bundledHelpers['transcribe-local'],
-    entitlements: [],
   },
   {
     specifier: '@eltjs/sdk-apple-eventkit/eventkit-helper',
     name: bundledHelpers['eventkit-helper'],
-    entitlements: ['com.apple.security.personal-information.calendars'],
   },
   {
     specifier: '@zukhruf/powerd/helper',
     name: bundledHelpers['power-events'],
-    entitlements: [],
   },
-] as const;
+];
 
 // Modules that start a worker thread from a file beside them, by the bundled
 // module that starts it and the file it names.
@@ -128,7 +123,7 @@ const [packaged] = await packager({
   dir: join(project, '../desktop'),
   out: join(out, 'packager'),
   name: appBundle.name,
-  appBundleId: identifier,
+  appBundleId: appBundle.identifier,
   appVersion: version,
   buildVersion: version,
   asar: true,
@@ -409,7 +404,6 @@ await run('/usr/bin/plutil', [
   join(contents, 'Info.plist'),
 ]);
 
-// The approvals helper, which this build signs below.
 const approvals = join(project, 'app/approvals');
 const archive = join(out, 'approvals/Approvals.xcarchive');
 await run('xcodebuild', [
@@ -465,126 +459,19 @@ if (unsigned) {
   process.exit();
 }
 
-const signer = await identity();
+await run('sh', ['apps/cli/scripts/sign-app.sh']);
 
-// osx-sign takes every file in Contents/MacOS for the app's executable and
-// signs them in the order it lists them, but codesign refuses the app's
-// executable while the CLI beside it is unsigned. So the CLI is signed here
-// first. V8 compiles JavaScript to machine code at run time, and the CLI's
-// Node.js also needs memory that is writable and executable. The user grants
-// the app, and launchd runs the CLI, so the CLI takes the app's identifier:
-// with the same team, it meets the app's designated requirement.
-const cliEntitlements = join(sea, 'cli.entitlements');
-await writeFile(
-  cliEntitlements,
-  entitlements([
-    'com.apple.security.cs.allow-jit',
-    'com.apple.security.cs.allow-unsigned-executable-memory',
-  ]),
-);
-await run('codesign', [
-  '--force',
-  '--options',
-  'runtime',
-  '--timestamp',
-  '--identifier',
-  identifier,
-  '--entitlements',
-  cliEntitlements,
-  '--sign',
-  signer,
-  cli,
-]);
-
-// The approvals helper keeps the user's approvals of connectors in a keychain
-// access group. macOS lets a program use that entitlement only when a
-// provisioning profile in the program allows it for the certificate that signed
-// it. The profile is a file of the repository, as Zed's is: it is no secret,
-// every copy of the app holds it, and it is valid to 2044-12-08. So neither a
-// Mac nor a runner asks Apple for one. It names the certificates of the team
-// that existed on 2026-12-13; a newer one needs a new profile.
-await cp(
-  join(approvals, 'Approvals.provisionprofile'),
-  join(approvalsHelper, 'Contents/embedded.provisionprofile'),
-);
-const approvalsEntitlements = join(out, 'approvals/Approvals.entitlements');
-await writeFile(
-  approvalsEntitlements,
-  (
-    await readFile(join(approvals, 'Approvals/Approvals.entitlements'), 'utf8')
-  ).replaceAll('$(AppIdentifierPrefix)', `${team}.`),
-);
-for (const [key, value] of [
-  ['com.apple.application-identifier', `${team}.${identifier}.approvals`],
-  ['com.apple.developer.team-identifier', team],
-] as const)
-  await run('/usr/bin/plutil', [
-    '-insert',
-    key.replaceAll('.', String.raw`\.`),
-    '-string',
-    value,
-    approvalsEntitlements,
-  ]);
-await run('codesign', [
-  '--force',
-  '--options',
-  'runtime',
-  '--timestamp',
-  '--entitlements',
-  approvalsEntitlements,
-  '--sign',
-  signer,
-  approvalsHelper,
-]);
 // macOS kills a program whose profile does not allow its entitlements or its
 // certificate, and no check of the signature tells. With no command the helper
-// reads no approval and ends with its usage, 64.
+// reads no approval and ends with its usage, 64. cli:verify-app proves the same
+// of a release, but install-app installs a build that no test has seen.
 const started = await new Command(
   join(approvalsHelper, 'Contents/MacOS', approvalsName),
   [],
   { env: process.env, clock: globalThis },
 ).run();
 if (started.exitCode !== 64) throw new ExitError(approvalsName, started);
-
-// osx-sign signs the rest inside out, each nested program and library first
-// and the app last, with the hardened runtime and a timestamp, and then
-// verifies the app with codesign --verify --deep --strict. It picks the files
-// to sign by a sniff of their bytes, which takes Electron's data files for
-// code: one signature, and one request to Apple's timestamp service, for
-// each. So only Mach-O files are signed; the app's signature seals every
-// other file (see docs/copied-from-text2sql-mac-signing.md).
-const notCode = await notMachO(contents);
-await sign({
-  app,
-  identity: signer,
-  ignore: (file) =>
-    file === cli ||
-    file === approvalsHelper ||
-    file.startsWith(`${approvalsHelper}/`) ||
-    notCode.has(file),
-  optionsForFile: (file) => {
-    const helper = helpers.find(
-      ({ name }) => file === join(contents, 'Helpers', name),
-    );
-    if (helper !== undefined)
-      return {
-        entitlements: [...helper.entitlements],
-        additionalArguments: ['--identifier', `${identifier}.${helper.name}`],
-      };
-    if (file.startsWith(join(contents, 'Resources/')))
-      return { entitlements: [] };
-    // Chromium's own sets for its renderer, GPU and plugin helpers.
-    if (/\((?:GPU|Plugin|Renderer)\)\.app/.test(file)) return {};
-    // The window and the tray use no camera, microphone, location or photos,
-    // which osx-sign's default for the rest of Electron allows.
-    return { entitlements: ['com.apple.security.cs.allow-jit'] };
-  },
-});
 process.stdout.write(`${relative(process.cwd(), app)}\n`);
-
-function entitlements(keys: readonly string[]): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n${keys.map((key) => `<key>${key}</key><true/>`).join('\n')}\n</dict></plist>\n`;
-}
 
 // The highest macOS that a Mach-O file under folder is built for, over each
 // architecture of the file.
@@ -604,17 +491,6 @@ async function minimumMacOS(folder: string): Promise<string> {
     .at(-1);
   if (highest === undefined) throw new Error(`${folder} has no Mach-O file.`);
   return highest;
-}
-
-// The symbolic links and the files that are not Mach-O under folder.
-async function notMachO(folder: string): Promise<Set<string>> {
-  const machO = new Set(await machOFiles(folder));
-  return new Set(
-    (await readdir(folder, { recursive: true, withFileTypes: true }))
-      .filter((entry) => !entry.isDirectory())
-      .map((entry) => join(entry.parentPath, entry.name))
-      .filter((path) => !machO.has(path)),
-  );
 }
 
 // The Mach-O files under folder, as macOS file(1) tells them by their magic
@@ -638,24 +514,4 @@ async function machOFiles(folder: string): Promise<string[]> {
       .map(([path]) => path),
   );
   return files.filter((path) => machO.has(path));
-}
-
-// A Developer ID certificate of the team in the keychains that macOS searches,
-// by its hash: they may hold several of the same name, which codesign refuses as
-// ambiguous. macOS ties a grant to the team, not to one certificate.
-async function identity(): Promise<string> {
-  const { stdout } = await run('security', [
-    'find-identity',
-    '-v',
-    '-p',
-    'codesigning',
-  ]);
-  const found = new RegExp(
-    `([0-9A-F]{40}) "Developer ID Application: [^"]+\\(${team}\\)"`,
-  ).exec(stdout);
-  if (found?.[1] === undefined)
-    throw new Error(
-      `No Developer ID Application certificate of team ${team} in the keychain.`,
-    );
-  return found[1];
 }

@@ -14,18 +14,22 @@ if ! printf '%s\n' "$tag" | grep -Eqx 'v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}' |
   exit 1
 fi
 
-# Prints the commit of the checkout $1 when GitHub's main holds it.
-pushed() {
-  git -C "$1" fetch --quiet origin main
-  if ! git -C "$1" merge-base --is-ancestor HEAD origin/main; then
-    printf '%s\n' "The commit of $(git -C "$1" rev-parse --show-toplevel) is not on GitHub's main: push it first." >&2
-    return 1
-  fi
-  git -C "$1" rev-parse HEAD
-}
+# Two versions of a @zukhruf package do not build together: elt's packages would
+# run against the copy of this repository.
+apart=$(jq --raw-output --slurp '
+  map(.packages
+    | with_entries(select(.key | test("^node_modules/@zukhruf/[^/]+$")) | .value |= .version)) as [$here, $elt]
+  | $here | to_entries[] | select(($elt[.key] // .value) != .value)
+  | "  \(.key | ltrimstr("node_modules/")) is \(.value) here and \($elt[.key]) in elt"
+' package-lock.json ../elt/package-lock.json)
+if [ -n "$apart" ]; then
+  printf '%s\n' 'The lockfiles of this repository and elt name different versions:' "$apart" \
+    'Bring them level and push: the pre-push hook moves this repository to the version of ../elt when you push a commit to main. Then make the tag.' >&2
+  exit 1
+fi
 
-commit=$(pushed .)
-elt=$(pushed ../elt)
+commit=$(sh apps/cli/scripts/pushed-commit.sh .)
+elt=$(sh apps/cli/scripts/pushed-commit.sh ../elt)
 
 if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
   printf '%s\n' "GitHub already has the tag $tag." >&2

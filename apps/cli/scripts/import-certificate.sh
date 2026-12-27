@@ -1,9 +1,9 @@
 #!/bin/sh
 # Puts the Developer ID certificate that signs a release into a new keychain at
-# the path $1, and that keychain into the search list, where build.ts and
+# the path $1, and that keychain into the search list, where sign-app.sh and
 # codesign find it. The certificate is the base64 of a .p12 in
 # APPLE_DEVELOPER_ID_CERT_P12, and its password is in
-# APPLE_DEVELOPER_ID_CERT_PASSWORD. Delete the keychain after the build with
+# APPLE_DEVELOPER_ID_CERT_PASSWORD. Delete the keychain after the signing with
 # `security delete-keychain <path>`, which also takes it out of the search list.
 #
 # `security import -P` and `-p` show a password to every process on the machine,
