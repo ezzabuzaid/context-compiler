@@ -85,6 +85,68 @@ test('each narrowing flag of setup applies to the --connector before it, and a s
   assert.deepEqual(settings.saved(), { enabled: [], disabled: [] });
 });
 
+test('sync and sync watch of a named connector make a store that is not there, and refuse a name no connector has and a connector that is off', async (t) => {
+  // Each refusal comes before the CLI reaches a warehouse.
+  const refusal = async (...args: string[]) => {
+    await using scratch = await new TemporaryFiles().directory('cli-main-');
+    const run = await new Command(
+      process.execPath,
+      [main, '--directory', join(scratch.path, 'Imports'), ...args, '--json'],
+      {
+        name: args.join(' '),
+        env: { ...process.env, HOME: scratch.path },
+        clock: globalThis,
+      },
+    ).run({ signal: t.signal });
+    const answer: unknown = JSON.parse(run.stdout);
+    return { exitCode: run.exitCode, answer };
+  };
+
+  const [unknown, unknownWatch, off, offWatch] = await Promise.all([
+    refusal('sync', '--connector', 'books', 'nots'),
+    refusal('sync', 'watch', '--connector', 'books', 'nots'),
+    refusal('sync', '--connector', 'books'),
+    refusal('sync', 'watch', '--connector', 'books'),
+  ]);
+
+  assert.equal(unknown.exitCode, 1);
+  assert.match(
+    JSON.stringify(unknown.answer),
+    /^\{"error":"Unknown connector nots\. The connectors are .*\bbooks\b.*\."\}$/,
+  );
+  assert.deepEqual(unknownWatch, unknown);
+  assert.deepEqual(off, {
+    exitCode: 1,
+    answer: { error: 'No connector is enabled; run: setup' },
+  });
+  assert.deepEqual(offWatch, {
+    exitCode: 1,
+    answer: { error: 'books is not enabled; run: enable books' },
+  });
+});
+
+test('the help of sync and sync watch lists the connectors', async (t) => {
+  await using scratch = await new TemporaryFiles().directory('cli-main-');
+  const help = (...args: string[]) =>
+    new Command(
+      process.execPath,
+      [main, '--directory', scratch.path, ...args, '--help'],
+      {
+        name: args.join(' '),
+        env: { ...process.env, HOME: scratch.path },
+        clock: globalThis,
+      },
+    ).run({ signal: t.signal });
+
+  const sync = await help('sync');
+  const watch = await help('sync', 'watch');
+
+  assert.equal(sync.exitCode, 0, sync.stderr);
+  assert.match(sync.stdout, /choices:[^)]*"books"/);
+  assert.equal(watch.exitCode, 0, watch.stderr);
+  assert.match(watch.stdout, /choices:[^)]*"books"/);
+});
+
 test('enable and disable print the selections as JSON, and connectors that two processes turn off at once are both off', async (t) => {
   await using scratch = await new TemporaryFiles().directory('cli-main-');
   // enable and disable change only the settings, so the CLI reaches no

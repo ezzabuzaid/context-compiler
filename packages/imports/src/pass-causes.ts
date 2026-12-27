@@ -51,6 +51,18 @@ export function keepCause(
   });
 }
 
+// The error of an import that failed since its connector is not loaded. That is
+// no failure to connect, which only a host that loads the connector can have.
+export function keepUnloaded(
+  settings: Settings,
+  connector: string,
+  error: string,
+): void {
+  saving(() => {
+    settings.causes.importFailed(connector, error);
+  });
+}
+
 // The causes of the passes of one import, which one process runs at a time.
 export class PassCauses {
   readonly #settings: Settings;

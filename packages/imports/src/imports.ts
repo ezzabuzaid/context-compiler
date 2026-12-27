@@ -32,7 +32,7 @@ import { Narrowables } from './narrowables.ts';
 import { choiceLists, describeNarrowing } from './narrowing.ts';
 import { owners } from './owners.ts';
 import type { Parsing } from './parsing.ts';
-import { keepCause } from './pass-causes.ts';
+import { keepCause, keepUnloaded } from './pass-causes.ts';
 import {
   clearBefore,
   clearOwned,
@@ -152,19 +152,6 @@ export class Imports implements Disposable {
     return this.connectors.map(({ name }) => name);
   }
 
-  // A connector with a saved selection is known also when it is not loaded, so
-  // a user connector whose folder is gone can be turned off, and its sync says
-  // why it does not load.
-  get known(): readonly string[] {
-    const { enabled, disabled } = this.saved();
-    return [
-      ...new Set([
-        ...this.names,
-        ...[...enabled, ...disabled].map(({ connector }) => connector),
-      ]),
-    ];
-  }
-
   connector(name: string): Connector {
     const connector = this.#loaded(name);
     if (connector === undefined) throw new Error(`Unknown connector ${name}`);
@@ -211,14 +198,14 @@ export class Imports implements Disposable {
 
   // Saves for every host that nothing imports a connector which this process
   // cannot load, once it owns the import: another process that owns it loaded
-  // the connector and imports it now.
+  // the connector and imports it now. Gives whether nothing imports it.
   async #saveMiss(
     settings: Settings,
     selection: Selection,
     wait?: CampaignOptions,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { connector } = selection;
-    if (settings.unimported.since(connector) !== undefined) return;
+    if (settings.unimported.since(connector) !== undefined) return true;
     await using owner = await owners(
       settings,
       settings.directory(selection),
@@ -226,6 +213,7 @@ export class Imports implements Disposable {
     ).campaign(wait);
     if (owner !== undefined && this.#loaded(connector) === undefined)
       settings.unimported.missed(connector);
+    return settings.unimported.since(connector) !== undefined;
   }
 
   // What each list of a connector offers; opening the app is also what makes
@@ -359,8 +347,17 @@ export class Imports implements Disposable {
     return this.#loaded(name)?.title ?? name;
   }
 
+  // A connector with a saved selection is known also when it is not loaded, so
+  // a user connector whose folder is gone can be turned off, and its sync says
+  // why it does not load.
   #checkKnown(names: readonly string[]): void {
-    const { known } = this;
+    const { enabled, disabled } = this.saved();
+    const known = [
+      ...new Set([
+        ...this.names,
+        ...[...enabled, ...disabled].map(({ connector }) => connector),
+      ]),
+    ];
     const unknown = names.filter((name) => !known.includes(name));
     if (unknown.length > 0)
       throw new Error(
@@ -400,6 +397,7 @@ export class Imports implements Disposable {
     observer: SyncObserver,
     signal: AbortSignal,
   ): Promise<boolean> {
+    this.#checkKnown(only ?? []);
     const errors: unknown[] = [];
     const loaded = await this.#each(only, observer, signal, async (run) => {
       const { settings, flights, connector, selection, show } = run;
@@ -539,6 +537,7 @@ export class Imports implements Disposable {
     observer: WatchObserver,
     signal: AbortSignal,
   ): Promise<void> {
+    this.#checkKnown(only ?? []);
     using settings = new Settings(this.root);
     for (const name of only ?? [])
       if (!settings.enabled().some(({ connector }) => connector === name))
@@ -687,6 +686,9 @@ export class Imports implements Disposable {
                 timeout: Number.POSITIVE_INFINITY,
                 signal: ended,
               })
+                .then((nothingImports) => {
+                  if (nothingImports) this.#keepUnloaded(settings, selection);
+                })
                 .catch((error: unknown) => broken.abort(error))
                 .finally(() => {
                   missed.delete(directory);
@@ -839,6 +841,14 @@ export class Imports implements Disposable {
         : [];
     if (selections.length === 0 && deleted.length === 0)
       throw new Error('No connector is enabled; run: setup');
+    const wanted =
+      only?.map((name) => {
+        const selection = selections.find(
+          ({ connector }) => connector === name,
+        );
+        if (selection === undefined) throw new Error(notEnabled(name));
+        return selection;
+      }) ?? selections;
     await this.#warehouse.declare();
     // Syncs and watches read the files they store.
     await this.#parsing.prepare();
@@ -848,10 +858,8 @@ export class Imports implements Disposable {
     // The enabled connectors that are not loaded cannot sync, and the others
     // still do.
     const unloaded: Selection[] = [];
-    for (const name of only ?? selections.map(({ connector }) => connector)) {
-      const selection = selections.find(({ connector }) => connector === name);
-      if (selection === undefined) throw new Error(notEnabled(name));
-      const connector = this.#loaded(name);
+    for (const selection of wanted) {
+      const connector = this.#loaded(selection.connector);
       if (connector === undefined) {
         await this.#saveMiss(settings, selection);
         unloaded.push(selection);
@@ -870,7 +878,7 @@ export class Imports implements Disposable {
     for (const selection of unloaded) {
       const { connector: name } = selection;
       show({ name, title: this.title(name) })(
-        failed({ name }, this.#whyUnloaded(settings, selection)),
+        failed({ name }, this.#keepUnloaded(settings, selection)),
       );
     }
     await Promise.all([
@@ -1020,13 +1028,15 @@ export class Imports implements Disposable {
     return failure && { kind: 'not-connected', ...failure };
   }
 
-  // Why an enabled connector that is not loaded cannot sync, in the words of
-  // its status.
-  #whyUnloaded(settings: Settings, selection: Selection): string {
+  // Keeps why an enabled connector that is not loaded cannot be imported, in
+  // the words of its status, as the error of its newest import, and gives it.
+  #keepUnloaded(settings: Settings, selection: Selection): string {
     const { connector } = selection;
     const refusal = this.#refusal(settings, selection);
     if (refusal === undefined) throw new TypeError(`${connector} is loaded`);
-    return refused(connector, refusal);
+    const error = refused(connector, refusal);
+    keepUnloaded(settings, connector, error);
+    return error;
   }
 
   [Symbol.dispose](): void {

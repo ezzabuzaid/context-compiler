@@ -1462,6 +1462,17 @@ test('a sync or a watch of a connector that is off is refused, and so is a name 
   await assert.rejects(watch, {
     message: 'notes is not enabled; run: enable notes',
   });
+  const unknown = {
+    message: 'Unknown connector nots. The connectors are notes, tasks.',
+  };
+  await assert.rejects(
+    imports.sync(['tasks', 'nots'], new Quiet(), t.signal),
+    unknown,
+  );
+  await assert.rejects(
+    imports.watch(['tasks', 'nots'], new Quiet(), t.signal),
+    unknown,
+  );
   assert.throws(() => imports.enable(['tasks', 'nots']), {
     message: 'Unknown connector nots. The connectors are notes, tasks.',
   });
@@ -1472,6 +1483,58 @@ test('a sync or a watch of a connector that is off is refused, and so is a name 
     enabled: [everything('tasks')],
     disabled: [everything('notes')],
   });
+});
+
+test('a sync of a connector that is off is refused also while no warehouse answers', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  const tasks = new App({ home: ['call'] });
+  await using cli = await openImports({ notes, tasks }, t.signal);
+  const { imports, url } = cli;
+  imports.enable(['notes', 'tasks']);
+  imports.disable(['notes']);
+  // Only a session of another database can close this one.
+  const server = new URL(url);
+  const database = server.pathname.slice(1);
+  server.pathname = '/postgres';
+  await query(
+    server.href,
+    `ALTER DATABASE "${database}" ALLOW_CONNECTIONS false`,
+  );
+
+  const sync = imports.sync(['tasks', 'notes'], new Quiet(), t.signal);
+
+  await assert.rejects(sync, {
+    message: 'notes is not enabled; run: enable notes',
+  });
+});
+
+test('a sync and a watch of a connector that is not loaded keep that as the error of its newest import, over an older one that no pass has', async (t) => {
+  await using cli = await openImports({}, t.signal);
+  const { imports, root } = cli;
+  using settings = new Settings(root);
+  settings.select([everything('gone')], {
+    facts: () => ({ narrowsBy: () => false, datedBy: null }),
+  });
+  const unloaded = /gone.* could not be loaded/;
+
+  settings.causes.importFailed('gone', 'its claim file is broken');
+  await imports.sync(undefined, new Quiet(), t.signal);
+  const synced = settings.causes.unrecorded('gone');
+  settings.causes.importFailed('gone', 'its claim file is broken');
+  const stop = new AbortController();
+  let watched: boolean;
+  {
+    await using _ = stopped(
+      imports.watch(undefined, new Quiet(), stop.signal),
+      stop,
+    );
+    watched = await eventually(() =>
+      unloaded.test(settings.causes.unrecorded('gone') ?? ''),
+    );
+  }
+
+  assert.match(synced ?? '', unloaded);
+  assert.ok(watched);
 });
 
 // What status says of the passes of a connector that is on.

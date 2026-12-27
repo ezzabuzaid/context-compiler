@@ -1,10 +1,6 @@
 import { inspect, isDeepStrictEqual } from 'node:util';
 
-import {
-  type Command as Declaration,
-  InvalidArgumentError,
-  Option,
-} from 'commander';
+import { type Command as Declaration, Option } from 'commander';
 import postgres from 'postgres';
 
 import type { ConnectorStatus } from '@workspace/imports';
@@ -30,13 +26,15 @@ export class SyncCommand extends Command {
 
   protected configure(declaration: Declaration): void {
     // A copy lives in sync watch's --connector: change both. The help names the
-    // loaded connectors.
+    // loaded connectors. The sync checks the names: one that is not loaded can
+    // be known by its selection, and a command makes the store that has it only
+    // once it runs.
     declaration.addOption(
       new Option('--connector <connector...>', 'sync only these connectors')
         .choices(this.imports.names)
         .argParser((name, before: readonly string[] | undefined) => [
           ...(before ?? []),
-          this.#known(name),
+          name,
         ]),
     );
     new SyncWatchCommand(this.imports, this.signal).attach(declaration);
@@ -52,19 +50,16 @@ export class SyncCommand extends Command {
     return undefined;
   }
 
-  #known(name: string): string {
-    const { known } = this.imports;
-    if (known.includes(name)) return name;
-    throw new InvalidArgumentError(`Allowed choices are ${known.join(', ')}.`);
-  }
-
   // Syncs as the terminal does, and prints the outcome of each connector. What
   // failed before is read before the sync and not beside it: a pass that fails
   // at once can end before that read, which then takes this failure for the one
   // before.
   async #answer(only: readonly string[] | undefined): Promise<void> {
-    const connectors =
-      only ?? this.imports.saved().enabled.map(({ connector }) => connector);
+    // Only those that are on: the sync refuses any other.
+    const connectors = this.imports
+      .saved()
+      .enabled.map(({ connector }) => connector)
+      .filter((connector) => only?.includes(connector) ?? true);
     const before = await this.#causesBefore(connectors);
     const unrecorded = this.#unrecorded(connectors);
     const answer = new SyncAnswer();
@@ -109,6 +104,7 @@ export class SyncCommand extends Command {
 
   // None in a warehouse that no sync has declared yet: this one does.
   async #causesBefore(connectors: readonly string[]): Promise<Causes> {
+    if (connectors.length === 0) return new Map();
     try {
       return await this.#causes(connectors);
     } catch (error) {
