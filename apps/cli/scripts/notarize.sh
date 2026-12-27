@@ -24,14 +24,15 @@ field() {
 }
 
 # notarytool can end with 0 for an app that Apple refuses, so the status of the
-# submission decides. Apple's log names the files that it refuses and why.
+# submission decides. Apple's log names the files that it refuses and why, and
+# it can hold warnings about an app that Apple accepts.
 ditto -c -k --norsrc --noextattr --keepParent "$app" "$work/app.zip"
 notarytool submit "$work/app.zip" --wait --timeout 30m --output-format json > "$work/submission.json" || true
+if id=$(field id); then
+  notarytool log "$id" >&2 || true
+fi
 if [ "$(field status)" != Accepted ]; then
   cat "$work/submission.json" >&2
-  if id=$(field id); then
-    notarytool log "$id" >&2 || true
-  fi
   printf '\n%s\n' 'Apple did not notarize the app.' >&2
   exit 1
 fi

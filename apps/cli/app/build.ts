@@ -460,6 +460,7 @@ if (unsigned) {
 }
 
 await run('sh', ['apps/cli/scripts/sign-app.sh']);
+await refuseForeignCode(contents);
 
 // macOS kills a program whose profile does not allow its entitlements or its
 // certificate, and no check of the signature tells. With no command the helper
@@ -491,6 +492,32 @@ async function minimumMacOS(folder: string): Promise<string> {
     .at(-1);
   if (highest === undefined) throw new Error(`${folder} has no Mach-O file.`);
   return highest;
+}
+
+// sign-app.sh names the code by its place, so code that a new Electron adds in
+// another place keeps Electron's ad-hoc signature. One codesign for each file:
+// over several, it does not name a file that fails the requirement, and it ends
+// at the first broken signature.
+async function refuseForeignCode(folder: string): Promise<void> {
+  const checks = await Promise.all(
+    (await machOFiles(folder)).map(async (file) => {
+      const { exitCode } = await new Command(
+        '/usr/bin/codesign',
+        [
+          '--verify',
+          '-R=anchor apple generic and certificate leaf[subject.OU] = WM5KTF36L4',
+          file,
+        ],
+        { env: process.env, clock: globalThis },
+      ).run();
+      return { file, ours: exitCode === 0 };
+    }),
+  );
+  const foreign = checks.filter(({ ours }) => !ours).map(({ file }) => file);
+  if (foreign.length > 0)
+    throw new Error(
+      `Not signed by the team, or changed since:\n${foreign.join('\n')}`,
+    );
 }
 
 // The Mach-O files under folder, as macOS file(1) tells them by their magic

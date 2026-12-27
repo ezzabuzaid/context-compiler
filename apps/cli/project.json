@@ -31,6 +31,10 @@
       },
       "cache": false
     },
+    "install-release": {
+      "command": "sh apps/cli/scripts/install-release.sh",
+      "cache": false
+    },
     "release-tag": {
       "dependsOn": ["deploy-check"],
       "command": "sh apps/cli/scripts/release-tag.sh",

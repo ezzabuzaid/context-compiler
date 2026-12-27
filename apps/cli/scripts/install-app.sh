@@ -1,6 +1,7 @@
 #!/bin/sh
-# Replaces ~/Applications/Context Compiler.app with the app that cli:app built,
-# and links its CLI into ~/.local/bin. The app and the background watch run
+# Replaces ~/Applications/Context Compiler.app with the app in out/macos, which
+# cli:app built or verify-release.sh took out of the download of a release, and
+# links its CLI into ~/.local/bin. The app and the background watch run
 # from the bundle, so both end before it is replaced and start again after it:
 # a pass that read half a bundle failed (#9726). The new bundle is copied
 # beside the old one first, so they are not down for a copy. It then updates the

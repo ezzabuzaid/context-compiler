@@ -6,8 +6,8 @@
 # keychain of the search list. Run it from the workspace root.
 #
 # It names the code of the app by its place, as Zed and Ghostty do. Code that a
-# new Electron adds in another place stays without the team's signature:
-# cli:verify-app names it, and Apple does not notarize the app.
+# new Electron adds in another place stays without the team's signature: build.ts
+# and cli:verify-app name it, and Apple does not notarize the app.
 set -eu
 
 team=WM5KTF36L4

@@ -40,10 +40,11 @@ The app goes from job to job as an artifact, and each job compares its SHA-256 w
 | Script                  | What it does                                                                                                                                                  |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `import-certificate.sh` | Puts the certificate into a new keychain. The workflow deletes it after the signing.                                                                          |
+| `unpack-app.sh`         | Unpacks the app of the first job, and refuses one with a link that leads out of it or with a version that is not the tag's.                                   |
 | `sign-app.sh`           | Signs the built app with the team's Developer ID. `cli:app` runs it too, so a local build and a release have the same signatures.                             |
 | `notarize.sh`           | Has Apple notarize the built app, and staples the ticket to it.                                                                                               |
 | `package-release.sh`    | Makes the arm64 zip in `out/release`.                                                                                                                         |
-| `verify-release.sh`     | Puts the app out of the zip in the place of the built app, and checks its signature, Gatekeeper's verdict and the ticket.                                     |
+| `verify-release.sh`     | Puts the app out of the zip in the place of the built app, and checks that the team signed it, Gatekeeper's verdict and the ticket.                           |
 | `publish-release.sh`    | Makes a draft release with the zip, its SHA-256 file and notes that name the version and the commits, and publishes it when GitHub gives back the same files. |
 
 GitHub has too few arm64 Macs: a job that gets none within 15 minutes ends as `cancelled`, with no step. Run it and the jobs after it again, within a week, while the artifacts are there:
@@ -59,6 +60,16 @@ gh run rerun --job <databaseId>                               # one job
 Started by hand (`gh workflow run release.yml -f elt=<commit of elt>`), the workflow runs `build` alone and needs no secret.
 
 `app/approvals/Approvals.provisionprofile` lets the Approvals helper use its keychain access group, and `sign-app.sh` puts it into the helper. It is no secret: every copy of the app holds it. It ends on 2044-12-08 and names the team's Developer ID certificates of 2026-12-13, so a newer certificate needs a new profile.
+
+### Install a release
+
+```sh
+npx nx run cli:install-release -- v1.2.3   # with no version, the release that GitHub marks as the latest
+```
+
+`install-release` needs a `gh` that is signed in. It downloads the zip and its SHA-256 file into `out/release`, compares the two, checks the app with `verify-release.sh` and then replaces the installed app as `install-app` does, with `install-app.sh`. It does not run `cli:deploy-check`, because a release comes from pushed commits, whatever the checkouts hold. It fails before it touches the installed app when there is no such release, the release is a draft, GitHub cannot be reached, the sum does not match, the team did not sign the app, or Gatekeeper refuses it.
+
+An older release installs too, and what only the newer version stored in the warehouse and in `settings.sqlite` can be lost. When the warehouse cannot go back to the older shape, the install fails and the installed app stays. When the older app cannot open the settings after the install, install the newer release again.
 
 ### Commands
 

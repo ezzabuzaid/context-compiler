@@ -22,8 +22,11 @@ on:
 
 permissions: {}
 
+# bash by name has pipefail, which GitHub's default leaves out: without it, a
+# shasum that fails in a pipe goes unseen.
 defaults:
   run:
+    shell: bash
     working-directory: context-compiler
 
 jobs:
@@ -99,6 +102,10 @@ jobs:
     environment: release
     permissions:
       contents: read
+    # macOS's own folders, so that no program that the runner's image adds, such
+    # as one of Homebrew, stands in for one of macOS.
+    env:
+      PATH: /usr/bin:/bin:/usr/sbin:/sbin
     outputs:
       sha256: ${{ steps.package.outputs.sha256 }}
     steps:
@@ -115,14 +122,13 @@ jobs:
           name: unsigned
           path: ${{ runner.temp }}/unsigned
 
-      # macOS's tar refuses an entry that leads out of the folder.
+      # Before the certificate is on this machine.
       - name: Check and unpack the app
         env:
           SHA256: ${{ needs.build.outputs.sha256 }}
         run: |
           printf '%s  %s\n' "$SHA256" "$RUNNER_TEMP/unsigned/app.tar.gz" | shasum -a 256 --check
-          mkdir -p apps/cli/out/macos
-          /usr/bin/tar -xzf "$RUNNER_TEMP/unsigned/app.tar.gz" -C apps/cli/out/macos
+          sh apps/cli/scripts/unpack-app.sh "$RUNNER_TEMP/unsigned/app.tar.gz" "$GITHUB_REF_NAME"
 
       - name: Import the certificate
         id: certificate
