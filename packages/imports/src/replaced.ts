@@ -18,7 +18,7 @@ import { keepCause } from './pass-causes.ts';
 const retryBackoff = new Backoff({
   initial: 10_000,
   multiplier: 3,
-  max: 30 * 60_000,
+  max: 5 * 60_000,
   jitter: { kind: 'equal' },
 });
 
