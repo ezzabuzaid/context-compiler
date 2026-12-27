@@ -9,18 +9,24 @@ import { type TestContext, describe, test } from 'node:test';
 
 import { poll } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
-import { Command } from '@zukhruf/process';
+import { Command, ExitError } from '@zukhruf/process';
+import { Postgres } from '@zukhruf/testing/postgres';
 import { type ElectronApplication, type Page, _electron } from 'playwright';
 import { z } from 'zod';
 
-// The built, unpackaged app, the Electron that runs it and the built CLI it
-// runs, which desktop:e2e builds first.
+// The built, unpackaged app, which desktop:e2e builds first, the Electron that
+// runs it and the CLI it runs: the real commands over a warehouse that a test
+// names, since the CLI's entry script names the user's own.
 const appFolder = resolve(import.meta.dirname, '..');
 const electronApp = resolve(
   z.string().parse(createRequire(import.meta.url)('electron')),
   '../../..',
 );
-const cliEntry = resolve(import.meta.dirname, '../../cli/dist/main.js');
+const startCli = resolve(
+  import.meta.dirname,
+  '../../cli/src/testing/start-cli.ts',
+);
+const warehouses = new Postgres({ environment: process.env });
 // The PATH a Mac app gets from launchd, so the app finds nothing that only a
 // developer's shell has.
 const launchdPath = '/usr/bin:/bin:/usr/sbin:/sbin';
@@ -45,11 +51,12 @@ type App = {
   readonly launchAgain: () => Promise<void>;
 };
 
-// Runs body against the app started in its own HOME and profile, so it never
-// meets the installed Context Compiler's single-instance lock or the user's
-// stores. hidden-electron.sh starts it, so no launch puts a window on screen or
-// takes the focus. The app is no child of the test: the test's deadline kills
-// it by its pid, and a failure shows its stderr.
+// Runs body against the app started in its own HOME and profile and over its
+// own warehouse, so it never meets the installed Context Compiler's
+// single-instance lock or the user's stores. hidden-electron.sh starts it, so
+// no launch puts a window on screen or takes the focus. The app is no child of
+// the test: the test's deadline kills it by its pid, and a failure shows its
+// stderr.
 async function withApp(
   t: TestContext,
   home: string,
@@ -57,12 +64,28 @@ async function withApp(
 ): Promise<void> {
   const executablePath = join(appFolder, 'scripts/hidden-electron.sh');
   const args = [appFolder, `--user-data-dir=${join(home, 'user-data')}`];
+  await using warehouse = await warehouses.database({ signal: t.signal });
+  // In a HOME of its own, since the CLI loads the connectors that a test put in
+  // the app's.
+  const started = await new Command(
+    process.execPath,
+    [
+      startCli,
+      warehouse.connectionString,
+      join(home, 'Library/Application Support/Context Compiler/Imports'),
+    ],
+    {
+      env: { HOME: join(home, 'installer'), PATH: launchdPath },
+      clock: globalThis,
+    },
+  ).run({ signal: t.signal });
+  if (started.exitCode !== 0) throw new ExitError('start-cli', started);
   const env = {
     HOME: home,
     PATH: launchdPath,
     ELECTRON_APP: electronApp,
     ELECTRON_RENDERER_URL: '',
-    CONTEXT_COMPILER_CLI: JSON.stringify([process.execPath, cliEntry]),
+    CONTEXT_COMPILER_CLI: started.stdout,
   };
   await using main = await _electron.launch({ executablePath, args, env });
   let stderr = '';

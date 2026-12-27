@@ -5,14 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 import { Postgres } from '@zukhruf/testing/postgres';
-import postgres from 'postgres';
 import { z } from 'zod';
 
 // main.ts names the user's own warehouse itself, so these tests run the
 // commands of cli.ts over a warehouse of their own.
-const program = fileURLToPath(new URL('cli.ts', import.meta.url));
+const startCli = fileURLToPath(new URL('start-cli.ts', import.meta.url));
 const answer = fileURLToPath(new URL('answer.exp', import.meta.url));
 
+const commandLine = z.tuple([z.string()], z.string());
 const countedRows = z.object({ rows: z.int() });
 
 // A home where Chrome keeps one profile with one bookmark, and the CLI over it
@@ -24,14 +24,6 @@ export async function openCli(signal: AbortSignal) {
     const { connectionString: url } = stack.use(
       await new Postgres({ environment: process.env }).database({ signal }),
     );
-    // The host lets agent_reader read the warehouse. A role belongs to the
-    // whole server, which the tests share.
-    {
-      await using sql = postgres(url, { max: 1, onnotice: () => {} });
-      await sql.unsafe(
-        'DO $$ BEGIN CREATE ROLE agent_reader; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$',
-      );
-    }
     const chrome = join(home.path, 'Library/Application Support/Google/Chrome');
     await mkdir(join(chrome, 'Default'), { recursive: true });
     await writeFile(
@@ -65,25 +57,22 @@ export async function openCli(signal: AbortSignal) {
       }),
     );
     const directory = join(home.path, 'Imports');
-    const argv = (args: readonly string[]) => [
-      program,
-      '--warehouse',
-      url,
-      '--directory',
-      directory,
-      ...args,
-    ];
     const env = { ...process.env, HOME: home.path };
+    const started = await new Command(
+      process.execPath,
+      [startCli, url, directory],
+      { name: 'start-cli', env, clock: globalThis },
+    ).run({ signal });
+    if (started.exitCode !== 0) throw new ExitError('start-cli', started);
+    const [file, ...leading] = commandLine.parse(JSON.parse(started.stdout));
     const run = (...args: string[]) =>
-      new Command(process.execPath, argv(args), {
+      new Command(file, [...leading, ...args], {
         name: args.join(' '),
         env,
         clock: globalThis,
       }).run({ signal });
-    // As install-app does before it replaces the app.
-    const applied = await run('warehouse', 'apply', '--json');
-    if (applied.exitCode !== 0) throw new ExitError('warehouse apply', applied);
     return {
+      home: home.path,
       directory,
       // As a script runs it, with no terminal.
       run,
@@ -91,7 +80,7 @@ export async function openCli(signal: AbortSignal) {
       terminal: (key: string, ...args: string[]) =>
         new Command(
           '/usr/bin/expect',
-          [answer, key, process.execPath, ...argv(args)],
+          [answer, key, file, ...leading, ...args],
           { name: args.join(' '), env, clock: globalThis },
         ).run({ signal }),
       // Loads Chrome and turns it off. The pass is partial, since this Chrome

@@ -1,9 +1,11 @@
 import { PowerHelper } from '@zukhruf/powerd';
 import { Shutdown } from '@zukhruf/shutdown';
 import { Command as Program } from 'commander';
+import postgres from 'postgres';
 
 import { builtInConnectors } from '@workspace/connector-manifest/built-in-connectors';
 import { Connectors } from '@workspace/connector-manifest/connectors';
+import { provideHostModules } from '@workspace/connector-manifest/host-modules';
 import { BackgroundWatch, Imports, Parsing } from '@workspace/imports';
 import { Settings, openSettingsDatabase } from '@workspace/settings';
 
@@ -15,12 +17,31 @@ import { SetupCommand } from '../commands/setup.ts';
 import { StatusCommand } from '../commands/status.ts';
 import { SyncCommand } from '../commands/sync.ts';
 import { WarehouseApplyCommand } from '../commands/warehouse-apply.ts';
+import { GoogleFact } from '../facts/google.ts';
+import { InstagramFact } from '../facts/instagram.ts';
+import { PermissionsFact } from '../facts/permissions.ts';
+import { VoiceNotesFact } from '../facts/voice-notes.ts';
 import { HostWarehouse } from '../host-warehouse.ts';
 import { reportFailure } from '../report-failure.ts';
 import { TerminalHost } from '../terminal-host.ts';
 
-// The commands that load and clear, as main.ts builds them, over the warehouse
-// that a test names: main.ts names the user's own warehouse itself.
+// A warehouse on the Postgres server that the tests share. The user's server has
+// the role that agents read as; here the first apply makes it, for every test.
+class TestWarehouse extends HostWarehouse {
+  override async declare(): Promise<void> {
+    {
+      await using sql = postgres(this.url, { max: 1, onnotice: () => {} });
+      await sql.unsafe(
+        'DO $$ BEGIN CREATE ROLE agent_reader; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$',
+      );
+    }
+    await super.declare();
+  }
+}
+
+// The commands that load, clear and tell the status, as main.ts builds them,
+// over the warehouse that a test names: main.ts names the user's own warehouse
+// itself.
 using shutdown = new Shutdown();
 try {
   const program = new Program('context-compiler')
@@ -35,7 +56,8 @@ try {
     warehouse: string;
   }>();
   const installation = new CheckoutInstallation(import.meta.filename);
-  const warehouse = new HostWarehouse(url);
+  provideHostModules((module) => installation.hostModule(module));
+  const warehouse = new TestWarehouse(url);
   await using parsing = new Parsing(
     directory,
     installation,
@@ -82,7 +104,12 @@ try {
     new DisableCommand(imports, shutdown.signal),
     new DeleteCommand(imports, shutdown.signal),
     new SyncCommand(imports, shutdown.signal),
-    new StatusCommand(imports, shutdown.signal, []),
+    new StatusCommand(imports, shutdown.signal, [
+      new PermissionsFact(imports),
+      new VoiceNotesFact(imports, parsing),
+      new GoogleFact(imports),
+      new InstagramFact(imports),
+    ]),
   ])
     command.attach(program);
   new WarehouseApplyCommand(imports, shutdown.signal, warehouse).attach(
