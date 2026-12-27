@@ -288,7 +288,10 @@ const alerts: z.ZodType<Alerts> = z.object({
 
 const reread: z.ZodType<Reread> = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('settings'), connectors: z.array(z.string()) }),
-  z.object({ kind: z.enum(['pass', 'progress']), connector: z.string() }),
+  z.object({
+    kind: z.enum(['pass', 'progress', 'upstream']),
+    connector: z.string(),
+  }),
   z.object({
     kind: z.enum(['background', 'run', 'setup', 'alerts', 'everything']),
   }),

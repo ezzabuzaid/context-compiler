@@ -233,6 +233,7 @@ function named(what: Reread): readonly string[] | undefined {
       return what.connectors;
     case 'pass':
     case 'progress':
+    case 'upstream':
       return [what.connector];
     case 'background':
     case 'run':

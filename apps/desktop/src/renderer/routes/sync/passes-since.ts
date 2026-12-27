@@ -17,9 +17,9 @@ type Shown = {
 //
 // The feed gives a pass no name, so that one began or ended is told by what
 // comes of it: a line while it runs, a line when its end changed the state, and
-// two bookmarks, one for its start and one for its end, also when neither
-// changed a line. The feed can show all of them only after the sync has
-// answered.
+// two bookmarks of the kind pass, one for its start and one for its end, also
+// when neither changed a line. The feed can show all of them only after the sync
+// has answered.
 export class PassesSince {
   readonly #before = store.feed();
   readonly #signal: AbortSignal;

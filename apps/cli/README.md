@@ -15,24 +15,24 @@ The installed app writes its errors and the warnings and errors of its page to `
 
 `npx nx run cli:verify-app` builds the app and checks a copy of it in a temporary folder outside the repository. It checks the Developer ID signature, the hardened runtime and the entitlements of each Mach-O file, that the CLI has the app's designated requirement, the keys of Info.plist, the Electron fuses, and that the archive holds only the desktop build, whose main process imports only `electron` and Node.js. Then LaunchServices starts the copy hidden (`open -j`) with a temporary home, so no window shows and the focus stays where it is, and the test checks that the window lists the same connectors as the CLI in the bundle, that no window of the app is on screen, that the app ends by SIGTERM after its drain, and that the end of the status feed and the page's errors are in the app's log. macOS keeps an app's defaults by its bundle identifier in your real home, so the copy writes the keys of AppKit and Chromium to `~/Library/Preferences/com.ezzabuzaid.context-compiler.plist`, as the installed app does. It needs the team's Developer ID in the login keychain, so it is not part of `test`: its file, `app/app.verify.spec.ts`, does not end in `.test.ts`, which the `test` target selects.
 
-| Command                               | What it does                                                                                         |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `setup`                               | Turns connectors on. Flags narrow each one to accounts, collections or dates.                        |
-| `enable <connector...>`               | Turns connectors on with the selection each one had, or with everything.                             |
-| `disable <connector...>`              | Stops the import of connectors. Their data and their selections stay.                                |
-| `options <connector>`                 | Lists the account and collection IDs for the narrowing flags.                                        |
-| `delete <connector> --data`           | Deletes what a connector that is off stored. `--dry-run` only counts its rows.                       |
-| `sync`                                | Loads each enabled connector one time. Ctrl-C stops it, and the next sync resumes.                   |
-| `sync watch`                          | Loads again each time the store of an app changes, until you stop it.                                |
-| `sync watch start`, `restart`, `stop` | Runs `sync watch` in the background as a launchd job of your user.                                   |
-| `status`                              | Shows each connector, whether it is enabled, its selection, and its last sync.                       |
-| `status --watch`                      | The same, and then each connector whose status changes, until you stop it.                           |
-| `speech-model <id>`, `off`            | Transcribes audio with a speech model that is on this Mac, or stops that.                            |
-| `google sign-in`                      | Signs in to Google in the browser. `--client <file>` signs in with that OAuth client and keeps it.   |
-| `warehouse apply`                     | Creates or updates the tables and views of the warehouse, as `install-app` does.                     |
-| `notify after <limit>`                | Saves how long a problem lasts before you hear of it: `1h`, `6h`, `1d` or `never`.                   |
-| `notify snooze <kind> <name>`         | Saves that you hear nothing for a day of a `connector` that fails or a `permission` that is missing. |
-| `approve <folder>`                    | In the app only: approves your connector in a folder of `Connectors`, as it is now.                  |
+| Command                               | What it does                                                                                                                                         |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `setup`                               | Turns connectors on. Flags narrow each one to accounts, collections or dates.                                                                        |
+| `enable <connector...>`               | Turns connectors on with the selection each one had, or with everything.                                                                             |
+| `disable <connector...>`              | Stops the import of connectors. Their data and their selections stay.                                                                                |
+| `options <connector>`                 | Lists the account and collection IDs for the narrowing flags.                                                                                        |
+| `delete <connector> --data`           | Deletes what a connector that is off stored. `--dry-run` only counts its rows.                                                                       |
+| `sync`                                | Loads each enabled connector one time. Ctrl-C stops it, and the next sync resumes.                                                                   |
+| `sync watch`                          | Loads again each time the store of an app changes, until you stop it.                                                                                |
+| `sync watch start`, `restart`, `stop` | Runs `sync watch` in the background as a launchd job of your user.                                                                                   |
+| `status`                              | Shows each connector, whether it is enabled, its selection, and its last sync.                                                                       |
+| `status --watch`                      | The same, and then each connector whose status changes, until you stop it.                                                                           |
+| `speech-model <id>`, `off`            | Transcribes audio with a speech model that is on this Mac, or stops that.                                                                            |
+| `google sign-in`                      | Signs in to Google in the browser. `--client <file>` signs in with that OAuth client and keeps it.                                                   |
+| `warehouse apply`                     | Creates or updates the tables and views of the warehouse, as `install-app` does.                                                                     |
+| `notify after <limit>`                | Saves how long a connector fails before you hear of it: `1h`, `6h`, `1d` or `never`. You hear of a missing permission at once, but not with `never`. |
+| `notify snooze <kind> <name>`         | Saves that you hear nothing for a day of a `connector` that fails or a `permission` that is missing.                                                 |
+| `approve <folder>`                    | In the app only: approves your connector in a folder of `Connectors`, as it is now.                                                                  |
 
 `--json` prints JSON and never prompts. `--help` gives the flags of each command.
 
@@ -85,13 +85,13 @@ Each connector also has `group`, which says what the connector reads: `apple` (a
 
 A connector that is on has `state`, which says how its newest pass ended:
 
-| `state.kind` | Meaning                                                   | Other fields                                      |
-| ------------ | --------------------------------------------------------- | ------------------------------------------------- |
-| `waiting`    | It did not load completely yet, and nothing failed.       | `for`: `first-sync` or `new-selection`            |
-| `synced`     | It loaded completely.                                     | `loaded`                                          |
-| `partial`    | Some of its streams, or one of its sources, did not load. | `loaded`, `failingSince`, `endedAt`, `cause`      |
-| `failed`     | None of its streams loaded, or it could not start.        | `loaded`, `failingSince`, `endedAt`, `cause`      |
-| `syncing`    | A pass runs now.                                          | `before`, one of the states above, and `progress` |
+| `state.kind` | Meaning                                                                                                           | Other fields                                      |
+| ------------ | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `waiting`    | It did not load completely yet, and nothing failed.                                                               | `for`: `first-sync` or `new-selection`            |
+| `synced`     | It loaded completely.                                                                                             | `loaded`                                          |
+| `partial`    | Some of its streams, or one of its sources, did not load.                                                         | `loaded`, `failingSince`, `endedAt`, `cause`      |
+| `failed`     | None of its streams loaded, it could not start, or a permission is missing, also when some of its streams loaded. | `loaded`, `failingSince`, `endedAt`, `cause`      |
+| `syncing`    | A pass runs now.                                                                                                  | `before`, one of the states above, and `progress` |
 
 - `for` is `new-selection` when a new selection removed what the connector had loaded, else `first-sync`, also after `delete`.
 - `loaded` has `lastSuccessAt`, when its last complete pass ended, and `currency`, which says how current the data is. It is `null` while no pass loaded everything.
@@ -109,7 +109,7 @@ When `status` cannot reach the warehouse, or the warehouse does not answer withi
 - `{ "type": "warehouse", "state": "unreachable", "error": … }`: the warehouse cannot be reached. The last status of each connector can be old.
 - A new `snapshot`, which replaces the connectors of every line before it. It comes when the warehouse can be reached again, and when a selection changes while it cannot.
 - `background-sync`, `permissions`, `voice-notes`, `google`, `instagram` or `alerts`: the whole new state of that part. A part that the CLI cannot read prints no line, so a missing line means that its state is not known.
-- `{ "type": "bookmark", "read": … }`: the lines before it have all that `status --watch` read again. It also comes when nothing changed or when a part could not be read, so you can stop waiting for a change. `read.kind` is `settings` (with `connectors`), `pass` or `progress` (with `connector`), `background` (a `sync watch start`, `stop` or `restart`), `run` (a run of the background job started or recovered), `setup`, `alerts`, or `everything`: after the first read, and when a change may have been missed.
+- `{ "type": "bookmark", "read": … }`: the lines before it have all that `status --watch` read again. It also comes when nothing changed or when a part could not be read, so you can stop waiting for a change. `read.kind` is `settings` (with `connectors`), `pass` (a pass started or ended) or `progress` (with `connector`), `upstream` (with `connector`: what a source of it says of its app changed, as when the app was opened or closed; it comes with a pass or without one), `background` (a `sync watch start`, `stop` or `restart`), `run` (a run of the background job started or recovered), `setup`, `alerts`, or `everything`: after the first read, and when a change may have been missed.
 
 The first `snapshot` can come after a line of such a part, or after a `bookmark`, since no part waits for another.
 

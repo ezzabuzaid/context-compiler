@@ -45,7 +45,8 @@ import {
 import { BackgroundWatch } from './background-watch.ts';
 import { Imports, type SyncObserver, type WatchObserver } from './imports.ts';
 import { type Helper, Installation, type Job } from './installation.ts';
-import type { StatusLine } from './lines/status-line.ts';
+import type { ConnectorStatus } from './lines/connectors.ts';
+import type { Reread, StatusLine } from './lines/status-line.ts';
 import { Parsing } from './parsing.ts';
 import type { PassSummary } from './sync.ts';
 
@@ -95,6 +96,8 @@ class App {
   // The accounts that the source refuses to read, as a site refuses an address
   // that is no URL.
   refused: readonly string[] = [];
+  // Whether it runs, as its source answers it.
+  upstream: Upstream = { kind: 'live' };
   // Whether the connector ships with the host.
   shipped = false;
   // What a discovery of the app's streams waits for.
@@ -157,7 +160,7 @@ class NotesSource extends Source {
   }
 
   override async upstream(): Promise<Upstream> {
-    return { kind: 'live' };
+    return this.#app.upstream;
   }
 
   override async discover(
@@ -836,6 +839,42 @@ function storesFiles(line: StatusLine): boolean[] {
     ? line.connectors.map(({ narrowable }) => narrowable.storesFiles)
     : [];
 }
+
+test('a status that is followed says apart from the passes of a sync that the app of the connector was closed, and gives the connector so', async (t) => {
+  const notes = new App({ home: ['groceries'] });
+  await using cli = await openImports({ notes }, t.signal);
+  const { imports } = cli;
+  await imports.select([everything('notes')], t.signal);
+  await imports.sync(undefined, new Quiet(), t.signal);
+  notes.upstream = {
+    kind: 'stopped',
+    at: new Date('2026-12-26T10:00:00.000Z'),
+    writer: { id: 'com.example.Notes', name: 'Notes' },
+  };
+  const bookmarks: Reread[] = [];
+  let sync: Promise<unknown> | undefined;
+  let shown: ConnectorStatus | undefined;
+
+  for await (const line of imports.follow([], t.signal)) {
+    if (line.type === 'connector') shown = line.status;
+    if (line.type !== 'bookmark') continue;
+    if (line.read.kind === 'everything')
+      sync = imports.sync(undefined, new Quiet(), t.signal);
+    if (line.read.kind !== 'progress') bookmarks.push(line.read);
+    if (bookmarks.length === 4) break;
+  }
+  await sync;
+
+  assert.deepEqual(bookmarks, [
+    { kind: 'everything' },
+    { kind: 'pass', connector: 'notes' },
+    { kind: 'pass', connector: 'notes' },
+    { kind: 'upstream', connector: 'notes' },
+  ]);
+  assert.strictEqual(shown?.kind, 'on');
+  assert.strictEqual(shown.state.kind, 'synced');
+  assert.equal(shown.state.loaded.currency.kind, 'closed');
+});
 
 test('a watch stops the running pass of a connector that is turned off, recorded as cancelled, keeps its folder and its rows, and goes on from its checkpoint once it is on again', async (t) => {
   const notes = new App({ home: ['groceries'] });

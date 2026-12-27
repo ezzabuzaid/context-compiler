@@ -15,6 +15,9 @@ export type Reread =
   | { readonly kind: 'settings'; readonly connectors: readonly string[] }
   // A sync of the connector that started or ended, or, progress, went on.
   | { readonly kind: 'pass' | 'progress'; readonly connector: string }
+  // What the connector reads from, as after its app was opened or closed. It
+  // tells of no sync.
+  | { readonly kind: 'upstream'; readonly connector: string }
   // Background sync, after a command changed it, or, run, after a run of it told
   // of itself.
   | { readonly kind: 'background' | 'run' }
