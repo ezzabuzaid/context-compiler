@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { statSync } from 'node:fs';
-import { constants } from 'node:os';
+import { readFileSync, statSync } from 'node:fs';
+import { constants, userInfo } from 'node:os';
 import { resolve } from 'node:path';
 
 import type { WallClock } from '@zukhruf/async';
@@ -85,7 +85,8 @@ export class BackgroundWatch {
   // pass ended does not matter, as when the warehouse is away: the job works,
   // and its connector's state says what failed. Only a stopped pass does not
   // count: a crash of the watch stops those in flight too. A record that cannot
-  // be written, as on a full disk, is a warning, and the job goes on.
+  // be written, as on a full disk, is a warning, and the job goes on. launchd
+  // loads the job anew at a login, so no run from before it counts.
   began(): Disposable {
     const run = {
       pid: process.pid,
@@ -93,6 +94,7 @@ export class BackgroundWatch {
     };
     record(() => {
       using settings = new Settings(this.#root);
+      settings.watchRuns.forgetBefore(loginTime());
       settings.watchRuns.started(run);
     });
     void this.#lastRunFailed().then((failed) =>
@@ -144,12 +146,18 @@ export class BackgroundWatch {
   // only the job itself can say since when it runs, and which starts failed.
   // One failed start is no crash loop, so the run after it, once it reports,
   // is running. A run counts the one before it as failed until it asked
-  // launchd, so the answer here decides.
+  // launchd, so the answer here decides. A run from before the login is none of
+  // the job as launchd has it loaded now, so its times say nothing: a program
+  // that dies before it records itself then shows how it ended, with no time.
   async state(signal: AbortSignal): Promise<BackgroundSync> {
     const job = await this.#service().state({ signal });
     if (job.state === 'not loaded') return { kind: 'off' };
     using settings = new Settings(this.#root);
-    const run = settings.watchRuns.newest();
+    const newest = settings.watchRuns.newest();
+    const run =
+      newest !== undefined && new Date(newest.startedAt) >= loginTime()
+        ? newest
+        : undefined;
     const { log } = this;
     const { lastExit } = job;
     const reported = job.state === 'running' && job.pid === run?.pid;
@@ -260,6 +268,32 @@ function isFailure(
     exit.kind !== 'never exited' &&
     !(exit.kind === 'signal' && exit.signal === constants.signals.SIGTERM)
   );
+}
+
+// When this user logged in at the screen, which is when launchd made the domain
+// of the job. launchd tells no time, and who(1) tells the minute, while a login
+// can follow a logout within one. So this reads what who reads: the struct utmpx
+// records of <utmpx.h>, where loginwindow records a login before launchd starts
+// any agent of it. With no such record, launchd has no domain that runs the job.
+function loginTime(): Date {
+  const records = readFileSync('/var/run/utmpx');
+  const { username } = userInfo();
+  const size = 628;
+  const userProcess = 7;
+  const text = (start: number, length: number) =>
+    records.toString('utf8', start, start + length).replace(/\0.*$/s, '');
+  const logins: number[] = [];
+  for (let at = 0; at + size <= records.length; at += size) {
+    const user = text(at, 256);
+    const line = text(at + 260, 32);
+    const type = records.readInt16LE(at + 296);
+    if (user !== username || line !== 'console' || type !== userProcess)
+      continue;
+    const seconds = records.readUInt32LE(at + 300);
+    const microseconds = records.readInt32LE(at + 304);
+    logins.push(seconds * 1000 + Math.floor(microseconds / 1000));
+  }
+  return new Date(Math.max(0, ...logins));
 }
 
 // Whether a pass ended because it was stopped.
