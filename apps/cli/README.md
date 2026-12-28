@@ -47,7 +47,7 @@ The app goes from job to job as an artifact, and each job compares its SHA-256 w
 | `verify-release.sh`     | Puts the app out of the zip in the place of the built app, and checks that the team signed it, Gatekeeper's verdict and the ticket.                           |
 | `publish-release.sh`    | Makes a draft release with the zip, its SHA-256 file and notes that name the version and the commits, and publishes it when GitHub gives back the same files. |
 
-GitHub has too few arm64 Macs: a job that gets none within 15 minutes ends as `cancelled`, with no step. `.github/workflows/rerun-unstarted-jobs.yml` runs such a job again by itself, up to 25 times. A job that failed is not run again. Run it and the jobs after it by hand, within a week, while the artifacts are there:
+GitHub has too few arm64 Macs: a job that gets none within 15 minutes ends as `cancelled`, with no step. `.github/workflows/rerun-unstarted-jobs.yml` runs such a job again by itself, up to 24 times. A job that failed is not run again. Run it and the jobs after it by hand, within a week, while the artifacts are there:
 
 ```sh
 gh run rerun <run id> --failed                                # each job that did not succeed
