@@ -41,7 +41,7 @@ export function NotifyAfter() {
   if (alerts.kind !== 'read') return null;
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="font-medium">Notifications</h3>
+      <h3 className="ps-1 text-sm font-semibold">Notifications</h3>
       <Item variant="outline">
         <ItemContent>
           <Label htmlFor={id}>Tell me when a problem lasts more than</Label>

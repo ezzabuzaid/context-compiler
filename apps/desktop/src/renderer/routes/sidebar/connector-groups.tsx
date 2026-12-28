@@ -45,7 +45,9 @@ export function ConnectorGroups({ search }: { readonly search: string }) {
       </p>
     );
   return groups.map(({ group, label }) => {
-    const members = found.filter((connector) => connector.group === group);
+    const members = found
+      .filter((connector) => connector.group === group)
+      .toSorted((a, b) => a.title.localeCompare(b.title));
     return members.length === 0 ? null : (
       <SidebarGroup key={group}>
         <SidebarGroupLabel>{label}</SidebarGroupLabel>

@@ -81,6 +81,23 @@ export const states: Readonly<Record<string, State>> = {
     press: [],
     shows: { role: 'heading', name: 'Get started' },
   },
+  'setup-warehouse-down': {
+    route: '/setup',
+    feed: {
+      kind: 'follows',
+      lines: [
+        ...feed(),
+        {
+          type: 'warehouse',
+          state: 'unreachable',
+          error: 'connect ECONNREFUSED 127.0.0.1:5432',
+        },
+      ],
+    },
+    answers: {},
+    press: [],
+    shows: { role: 'list', name: 'Cannot reach it' },
+  },
   // Two needs on Overview, and one row to set up.
   'setup-two-blocked': {
     route: '/setup',

@@ -8,6 +8,8 @@ type NarrowingDraft = {
   readonly saved: Narrowing;
   // What the controls show: what is saved, with the user's changes.
   readonly draft: Narrowing;
+  // Of a connector that is off: the controls only show what is saved.
+  readonly disabled: boolean;
   // Whether Apply has something to save, or saves it now.
   readonly changed: boolean;
   readonly change: (part: Partial<Narrowing>) => void;

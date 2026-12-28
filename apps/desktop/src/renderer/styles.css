@@ -2,6 +2,14 @@
 @import '@zukhruf/shadcn/styles.css';
 @import '@zukhruf/ui/styles.css';
 
+/* Where the pointer moves the window, which has no title bar of its own. */
+@utility app-region-drag {
+  app-region: drag;
+}
+@utility app-region-no-drag {
+  app-region: no-drag;
+}
+
 /* Chromium paints the empty page once before main.tsx runs and followTheme
    puts the kit's class. Canvas follows macOS without it. */
 @layer base {

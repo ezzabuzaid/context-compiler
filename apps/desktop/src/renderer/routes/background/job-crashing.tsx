@@ -1,9 +1,7 @@
-import { ItemDescription, ItemTitle } from '@zukhruf/shadcn';
-import { StatusIndicator } from '@zukhruf/ui';
-
 import type { LastExit } from '../../../contract/background-sync.ts';
 import type { Instant } from '../../../contract/instant.ts';
 import { Moment } from '../../components/moment.tsx';
+import { JobLook } from './job-look.tsx';
 import { LastExitText } from './last-exit-text.tsx';
 
 export function JobCrashing({
@@ -14,21 +12,14 @@ export function JobCrashing({
   readonly lastExit: LastExit;
 }) {
   return (
-    <>
-      <ItemTitle>
-        <StatusIndicator status="error">
-          Restarting again and again
-        </StatusIndicator>
-      </ItemTitle>
-      <ItemDescription>
-        Since <Moment at={since} />
-        {lastExit.kind !== 'unknown' && (
-          <>
-            {' '}
-            · last exit: <LastExitText lastExit={lastExit} />
-          </>
-        )}
-      </ItemDescription>
-    </>
+    <JobLook status="error" title="Restarting again and again">
+      Since <Moment at={since} />
+      {lastExit.kind !== 'unknown' && (
+        <>
+          {' '}
+          · last exit: <LastExitText lastExit={lastExit} />
+        </>
+      )}
+    </JobLook>
   );
 }

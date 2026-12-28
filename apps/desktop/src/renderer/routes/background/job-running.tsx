@@ -1,18 +1,11 @@
-import { ItemDescription, ItemTitle } from '@zukhruf/shadcn';
-import { StatusIndicator } from '@zukhruf/ui';
-
 import type { Instant } from '../../../contract/instant.ts';
 import { Moment } from '../../components/moment.tsx';
+import { JobLook } from './job-look.tsx';
 
 export function JobRunning({ since }: { readonly since: Instant }) {
   return (
-    <>
-      <ItemTitle>
-        <StatusIndicator status="success">Running</StatusIndicator>
-      </ItemTitle>
-      <ItemDescription>
-        Since <Moment at={since} />
-      </ItemDescription>
-    </>
+    <JobLook status="success" title="Running">
+      Since <Moment at={since} /> · syncs each connector when its app saves
+    </JobLook>
   );
 }

@@ -5,12 +5,13 @@ import { useInstagramSignIn } from '../../feed-store.ts';
 import { InstagramAction } from './instagram-action.tsx';
 import { InstagramState } from './instagram-state.tsx';
 import { Optional } from './optional.tsx';
+import { RowState } from './row-state.tsx';
 
 export function InstagramRow() {
   const instagram = useInstagramSignIn();
   if (instagram.kind === 'ended') return null;
   return (
-    <Item role="listitem" variant="outline">
+    <Item role="listitem">
       <ItemMedia>
         <ConnectorIcon title="Instagram sign-in" size="default" />
       </ItemMedia>
@@ -18,9 +19,14 @@ export function InstagramRow() {
         <ItemTitle>
           Instagram sign-in <Optional />
         </ItemTitle>
-        <InstagramState />
+        <RowState>
+          <InstagramState />
+        </RowState>
       </ItemContent>
-      <InstagramAction />
+      {/* One that is unknown asks the user for nothing. */}
+      <InstagramAction
+        variant={instagram.kind === 'signed-out' ? 'default' : 'outline'}
+      />
     </Item>
   );
 }

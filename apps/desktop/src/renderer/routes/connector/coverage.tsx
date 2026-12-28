@@ -12,7 +12,7 @@ export function Coverage({ connector }: { readonly connector: string }) {
   if (known.excludes.length === 0 && voiceNotes === undefined) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h3 id={headingId} className="font-medium">
+      <h3 id={headingId} className="ps-1 text-sm font-semibold">
         Does not include
       </h3>
       <Item variant="outline">

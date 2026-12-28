@@ -1,8 +1,5 @@
-import { Alert, AlertDescription, AlertTitle } from '@zukhruf/shadcn';
-import { TriangleAlert } from 'lucide-react';
-
 import { TurnOffButton } from '../../components/turn-off-button.tsx';
-import { BannerAction } from './banner-action.tsx';
+import { Banner } from './banner.tsx';
 
 export function NoDataBanner({
   connector,
@@ -12,14 +9,10 @@ export function NoDataBanner({
   readonly title: string;
 }) {
   return (
-    <Alert>
-      <TriangleAlert />
-      <AlertTitle>{title} has no data on this Mac.</AlertTitle>
-      <AlertDescription>
-        <BannerAction>
-          <TurnOffButton connector={connector} />
-        </BannerAction>
-      </AlertDescription>
-    </Alert>
+    <Banner
+      variant="default"
+      title={`${title} has no data on this Mac.`}
+      action={<TurnOffButton connector={connector} />}
+    />
   );
 }

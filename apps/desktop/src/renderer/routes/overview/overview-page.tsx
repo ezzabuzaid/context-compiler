@@ -8,7 +8,7 @@ import { OverviewHeadline } from './overview-headline.tsx';
 
 export function OverviewPage() {
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
+    <div className="flex w-full max-w-4xl flex-col gap-6 px-8 pt-6 pb-8">
       <OverviewHeadline />
       <FirstRun />
       <NeedsYou />

@@ -3,11 +3,11 @@ import {
   ItemActions,
   ItemContent,
   ItemDescription,
-  ItemGroup,
   ItemMedia,
+  ItemSeparator,
   ItemTitle,
 } from '@zukhruf/shadcn';
-import { useId } from 'react';
+import { Fragment, useId } from 'react';
 import { Link } from 'react-router';
 
 import { settled } from '../../../contract/settled.ts';
@@ -32,37 +32,40 @@ export function ClosedApps() {
   if (rows.length === 0) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h3 id={headingId} className="font-medium">
+      <h3 id={headingId} className="ps-1 text-sm font-semibold">
         Closed apps
       </h3>
-      <ItemGroup aria-labelledby={headingId}>
-        {rows.map(({ connector: { connector, title }, closed }) => (
-          <Item
-            key={connector}
-            role="listitem"
-            variant="outline"
-            className="items-start"
-          >
-            <ItemMedia>
-              <ConnectorIcon title={title} size="default" />
-            </ItemMedia>
-            <ItemContent className="flex-initial">
-              <ItemTitle>
-                <Link to={`/connectors/${connector}`}>{title}</Link>
-              </ItemTitle>
-              <ItemDescription>
-                {closed.app} is closed · Data from <Moment at={closed.at} />
-              </ItemDescription>
-            </ItemContent>
-            {/* A refusal goes below the button, so nothing in the row moves
+      <div
+        role="list"
+        aria-labelledby={headingId}
+        className="flex flex-col rounded-lg border"
+      >
+        {rows.map(({ connector: { connector, title }, closed }, index) => (
+          <Fragment key={connector}>
+            {/* Hidden, because a list holds only its items for a screen reader. */}
+            {index > 0 && <ItemSeparator aria-hidden="true" className="my-0" />}
+            <Item role="listitem" className="items-start">
+              <ItemMedia>
+                <ConnectorIcon title={title} size="default" />
+              </ItemMedia>
+              <ItemContent className="flex-initial">
+                <ItemTitle>
+                  <Link to={`/connectors/${connector}`}>{title}</Link>
+                </ItemTitle>
+                <ItemDescription>
+                  {closed.app} is closed · Data from <Moment at={closed.at} />
+                </ItemDescription>
+              </ItemContent>
+              {/* A refusal goes below the button, so nothing in the row moves
                 from where it was. mt-2 centers the button on the two lines of
                 text. */}
-            <ItemActions className="mt-2 flex-1 flex-col items-end">
-              <OpenAppButton connector={connector} app={closed.app} />
-            </ItemActions>
-          </Item>
+              <ItemActions className="mt-2 flex-1 flex-col items-end">
+                <OpenAppButton connector={connector} app={closed.app} />
+              </ItemActions>
+            </Item>
+          </Fragment>
         ))}
-      </ItemGroup>
+      </div>
     </section>
   );
 }

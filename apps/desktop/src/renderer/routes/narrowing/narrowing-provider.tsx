@@ -49,6 +49,7 @@ export function NarrowingProvider({
       value={{
         saved,
         draft,
+        disabled: known?.kind !== 'on',
         changed: command.running || !sameNarrowing(draft, saved),
         change: (part) => {
           setChanges((current) => ({ ...current, ...part }));

@@ -1,17 +1,10 @@
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemMedia,
-  ItemTitle,
-} from '@zukhruf/shadcn';
-import { Link } from 'react-router';
+import { Item, ItemActions } from '@zukhruf/shadcn';
 
 import type { Need } from '../../../../contract/needs.ts';
 import { ChooseGoogleClientButton } from '../../../components/choose-google-client-button.tsx';
-import { ConnectorIcon } from '../../../components/connector-icon.tsx';
 import { SignInToGoogleButton } from '../../../components/sign-in-to-google-button.tsx';
 import { GoogleAccountState } from '../../setup/google-account-state.tsx';
+import { NeedLook } from './need-look.tsx';
 
 export function GoogleNeed({
   google,
@@ -19,16 +12,10 @@ export function GoogleNeed({
   readonly google: Extract<Need, { kind: 'google' }>['google'];
 }) {
   return (
-    <Item role="listitem" variant="outline">
-      <ItemMedia>
-        <ConnectorIcon title="Google account" size="default" />
-      </ItemMedia>
-      <ItemContent>
-        <ItemTitle>
-          <Link to="/setup">Google account</Link>
-        </ItemTitle>
+    <Item role="listitem">
+      <NeedLook to="/setup" title="Google account">
         <GoogleAccountState />
-      </ItemContent>
+      </NeedLook>
       <ItemActions className="max-w-1/2 flex-col items-end">
         {google.kind === 'no-client' ? (
           <ChooseGoogleClientButton />

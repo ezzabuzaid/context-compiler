@@ -5,6 +5,7 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
+  AlertDialogMedia,
   AlertDialogTitle,
   Button,
 } from '@zukhruf/shadcn';
@@ -12,6 +13,7 @@ import { Confirm, StatusIndicator } from '@zukhruf/ui';
 import { useRef, useState } from 'react';
 
 import type { Answer } from '../../../contract/desktop.ts';
+import { ConnectorIcon } from '../../components/connector-icon.tsx';
 import { useConnector, useKnownConnector } from '../../feed-store.ts';
 import { useCommand } from '../../use-command.ts';
 
@@ -80,11 +82,14 @@ export function StoredData({ connector }: { readonly connector: string }) {
       >
         <AlertDialogContent initialFocus={cancelRef}>
           <AlertDialogHeader>
+            <AlertDialogMedia>
+              <ConnectorIcon title={known.title} size="lg" />
+            </AlertDialogMedia>
             <AlertDialogTitle>Delete {known.title}’s data?</AlertDialogTitle>
             {count.answer?.kind !== 'refused' && (
               <AlertDialogDescription render={<div />}>
                 <div role="status">
-                  <Rows count={count.answer?.value} />
+                  <Rows title={known.title} count={count.answer?.value} />
                 </div>
                 {known.narrowable.storesFiles &&
                   known.narrowing?.attachments === true && (
@@ -119,7 +124,13 @@ export function StoredData({ connector }: { readonly connector: string }) {
 }
 
 // count: undefined while the rows are counted.
-function Rows({ count }: { readonly count: number | undefined }) {
+function Rows({
+  title,
+  count,
+}: {
+  readonly title: string;
+  readonly count: number | undefined;
+}) {
   if (count === undefined)
     return (
       <StatusIndicator status="in-progress">Counting rows…</StatusIndicator>
@@ -127,7 +138,7 @@ function Rows({ count }: { readonly count: number | undefined }) {
   return (
     <p>
       {count.toLocaleString('en')} {count === 1 ? 'row is' : 'rows are'} removed
-      from the warehouse.
+      from the warehouse. Turning {title} on imports them again.
     </p>
   );
 }

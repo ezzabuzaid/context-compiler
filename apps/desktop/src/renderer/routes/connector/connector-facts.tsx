@@ -41,7 +41,7 @@ export function ConnectorFacts({ connector }: { readonly connector: string }) {
             </span>
           </Fact>
           {settled.loaded === null ? (
-            <Fact>No full sync yet</Fact>
+            <Fact>Never synced</Fact>
           ) : (
             <LastLoad loaded={settled.loaded} />
           )}
@@ -56,7 +56,7 @@ function LastLoad({ loaded }: { readonly loaded: Loaded }) {
     <>
       <DataFrom currency={loaded.currency} />
       <Fact>
-        Last full sync <Moment at={loaded.lastSuccessAt} />
+        Last sync <Moment at={loaded.lastSuccessAt} />
       </Fact>
     </>
   );

@@ -22,7 +22,7 @@ export const states: Readonly<Record<string, State>> = {
     },
     answers: {},
     press: [],
-    shows: { role: 'status', name: 'WhatsApp is closed · Data from' },
+    shows: { role: 'status', name: 'WhatsApp is closed' },
   },
   // Activity saves only at times, so it is up to date and not in the list.
   'closed-apps-listed': {

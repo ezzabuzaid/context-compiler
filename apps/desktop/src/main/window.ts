@@ -130,8 +130,12 @@ function background(): string {
 function openWindow(): BrowserWindow {
   const window = new BrowserWindow({
     title: 'Context Compiler',
-    width: 1100,
-    height: 720,
+    // The page draws the bar. The buttons, 14 px high, stand in the middle of
+    // the strip of 52 px that app-shell.tsx leaves above the sidebar.
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 18, y: 19 },
+    width: 1180,
+    height: 880,
     // The smallest window of GitHub Desktop, which has the same sidebar and bar.
     // The design draws no frame below 1180 px, and below 768 px the kit hides
     // the sidebar.

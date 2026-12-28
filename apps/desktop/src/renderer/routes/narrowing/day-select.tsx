@@ -22,7 +22,7 @@ export function DaySelect({
   readonly disabled: ComponentProps<typeof Calendar>['disabled'];
 }) {
   const id = useId();
-  const { draft, change } = useNarrowing();
+  const { draft, disabled: off, change } = useNarrowing();
   const [open, setOpen] = useState(false);
   // A calendar has events of the next year.
   const [endMonth] = useState(() => new Date(new Date().getFullYear() + 1, 11));
@@ -33,12 +33,13 @@ export function DaySelect({
     setOpen(false);
   };
   return (
-    <Field orientation="horizontal">
+    <Field orientation="horizontal" data-disabled={off} className="px-3 py-1.5">
       <FieldLabel id={`${id}-label`} htmlFor={id}>
         {label}
       </FieldLabel>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
+          disabled={off}
           render={
             // Its name has the day too, which a label alone would replace.
             <Button

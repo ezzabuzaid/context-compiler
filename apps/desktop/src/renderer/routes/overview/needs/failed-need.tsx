@@ -1,23 +1,16 @@
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemMedia,
-  ItemTitle,
-} from '@zukhruf/shadcn';
+import { Item, ItemActions, ItemFooter } from '@zukhruf/shadcn';
 import { StatusIndicator } from '@zukhruf/ui';
-import { Link } from 'react-router';
 
 import type { FailureCause } from '../../../../contract/connectors.ts';
 import type { Need } from '../../../../contract/needs.ts';
 import { accessName } from '../../../../contract/permission-names.ts';
-import { ConnectorIcon } from '../../../components/connector-icon.tsx';
 import { ConnectorState } from '../../../components/connector-state.tsx';
 import { Moment } from '../../../components/moment.tsx';
 import { TurnOffButton } from '../../../components/turn-off-button.tsx';
 import { SyncButton } from '../../sync/sync-button.tsx';
 import { SyncProvider } from '../../sync/sync-provider.tsx';
 import { SyncResult } from '../../sync/sync-result.tsx';
+import { NeedLook } from './need-look.tsx';
 
 type Failed = Extract<Need, { kind: 'failed' }>;
 
@@ -34,25 +27,24 @@ export function FailedNeed({
 }) {
   return (
     <SyncProvider connector={connector}>
-      <div role="listitem" className="flex flex-col gap-2">
-        <Item variant="outline">
-          <ItemMedia>
-            <ConnectorIcon title={title} size="default" />
-          </ItemMedia>
-          <ItemContent>
-            <ItemTitle>
-              <Link to={`/connectors/${connector}`}>{title}</Link>
-              {kind === 'syncing' && <ConnectorState connector={connector} />}
-            </ItemTitle>
-            <StatusIndicator status="error">
-              <Cause cause={cause} title={title} /> · Failing since{' '}
-              <Moment at={failingSince} />
-            </StatusIndicator>
-          </ItemContent>
-          <Fix connector={connector} cause={cause} />
-        </Item>
-        <SyncResult />
-      </div>
+      <Item role="listitem">
+        <NeedLook
+          to={`/connectors/${connector}`}
+          title={title}
+          beside={
+            kind === 'syncing' && <ConnectorState connector={connector} />
+          }
+        >
+          <StatusIndicator status="error">
+            <Cause cause={cause} title={title} /> · failing since{' '}
+            <Moment at={failingSince} />
+          </StatusIndicator>
+        </NeedLook>
+        <Fix connector={connector} cause={cause} />
+        <ItemFooter className="empty:hidden">
+          <SyncResult />
+        </ItemFooter>
+      </Item>
     </SyncProvider>
   );
 }

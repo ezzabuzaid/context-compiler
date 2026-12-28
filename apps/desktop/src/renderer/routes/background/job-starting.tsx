@@ -1,7 +1,5 @@
-import { ItemDescription, ItemTitle } from '@zukhruf/shadcn';
-import { StatusIndicator } from '@zukhruf/ui';
-
 import type { LastExit } from '../../../contract/background-sync.ts';
+import { JobLook } from './job-look.tsx';
 import { LastExitText } from './last-exit-text.tsx';
 
 // lastExit null: no run has ended.
@@ -10,18 +8,11 @@ export function JobStarting({
 }: {
   readonly lastExit: LastExit | null;
 }) {
+  if (lastExit === null || lastExit.kind === 'unknown')
+    return <JobLook status="in-progress" title="Starting…" />;
   return (
-    <>
-      <ItemTitle>
-        <StatusIndicator status="in-progress" role="status">
-          Starting…
-        </StatusIndicator>
-      </ItemTitle>
-      {lastExit !== null && lastExit.kind !== 'unknown' && (
-        <ItemDescription>
-          Last exit: <LastExitText lastExit={lastExit} />
-        </ItemDescription>
-      )}
-    </>
+    <JobLook status="in-progress" title="Starting…">
+      Last exit: <LastExitText lastExit={lastExit} />
+    </JobLook>
   );
 }

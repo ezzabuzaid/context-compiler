@@ -20,7 +20,7 @@ export function ConnectorPage() {
   // key: the answer of one connector's command never shows on another's page.
   return (
     <SyncProvider key={connector} connector={connector}>
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-6">
+      <div className="flex w-full max-w-4xl flex-col gap-6 px-8 pt-6 pb-8">
         <ConnectorSwitchProvider connector={connector}>
           <ConnectorHeader connector={connector} />
         </ConnectorSwitchProvider>
@@ -28,9 +28,8 @@ export function ConnectorPage() {
         <SyncResult />
         <FailureBanner connector={connector} />
         <ClosedAppNotice connector={connector} />
-        {/* One that is off needs nothing of Setup. */}
-        {known?.kind !== 'off' && <SetupRequirement connector={connector} />}
         <Narrowing connector={connector} />
+        <SetupRequirement connector={connector} />
         <Coverage connector={connector} />
         {/* Background sync loads the data of one that is on again. */}
         {known?.kind === 'off' && <StoredData connector={connector} />}

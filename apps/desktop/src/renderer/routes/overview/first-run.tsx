@@ -15,7 +15,9 @@ export function FirstRun() {
   return (
     <Item variant="outline">
       <ItemContent>
-        <ItemTitle>Set up access, then turn on connectors.</ItemTitle>
+        <ItemTitle>
+          Set up access and the warehouse, then turn on connectors.
+        </ItemTitle>
       </ItemContent>
       <ItemActions>
         <Link to="/setup" className={buttonVariants({ size: 'sm' })}>

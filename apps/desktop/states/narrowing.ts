@@ -1,20 +1,18 @@
 import type { SettledState } from '../src/contract/connectors.ts';
 import type { ChoiceList, Narrowing } from '../src/contract/narrowing.ts';
-import { connectors, lastSync, on } from './connectors.ts';
+import {
+  connectors,
+  dayBefore,
+  lastSync,
+  notNarrowed,
+  on,
+} from './connectors.ts';
 import { feed } from './feed.ts';
 import type { CommandAnswer, State } from './state.ts';
 
 const synced: SettledState = {
   kind: 'synced',
   loaded: { lastSuccessAt: lastSync, currency: { kind: 'live' } },
-};
-
-const everything: Narrowing = {
-  accountIds: null,
-  collectionIds: null,
-  since: null,
-  until: null,
-  attachments: true,
 };
 
 function options(...lists: readonly ChoiceList[]): CommandAnswer {
@@ -51,7 +49,7 @@ function mail(
       lines: feed({
         connectors: connectors({
           ...on('mail', synced),
-          narrowing: { ...everything, ...narrowing },
+          narrowing: { ...notNarrowed, ...narrowing },
         }),
       }),
     },
@@ -85,7 +83,21 @@ export const states: Readonly<Record<string, State>> = {
   },
   'lists-refused': {
     route: '/connectors/messages',
-    feed: { kind: 'follows', lines: feed() },
+    feed: {
+      kind: 'follows',
+      lines: feed({
+        connectors: connectors(
+          on('messages', {
+            kind: 'failed',
+            loaded: { lastSuccessAt: dayBefore, currency: { kind: 'live' } },
+            failingSince: dayBefore,
+            endedAt: lastSync,
+            cause: { kind: 'no-access', permission: 'full-disk-access' },
+          }),
+        ),
+        missing: ['full-disk-access'],
+      }),
+    },
     answers: {
       'options messages': {
         kind: 'refuses',
@@ -94,7 +106,20 @@ export const states: Readonly<Record<string, State>> = {
       },
     },
     press: [],
-    shows: { role: 'alert', name: 'cannot be opened' },
+    shows: { role: 'status', name: 'Cannot list chats without access.' },
+  },
+  // Its last pass had access, so the page can say only what the CLI says.
+  'lists-unreadable': {
+    ...mail(),
+    answers: {
+      'options mail': {
+        kind: 'refuses',
+        message:
+          'The database at "/Users/me/Library/Mail/V10/MailData/Envelope Index" is locked.',
+      },
+    },
+    press: [],
+    shows: { role: 'alert', name: 'is locked' },
   },
   'lists-empty': {
     route: '/connectors/teams',
@@ -150,7 +175,7 @@ export const states: Readonly<Record<string, State>> = {
       },
     },
     press: ['Junk', 'Apply', 'Replace'],
-    shows: { role: 'alert', name: 'Mail has no mailbox' },
+    shows: { role: 'alert', name: 'The selection was not saved' },
   },
   'last-box-refused': {
     ...mail({ collectionIds: ['inbox'] }),
@@ -175,7 +200,7 @@ export const states: Readonly<Record<string, State>> = {
                 progress: { kind: 'unreported' },
               }),
               narrowing: {
-                ...everything,
+                ...notNarrowed,
                 collectionIds: ['inbox', 'sent', 'archive'],
               },
             },

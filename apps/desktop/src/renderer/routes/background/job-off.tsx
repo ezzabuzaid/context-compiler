@@ -1,10 +1,9 @@
-import { ItemTitle } from '@zukhruf/shadcn';
-import { StatusIndicator } from '@zukhruf/ui';
+import { JobLook } from './job-look.tsx';
 
 export function JobOff() {
   return (
-    <ItemTitle>
-      <StatusIndicator status="off">Off</StatusIndicator>
-    </ItemTitle>
+    <JobLook status="off" title="Off">
+      Connectors sync only when you press Sync
+    </JobLook>
   );
 }

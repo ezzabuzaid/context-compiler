@@ -3,12 +3,15 @@ import {
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
+  Item,
+  Separator,
 } from '@zukhruf/shadcn';
 import { Search } from 'lucide-react';
-import { type KeyboardEvent, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, useRef, useState } from 'react';
 
 import { ChoiceRow } from './choice-row.tsx';
 import { LastTickRefusal } from './last-tick-refusal.tsx';
+import { useNarrowing } from './narrowing-context.ts';
 import { NarrowingSection } from './narrowing-section.tsx';
 import { type Choices, useTicks } from './use-ticks.ts';
 
@@ -19,6 +22,7 @@ export function LongList({ list, options }: Choices) {
     list,
     options,
   });
+  const { disabled } = useNarrowing();
   const [search, setSearch] = useState('');
   const [focused, setFocused] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -40,9 +44,11 @@ export function LongList({ list, options }: Choices) {
         <Button
           variant="outline"
           size="sm"
-          focusableWhenDisabled
+          focusableWhenDisabled={!disabled}
           disabled={
-            all.size === 0 || all.symmetricDifference(ticked).size === 0
+            disabled ||
+            all.size === 0 ||
+            all.symmetricDifference(ticked).size === 0
           }
           onClick={() => {
             tickOnly(all);
@@ -52,43 +58,51 @@ export function LongList({ list, options }: Choices) {
         </Button>
       }
     >
-      <InputGroup>
-        <InputGroupInput
-          type="search"
-          placeholder="Search"
-          aria-label={`Search ${list.title}`}
-          value={search}
-          onChange={({ target: { value } }) => {
-            setSearch(value);
-          }}
-        />
-        <InputGroupAddon>
-          <Search />
-        </InputGroupAddon>
-      </InputGroup>
-      {/* relative: it holds the hidden inputs of the checkboxes. */}
-      <div ref={listRef} className="relative h-80 w-full overflow-y-auto">
-        {shown.map(({ id, label }) => (
-          <ChoiceRow
-            key={id}
-            label={label}
-            checked={ticked.has(id)}
-            tabIndex={id === stop ? 0 : -1}
-            onFocus={() => {
-              setFocused(id);
-            }}
-            onKeyDown={(event) => {
-              moveFocus(event, listRef.current);
-            }}
-            onCheckedChange={(on) => {
-              tick(id, on);
+      <Item>
+        <InputGroup data-disabled={disabled}>
+          <InputGroupInput
+            type="search"
+            placeholder="Search"
+            aria-label={`Search ${list.title}`}
+            disabled={disabled}
+            value={search}
+            onChange={({ target: { value } }) => {
+              setSearch(value);
             }}
           />
+          <InputGroupAddon>
+            <Search />
+          </InputGroupAddon>
+        </InputGroup>
+      </Item>
+      <Separator aria-hidden="true" />
+      {/* relative: it holds the hidden inputs of the checkboxes. */}
+      <div ref={listRef} className="relative h-80 overflow-y-auto">
+        {shown.map(({ id, label }, index) => (
+          <Fragment key={id}>
+            {index > 0 && <Separator aria-hidden="true" />}
+            <ChoiceRow
+              label={label}
+              checked={ticked.has(id)}
+              tabIndex={id === stop ? 0 : -1}
+              onFocus={() => {
+                setFocused(id);
+              }}
+              onKeyDown={(event) => {
+                moveFocus(event, listRef.current);
+              }}
+              onCheckedChange={(on) => {
+                tick(id, on);
+              }}
+            />
+          </Fragment>
         ))}
         {shown.length === 0 && (
-          <p role="status" className="text-muted-foreground">
-            No results for “{search.trim()}”
-          </p>
+          <Item>
+            <p role="status" className="text-muted-foreground">
+              No results for “{search.trim()}”
+            </p>
+          </Item>
         )}
       </div>
       {refused && <LastTickRefusal list={list.title} />}

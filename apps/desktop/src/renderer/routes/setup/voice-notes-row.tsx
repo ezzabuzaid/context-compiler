@@ -15,6 +15,7 @@ import { useNeeds, useVoiceNotes } from '../../feed-store.ts';
 import { ModelChoice } from './model-choice.tsx';
 import { Optional } from './optional.tsx';
 import { RowDetail } from './row-detail.tsx';
+import { RowState } from './row-state.tsx';
 
 const states = {
   'no-model': { status: 'neutral', text: <VoiceNotesMissingModel /> },
@@ -50,7 +51,7 @@ export function VoiceNotesRow() {
     noModel ||
     (voiceNotes.kind === 'chosen-missing' && voiceNotes.models.length === 0);
   return (
-    <Item role="listitem" variant="outline">
+    <Item role="listitem">
       <ItemMedia>
         <ConnectorIcon title="Voice notes" size="default" />
       </ItemMedia>
@@ -58,19 +59,21 @@ export function VoiceNotesRow() {
         <ItemTitle>
           Voice notes <Optional />
         </ItemTitle>
-        {voiceNotes.kind === 'reading' ? (
-          <Spinner />
-        ) : (
-          <StatusIndicator
-            status={
-              voiceNotes.kind === 'chosen-missing' && !needed
-                ? 'neutral'
-                : states[voiceNotes.kind].status
-            }
-          >
-            {states[voiceNotes.kind].text}
-          </StatusIndicator>
-        )}
+        <RowState>
+          {voiceNotes.kind === 'reading' ? (
+            <Spinner />
+          ) : (
+            <StatusIndicator
+              status={
+                voiceNotes.kind === 'chosen-missing' && !needed
+                  ? 'neutral'
+                  : states[voiceNotes.kind].status
+              }
+            >
+              {states[voiceNotes.kind].text}
+            </StatusIndicator>
+          )}
+        </RowState>
       </ItemContent>
       {!noModel && (
         <ItemActions className="max-w-1/2">

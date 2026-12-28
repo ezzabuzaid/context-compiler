@@ -1,7 +1,7 @@
+import { FieldError } from '@zukhruf/shadcn';
 import { ConfirmDialog, TheButton } from '@zukhruf/ui';
 import { useState } from 'react';
 
-import { Refusal } from '../../components/refusal.tsx';
 import { useNarrowing } from './narrowing-context.ts';
 
 // title: of the connector.
@@ -17,8 +17,10 @@ export function Apply({ title }: { readonly title: string }) {
     // It stays in view below a long list.
     <div className="sticky bottom-0 flex items-center justify-end gap-4 bg-background py-3">
       {/* A refusal can name hundreds of ids, and must not cover the page. */}
-      <div className="max-h-24 overflow-y-auto">
-        <Refusal answer={answer} />
+      <div className="max-h-24 overflow-y-auto wrap-anywhere">
+        {answer?.kind === 'refused' && (
+          <FieldError>The selection was not saved: {answer.message}</FieldError>
+        )}
       </div>
       <TheButton
         loading={running}

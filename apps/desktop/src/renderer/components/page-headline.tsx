@@ -11,7 +11,9 @@ export function PageHeadline({
   return (
     <div>
       <h2 className="text-xl font-semibold">{headline}</h2>
-      <p className="text-muted-foreground empty:hidden">{children}</p>
+      <p className="mt-1 text-sm text-muted-foreground empty:hidden">
+        {children}
+      </p>
     </div>
   );
 }

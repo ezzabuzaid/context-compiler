@@ -1,31 +1,18 @@
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemMedia,
-  ItemTitle,
-} from '@zukhruf/shadcn';
+import { Item, ItemActions } from '@zukhruf/shadcn';
 import { StatusIndicator } from '@zukhruf/ui';
-import { Link } from 'react-router';
 
-import { ConnectorIcon } from '../../../components/connector-icon.tsx';
 import { VoiceNotesMissingModel } from '../../../components/voice-notes-missing-model.tsx';
 import { ModelChoice } from '../../setup/model-choice.tsx';
+import { NeedLook } from './need-look.tsx';
 
 export function VoiceNotesNeed() {
   return (
-    <Item role="listitem" variant="outline">
-      <ItemMedia>
-        <ConnectorIcon title="Voice notes" size="default" />
-      </ItemMedia>
-      <ItemContent>
-        <ItemTitle>
-          <Link to="/setup">Voice notes</Link>
-        </ItemTitle>
+    <Item role="listitem">
+      <NeedLook to="/setup" title="Voice notes">
         <StatusIndicator status="warning">
           <VoiceNotesMissingModel />, so voice notes are not transcribed
         </StatusIndicator>
-      </ItemContent>
+      </NeedLook>
       <ItemActions className="max-w-1/2 flex-col items-end">
         <ModelChoice />
       </ItemActions>

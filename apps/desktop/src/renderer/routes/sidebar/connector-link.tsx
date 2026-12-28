@@ -18,7 +18,9 @@ export const ConnectorLink = memo(function ConnectorLink({
   return (
     <SidebarMenuItem>
       <SidebarLink to={`/connectors/${connector}`}>
-        <ConnectorIcon title={known.title} size="sm" />
+        <span data-kind={known.kind} className="data-[kind=off]:opacity-50">
+          <ConnectorIcon title={known.title} size="sm" />
+        </span>
         <span
           data-kind={known.kind}
           className="me-auto truncate data-[kind=off]:text-muted-foreground group-data-active/menu-button:data-[kind=off]:text-inherit"

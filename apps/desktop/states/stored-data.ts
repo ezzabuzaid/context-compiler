@@ -1,4 +1,4 @@
-import { connectors, off } from './connectors.ts';
+import { connectors, notNarrowed, off } from './connectors.ts';
 import { feed } from './feed.ts';
 import type { CommandAnswer, State } from './state.ts';
 
@@ -64,7 +64,16 @@ export const states: Readonly<Record<string, State>> = {
       'delete mail --data': {
         kind: 'prints',
         lines: [{ connector: 'mail', rows: 48_213 }],
-        then: [{ type: 'connector', status: off('mail', { kind: 'nothing' }) }],
+        // The selection stays.
+        then: [
+          {
+            type: 'connector',
+            status: {
+              ...off('mail', { kind: 'nothing' }),
+              narrowing: notNarrowed,
+            },
+          },
+        ],
       },
     },
     press: ['Delete Data…', 'Delete'],

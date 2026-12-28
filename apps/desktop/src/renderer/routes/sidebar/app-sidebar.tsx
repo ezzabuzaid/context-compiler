@@ -1,5 +1,4 @@
 import {
-  Sidebar,
   SidebarGroup,
   SidebarGroupContent,
   SidebarMenu,
@@ -11,19 +10,17 @@ import { SetupLink } from './setup-link.tsx';
 
 export function AppSidebar() {
   return (
-    <Sidebar collapsible="none">
-      <nav aria-label="Connectors" className="flex min-h-0 flex-1 flex-col">
-        <ConnectorSearch>
-          <SidebarGroup>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                <OverviewLink />
-                <SetupLink />
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        </ConnectorSearch>
-      </nav>
-    </Sidebar>
+    <nav aria-label="Connectors" className="flex min-h-0 flex-1 flex-col">
+      <ConnectorSearch>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <OverviewLink />
+              <SetupLink />
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </ConnectorSearch>
+    </nav>
   );
 }

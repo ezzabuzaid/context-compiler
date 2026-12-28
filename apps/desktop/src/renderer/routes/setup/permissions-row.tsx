@@ -7,11 +7,13 @@ import { OpenPermissionSettingsButton } from '../../components/open-permission-s
 import { useFirstRun, useNeeds, usePermissions } from '../../feed-store.ts';
 import { PermissionsState } from './permissions-state.tsx';
 import { RowDetail } from './row-detail.tsx';
+import { RowState } from './row-state.tsx';
 
 export function PermissionsRow() {
   const permissions = usePermissions();
   const firstRun = useFirstRun();
-  // Only for a connector that is on. One that others need is no failure.
+  // Only for a connector that is on. One that others need is no failure, except
+  // at the first launch, which asks for all of them.
   const needed = new Set(
     useNeeds()
       .filter((need) => need.kind === 'permission')
@@ -20,13 +22,15 @@ export function PermissionsRow() {
   if (permissions.kind === 'ended') return null;
   const all = permissions.kind === 'read' ? permissions.all : [];
   return (
-    <Item role="listitem" variant="outline">
+    <Item role="listitem">
       <ItemMedia>
         <ConnectorIcon title={firstRun ? '1' : 'Permissions'} size="default" />
       </ItemMedia>
       <ItemContent>
         <ItemTitle>Permissions</ItemTitle>
-        <PermissionsState />
+        <RowState>
+          <PermissionsState />
+        </RowState>
       </ItemContent>
       {all.some(({ granted }) => !granted) && (
         <RowDetail>
@@ -40,7 +44,7 @@ export function PermissionsRow() {
                   status={
                     granted
                       ? 'success'
-                      : needed.has(permission)
+                      : firstRun || needed.has(permission)
                         ? 'error'
                         : 'neutral'
                   }
@@ -48,7 +52,10 @@ export function PermissionsRow() {
                 />
                 <span className="me-auto">{permissionNames[permission]}</span>
                 {!granted && (
-                  <OpenPermissionSettingsButton permission={permission} />
+                  <OpenPermissionSettingsButton
+                    permission={permission}
+                    variant="link"
+                  />
                 )}
               </li>
             ))}

@@ -1,4 +1,4 @@
-import { Item, ItemActions, ItemContent } from '@zukhruf/shadcn';
+import { Item, ItemActions } from '@zukhruf/shadcn';
 import { useCallback, useRef } from 'react';
 
 import { useBackgroundSyncCommand } from '../../components/background-sync-context.ts';
@@ -20,11 +20,9 @@ export function BackgroundSyncCard() {
   if (job.kind === 'reading' || job.kind === 'ended') return null;
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="font-medium">Background sync</h3>
+      <h3 className="ps-1 text-sm font-semibold">Background sync</h3>
       <Item variant="outline">
-        <ItemContent>
-          <Job />
-        </ItemContent>
+        <Job />
         <ItemActions>
           <JobActions />
         </ItemActions>

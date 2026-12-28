@@ -1,12 +1,5 @@
-import { ItemTitle } from '@zukhruf/shadcn';
-import { StatusIndicator } from '@zukhruf/ui';
+import { JobLook } from './job-look.tsx';
 
 export function JobRestarting() {
-  return (
-    <ItemTitle>
-      <StatusIndicator status="in-progress" role="status">
-        Restarting…
-      </StatusIndicator>
-    </ItemTitle>
-  );
+  return <JobLook status="in-progress" title="Restarting…" />;
 }

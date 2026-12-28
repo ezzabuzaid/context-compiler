@@ -5,13 +5,14 @@ import { useNarrowing } from './narrowing-context.ts';
 
 export function Attachments() {
   const id = useId();
-  const { draft, change } = useNarrowing();
+  const { draft, disabled, change } = useNarrowing();
   return (
     <Item variant="outline">
-      <Field orientation="horizontal">
+      <Field orientation="horizontal" data-disabled={disabled}>
         <FieldLabel htmlFor={id}>Attachments</FieldLabel>
         <Switch
           id={id}
+          disabled={disabled}
           checked={draft.attachments}
           onCheckedChange={(attachments) => {
             change({ attachments });
