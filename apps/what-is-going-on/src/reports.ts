@@ -84,27 +84,54 @@ export class Reports extends DerivedDataset<SQLiteTable> {
   readonly relations: readonly string[] = ['report', 'source'];
   // The app's own SQLite file, which also keeps the detector's tables.
   readonly into: SQLiteDestination;
+  // The tables of the crawled articles, each of which a copy loads.
+  readonly #from: readonly SQLiteTable[];
   readonly #sources: readonly Source[];
 
   constructor(options: {
     into: SQLiteDestination;
+    from: readonly SQLiteTable[];
     sources: readonly Source[];
   }) {
     super();
     this.into = options.into;
+    this.#from = options.from;
     this.#sources = options.sources;
   }
 
   // Only the tables that the copies load, which no derived dataset makes.
   async reads(): Promise<Reads<SQLiteTable>> {
-    return { kind: 'known', datasets: [] };
+    return {
+      kind: 'known',
+      datasets: [],
+      names: this.#from.map(({ name }) => name),
+    };
+  }
+
+  // The interests are not in it: their scores go to decisions.sqlite, not to a
+  // relation of Reports.
+  async definition(): Promise<string> {
+    return JSON.stringify([
+      // The code of this file and of the detector. Raise it when either gives
+      // other rows for the same articles.
+      1,
+      declaration.statements,
+      // Of two tables that have an article from sources of one kind, the first
+      // gives the report.
+      this.#from.map(({ name }) => name),
+      this.#sources.map(({ site, name, kind, feed }) => [
+        site,
+        name,
+        kind,
+        feed,
+      ]),
+      model.modelId,
+      design3152b,
+    ]);
   }
 
   // The pipeline skips only a dataset that reads another one, so it never skips
-  // Reports as reads answers now. The app keeps no derived_status in this file,
-  // so a skip would reject with SchemaDriftError, which the pipeline gives as
-  // the process warning ELT_UNRECORDED_REFRESH; a reader would see the reports
-  // of the last refresh.
+  // Reports as reads answers now. elt knows a dataset by its first relation.
   async skip({
     by,
     clock,
@@ -113,7 +140,7 @@ export class Reports extends DerivedDataset<SQLiteTable> {
     readonly clock: PipelineClock;
   }) {
     await recordSkipped(this.into, {
-      dataset: this.name,
+      dataset: 'report',
       kind: 'computed',
       by,
       clock,
@@ -166,7 +193,11 @@ export class Reports extends DerivedDataset<SQLiteTable> {
           string,
           { title: string; body: string; publisher: string; publishedAt: Date }
         >();
-        const rows = articles(copies)
+        const rows = articles(
+          this.#from.flatMap((table) =>
+            copies.filter(({ copy }) => copy.to === table),
+          ),
+        )
           .flatMap((row) => {
             const source = sources.get(row.inputUrl);
             return source === undefined ? [] : [{ row, source }];

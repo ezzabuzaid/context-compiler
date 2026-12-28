@@ -38,8 +38,11 @@ const destination = new SQLiteDestination({
 // its file, checkpoint tables included; the app applies it before the first
 // load (#6879). The sync history and the checkpoints are progress, so a
 // changed declaration keeps the rows.
-{
-  using database = open(destination.path, { timeout: 30_000 });
+// The app's own file, which Reports writes, has the declaration too: elt
+// records there what Reports is made from, and refuses a refresh without it.
+const reports = new SQLiteDestination({ path: join(directory, 'app.sqlite') });
+for (const { path } of [destination, reports]) {
+  using database = open(path, { timeout: 30_000 });
   warehouse.apply(database, { rows: 'keep' });
 }
 // One server runs the passes, so a pass left running belongs to a server
@@ -112,29 +115,31 @@ export default function pipeline(options: { sources: readonly Source[] }) {
   const feeds = sources.flatMap(({ feed }) => feed ?? []);
   const blogs = sources.filter(({ feed }) => feed === null);
   const [posts, ...morePosts] = blogs.map(({ posts }) => new URLPattern(posts));
+  const connections = [
+    ...(feeds.length === 0
+      ? []
+      : [connection('feeds', feeds, [new NewestFeedItems()], undefined)]),
+    ...(posts === undefined
+      ? []
+      : [
+          connection(
+            'blogs',
+            blogs.map(({ site }) => site),
+            [new LinkReader({ maxDepth: 0, maxPages: 0 })],
+            [posts, ...morePosts],
+          ),
+        ]),
+  ];
   return new Pipeline({
     clock: globalThis,
     // One permit for each connection, so their passes run side by side.
     admission: new SemaphoreSlim(2),
     history,
-    connections: [
-      ...(feeds.length === 0
-        ? []
-        : [connection('feeds', feeds, [new NewestFeedItems()], undefined)]),
-      ...(posts === undefined
-        ? []
-        : [
-            connection(
-              'blogs',
-              blogs.map(({ site }) => site),
-              [new LinkReader({ maxDepth: 0, maxPages: 0 })],
-              [posts, ...morePosts],
-            ),
-          ]),
-    ],
+    connections,
     derived: [
       new Reports({
-        into: new SQLiteDestination({ path: join(directory, 'app.sqlite') }),
+        into: reports,
+        from: connections.flatMap(({ steps }) => steps.map(({ to }) => to)),
         sources,
       }),
     ],

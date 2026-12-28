@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { serve } from '@hono/node-server';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
+
+import { SQLiteDestination } from '@eltjs/elt-sqlite';
+
+import type { Source } from '../sources.ts';
 
 // The app keeps its files under XDG_DATA_HOME, read once at import, so the
 // tests of this file share one folder, which reader.test.ts gives this
@@ -15,6 +20,8 @@ if (process.env.XDG_DATA_HOME === undefined)
     'Run these tests through reader.test.ts, which gives them their own XDG_DATA_HOME.',
   );
 const { default: app } = await import('../app.ts');
+const { default: directory } = await import('../directory.ts');
+const { default: pipeline } = await import('../pipeline.ts');
 const { Reading } = await import('../reading.ts');
 
 // A web site: each path answers its page, every other path 404, and there is
@@ -104,4 +111,39 @@ await test('an address that answers 404 is not added, and Sources says so', asyn
     new RegExp(`${RegExp.escape(`${gone.origin}/blog`)} answered 404\\.`),
   );
   assert.doesNotMatch(sources, new RegExp(RegExp.escape(gone.origin)));
+});
+
+await test('a run records which tables the reports are made from, and a source that changes makes another record', async () => {
+  await using blog = await site({
+    '/blog': {
+      type: 'text/html',
+      body: () => '<title>Blog</title><p>No posts yet.</p>',
+    },
+  });
+  const source = {
+    name: 'Lab',
+    kind: 'lab',
+    site: `${blog.origin}/blog`,
+    feed: null,
+    posts: `${blog.origin}/blog/*`,
+  } satisfies Source;
+  const store = new SQLiteDestination({
+    path: join(directory, 'app.sqlite'),
+  }).lineage();
+  const recordedAfterRun = async (sources: readonly Source[]) => {
+    await pipeline({ sources }).run();
+    const rows = await store.read();
+    return rows.find(({ dataset }) => dataset === 'report');
+  };
+
+  const first = await recordedAfterRun([source]);
+  const same = await recordedAfterRun([source]);
+  const outlet = await recordedAfterRun([{ ...source, kind: 'outlet' }]);
+
+  assert.deepEqual(first?.reads, ['blogs_articles']);
+  assert.equal(typeof first.fingerprint, 'string');
+  assert.deepEqual(same, first);
+  assert.deepEqual(outlet?.reads, ['blogs_articles']);
+  assert.equal(typeof outlet.fingerprint, 'string');
+  assert.notEqual(outlet.fingerprint, first.fingerprint);
 });
