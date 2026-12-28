@@ -57,7 +57,7 @@ function Cause({
   readonly title: string;
 }) {
   switch (cause.kind) {
-    // One that is known to be missing now is a PermissionNeed, not this row.
+    // One that is known to be missing now is in PermissionsNeed, not this row.
     case 'no-access':
       return <>{accessName(cause.permission)} was off</>;
     case 'no-data':

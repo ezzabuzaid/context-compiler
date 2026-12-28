@@ -1,5 +1,5 @@
 import type { Feed } from '../../contract/feed.ts';
-import { allGood, needs } from '../../contract/needs.ts';
+import { allGood, needRows } from '../../contract/needs.ts';
 
 // The one line that sums the feed up, and how the icon marks it.
 export type Summary = {
@@ -16,7 +16,7 @@ export function summary(feed: Feed): Summary {
     return failed('Cannot reach the warehouse');
   if (backgroundSync.kind === 'crashing')
     return failed('Background sync is restarting again and again');
-  const waiting = needs(feed);
+  const waiting = needRows(feed);
   const { length } = waiting;
   if (length > 0) {
     if (waiting.every(({ kind }) => kind === 'failed'))

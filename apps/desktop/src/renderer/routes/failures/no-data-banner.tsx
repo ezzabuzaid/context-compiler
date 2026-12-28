@@ -12,7 +12,7 @@ export function NoDataBanner({
     <Banner
       variant="default"
       title={`${title} has no data on this Mac.`}
-      action={<TurnOffButton connector={connector} />}
+      action={<TurnOffButton connector={connector} variant="default" />}
     />
   );
 }

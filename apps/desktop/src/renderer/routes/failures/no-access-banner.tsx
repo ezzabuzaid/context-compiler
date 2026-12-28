@@ -24,9 +24,12 @@ export function NoAccessBanner({
       title={`${accessName(permission)} ${granted ? 'was' : 'is'} off for Context Compiler.`}
       action={
         granted ? (
-          <SyncButton>Try Again</SyncButton>
+          <SyncButton variant="default">Try Again</SyncButton>
         ) : (
-          <OpenPermissionSettingsButton permission={permission} />
+          <OpenPermissionSettingsButton
+            permission={permission}
+            variant="default"
+          />
         )
       }
     />

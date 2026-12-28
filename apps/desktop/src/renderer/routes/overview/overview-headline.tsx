@@ -7,14 +7,14 @@ import {
   useAllGood,
   useFirstRun,
   useImports,
-  useNeeds,
+  useNeedRows,
 } from '../../feed-store.ts';
 
 export function OverviewHeadline() {
   const imports = useImports();
   const firstRun = useFirstRun();
   const allGood = useAllGood();
-  const { length } = useNeeds();
+  const { length } = useNeedRows();
   if (imports.kind === 'reading') return <Spinner />;
   if (imports.kind === 'ended') return null;
   const total = `${String(countOn(imports))} of ${String(imports.connectors.size)} connectors on`;

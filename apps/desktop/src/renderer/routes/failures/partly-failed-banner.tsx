@@ -17,7 +17,7 @@ export function PartlyFailedBanner({ cause }: { readonly cause: Streams }) {
     <Banner
       variant="default"
       title={`${streamCounts(cause)}.`}
-      action={<SyncButton>Try Again</SyncButton>}
+      action={<SyncButton variant="default">Try Again</SyncButton>}
     >
       <ul className="wrap-anywhere whitespace-pre-line">
         {cause.failed.every(({ state }) => state === 'failed') ? (

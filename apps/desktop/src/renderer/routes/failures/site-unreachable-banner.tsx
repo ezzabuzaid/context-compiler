@@ -13,7 +13,7 @@ export function SiteUnreachableBanner({
     <Banner
       variant="destructive"
       title={`Cannot read ${site}.`}
-      action={<SyncButton>Try Again</SyncButton>}
+      action={<SyncButton variant="default">Try Again</SyncButton>}
     >
       <BannerError error={error} />
     </Banner>

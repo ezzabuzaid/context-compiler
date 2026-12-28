@@ -2,7 +2,6 @@ import { useParams } from 'react-router';
 
 import { useKnownConnector } from '../../feed-store.ts';
 import { ClosedAppNotice } from '../closed-apps/closed-app-notice.tsx';
-import { ConnectorSwitchProvider } from '../connector-switch/connector-switch-provider.tsx';
 import { FailureBanner } from '../failures/failure-banner.tsx';
 import { Narrowing } from '../narrowing/narrowing.tsx';
 import { SetupRequirement } from '../setup/setup-requirement.tsx';
@@ -21,9 +20,7 @@ export function ConnectorPage() {
   return (
     <SyncProvider key={connector} connector={connector}>
       <div className="flex w-full max-w-4xl flex-col gap-6 px-8 pt-6 pb-8">
-        <ConnectorSwitchProvider connector={connector}>
-          <ConnectorHeader connector={connector} />
-        </ConnectorSwitchProvider>
+        <ConnectorHeader connector={connector} />
         <SyncPhases connector={connector} />
         <SyncResult />
         <FailureBanner connector={connector} />

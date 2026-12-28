@@ -7,7 +7,7 @@ export function ConnectionFailedBanner({ error }: { readonly error: string }) {
     <Banner
       variant="default"
       title="One connection failed."
-      action={<SyncButton>Try Again</SyncButton>}
+      action={<SyncButton variant="default">Try Again</SyncButton>}
     >
       <BannerError error={error} />
     </Banner>

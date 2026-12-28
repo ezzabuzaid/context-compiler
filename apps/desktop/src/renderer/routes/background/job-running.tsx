@@ -5,7 +5,7 @@ import { JobLook } from './job-look.tsx';
 export function JobRunning({ since }: { readonly since: Instant }) {
   return (
     <JobLook status="success" title="Running">
-      Since <Moment at={since} /> · syncs each connector when its app saves
+      Since <Moment at={since} /> · syncs each connector when its data changes
     </JobLook>
   );
 }

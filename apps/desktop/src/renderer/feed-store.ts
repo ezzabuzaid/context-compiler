@@ -7,7 +7,14 @@ import type {
 } from '../contract/connectors.ts';
 import type { Feed, FeedChange, OpenFeed, Reread } from '../contract/feed.ts';
 import { afterChange, opened } from '../contract/fold.ts';
-import { type Need, allGood, needs, setupKnown } from '../contract/needs.ts';
+import {
+  type Need,
+  type NeedRow,
+  allGood,
+  needRows,
+  needs,
+  setupKnown,
+} from '../contract/needs.ts';
 import { settled } from '../contract/settled.ts';
 
 // The feed that the main process pushes, held outside React.
@@ -153,6 +160,11 @@ export function useNeeds(): readonly Need[] {
   return feed.kind === 'open' ? needs(feed) : [];
 }
 
+export function useNeedRows(): readonly NeedRow[] {
+  const feed = useFeed();
+  return feed.kind === 'open' ? needRows(feed) : [];
+}
+
 export function useAllGood(): boolean {
   return useSelected((feed) => feed.kind === 'open' && allGood(feed));
 }
@@ -166,9 +178,10 @@ export function useFirstRun(): boolean {
   );
 }
 
-// The needs that Setup has a row for. All missing permissions are one row.
-const setupRows: ReadonlySet<Need['kind']> = new Set([
-  'permission',
+// The needs that Setup has a row for too.
+const setupRows: ReadonlySet<NeedRow['kind']> = new Set([
+  'permissions',
+  'warehouse',
   'voice-notes',
   'google',
   'instagram',
@@ -179,10 +192,9 @@ const setupRows: ReadonlySet<Need['kind']> = new Set([
 export function useSetupCount(): number | undefined {
   return useSelected((feed) => {
     if (feed.kind === 'ended') return undefined;
-    const asked = setupRows.intersection(
-      new Set(needs(feed).map(({ kind }) => kind)),
-    ).size;
-    const count = feed.imports.kind === 'unreachable' ? asked + 1 : asked;
+    const count = needRows(feed).filter(({ kind }) =>
+      setupRows.has(kind),
+    ).length;
     return count > 0 || setupKnown(feed) ? count : undefined;
   });
 }

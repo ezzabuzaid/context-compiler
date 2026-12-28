@@ -126,6 +126,7 @@ const [packaged] = await packager({
   appBundleId: appBundle.identifier,
   appVersion: version,
   buildVersion: version,
+  icon: join(project, 'app/AppIcon.icon'),
   asar: true,
   ignore: (path) =>
     !/^(?:\/package\.json|\/dist|\/dist\/(?:main|preload|renderer)(?:\/.*)?)?$/.test(
@@ -148,9 +149,15 @@ await writeFile(
 );
 await rm(join(out, 'packager'), { recursive: true });
 
+// Packager names the icon in CFBundleIconName, and leaves Electron's own beside
+// it, which only a macOS older than the app's minimum would show.
+await rm(join(contents, 'Resources/electron.icns'));
+
 // Electron's own Info.plist asks for devices and a network exception this app
-// never uses; extendInfo can only add keys, so they go before signing.
+// never uses, and names Electron's icon; extendInfo can only add keys, so they
+// go before signing.
 for (const key of [
+  'CFBundleIconFile',
   'NSCameraUsageDescription',
   'NSMicrophoneUsageDescription',
   'NSAudioCaptureUsageDescription',

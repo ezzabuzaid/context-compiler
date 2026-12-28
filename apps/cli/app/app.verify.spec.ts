@@ -370,7 +370,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
     assert.equal(exitCode, 64);
   });
 
-  test('Info.plist names the app, keeps it out of the Dock, files it under productivity, names the minimum macOS that its programs need, holds the hash of its archive and asks only for the calendars and reminders', async () => {
+  test('Info.plist names the app and its own icon, keeps it out of the Dock, files it under productivity, names the minimum macOS that its programs need, holds the hash of its archive and asks only for the calendars and reminders', async () => {
     // Arrange
     await using copy = await copyApp();
     const contents = join(copy.app, 'Contents');
@@ -420,6 +420,7 @@ describe('Context Compiler.app', { concurrency: true }, () => {
       CFBundleIdentifier: 'com.ezzabuzaid.context-compiler',
       CFBundleName: 'Context Compiler',
       CFBundleExecutable: 'Context Compiler',
+      CFBundleIconName: 'Icon',
       CFBundleShortVersionString: version,
       CFBundleVersion: version,
       LSApplicationCategoryType: 'public.app-category.productivity',
@@ -436,6 +437,10 @@ describe('Context Compiler.app', { concurrency: true }, () => {
         },
       },
     });
+    assert.ok(
+      !('CFBundleIconFile' in info),
+      "Info.plist names Electron's icon",
+    );
     assert.deepEqual(
       Object.keys(info)
         .filter(

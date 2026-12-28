@@ -1,17 +1,21 @@
-import { ItemSeparator } from '@zukhruf/shadcn';
 import { Fragment, useId } from 'react';
 
-import type { Need } from '../../../../contract/needs.ts';
-import { useNeeds } from '../../../feed-store.ts';
+import type { NeedRow } from '../../../../contract/needs.ts';
+import {
+  GroupedList,
+  GroupedListSeparator,
+} from '../../../components/grouped-list.tsx';
+import { useNeedRows } from '../../../feed-store.ts';
 import { FailedNeed } from './failed-need.tsx';
 import { GoogleNeed } from './google-need.tsx';
 import { InstagramNeed } from './instagram-need.tsx';
 import { PartialNeed } from './partial-need.tsx';
-import { PermissionNeed } from './permission-need.tsx';
+import { PermissionsNeed } from './permissions-need.tsx';
 import { VoiceNotesNeed } from './voice-notes-need.tsx';
+import { WarehouseNeed } from './warehouse-need.tsx';
 
 export function NeedsYou() {
-  const needs = useNeeds();
+  const needs = useNeedRows();
   const headingId = useId();
   if (needs.length === 0) return null;
   return (
@@ -19,28 +23,22 @@ export function NeedsYou() {
       <h3 id={headingId} className="ps-1 text-sm font-semibold">
         Needs you
       </h3>
-      <div
-        role="list"
-        aria-labelledby={headingId}
-        className="flex flex-col rounded-lg border"
-      >
+      <GroupedList aria-labelledby={headingId}>
         {needs.map((need, index) => (
           <Fragment key={needKey(need)}>
-            {/* Hidden, because a list holds only its items for a screen
-                reader. */}
-            {index > 0 && <ItemSeparator aria-hidden="true" className="my-0" />}
-            <NeedRow need={need} />
+            {index > 0 && <GroupedListSeparator />}
+            <Row need={need} />
           </Fragment>
         ))}
-      </div>
+      </GroupedList>
     </section>
   );
 }
 
-function needKey(need: Need): string {
+function needKey(need: NeedRow): string {
   switch (need.kind) {
-    case 'permission':
-      return `permission ${need.permission.permission}`;
+    case 'permissions':
+    case 'warehouse':
     case 'voice-notes':
     case 'google':
     case 'instagram':
@@ -51,15 +49,12 @@ function needKey(need: Need): string {
   }
 }
 
-function NeedRow({ need }: { readonly need: Need }) {
+function Row({ need }: { readonly need: NeedRow }) {
   switch (need.kind) {
-    case 'permission':
-      return (
-        <PermissionNeed
-          permission={need.permission.permission}
-          stopped={need.stopped}
-        />
-      );
+    case 'permissions':
+      return <PermissionsNeed first={need.missing[0].permission.permission} />;
+    case 'warehouse':
+      return <WarehouseNeed />;
     case 'voice-notes':
       return <VoiceNotesNeed />;
     case 'google':

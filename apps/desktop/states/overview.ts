@@ -151,6 +151,23 @@ export const states: Readonly<Record<string, State>> = {
     press: [],
     shows: { role: 'heading', name: '1 thing needs you' },
   },
+  // Two permissions are one need.
+  'needs-permissions': {
+    route: '/',
+    feed: {
+      kind: 'follows',
+      lines: feed({
+        connectors: connectors(
+          failed('calendar', { kind: 'no-access', permission: 'calendars' }),
+          failed('contacts', { kind: 'no-access', permission: 'contacts' }),
+        ),
+        missing: ['contacts', 'calendars'],
+      }),
+    },
+    answers: {},
+    press: [],
+    shows: { role: 'heading', name: '1 thing needs you' },
+  },
   'needs-setup': {
     route: '/',
     feed: {

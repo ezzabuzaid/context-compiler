@@ -77,6 +77,7 @@ function isAbout(need: Need, problem: LastingProblem): boolean {
         problem.kind === 'connector' &&
         need.waiting.some(({ connector }) => connector === problem.connector)
       );
+    case 'warehouse':
     case 'voice-notes':
     case 'instagram':
       return false;

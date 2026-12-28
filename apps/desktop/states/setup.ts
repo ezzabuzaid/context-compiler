@@ -98,7 +98,7 @@ export const states: Readonly<Record<string, State>> = {
     press: [],
     shows: { role: 'list', name: 'Cannot reach it' },
   },
-  // Two needs on Overview, and one row to set up.
+  // Two missing permissions are one row to set up.
   'setup-two-blocked': {
     route: '/setup',
     feed: {

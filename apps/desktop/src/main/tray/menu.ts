@@ -4,8 +4,8 @@ import type { Place } from '../../contract/desktop.ts';
 import type { Feed } from '../../contract/feed.ts';
 import { googleStates } from '../../contract/google-words.ts';
 import { moment } from '../../contract/moment.ts';
-import { type Need, needs } from '../../contract/needs.ts';
-import { permissionNames } from '../../contract/permission-names.ts';
+import { type NeedRow, needRows } from '../../contract/needs.ts';
+import { accessName } from '../../contract/permission-names.ts';
 import { summary } from './summary.ts';
 
 // What the items of the menu do.
@@ -21,7 +21,9 @@ export function menu(
   feed: Feed,
   actions: MenuActions,
 ): MenuItemConstructorOptions[] {
-  const waiting = feed.kind === 'open' ? needs(feed) : [];
+  const rows = feed.kind === 'open' ? needRows(feed) : [];
+  // The first line says it of the warehouse already.
+  const waiting = rows.filter((need) => need.kind !== 'warehouse');
   return [
     { label: summary(feed).text, enabled: false },
     ...waiting.map((need) => {
@@ -79,18 +81,24 @@ function backgroundSync(
   };
 }
 
-function item(need: Need): {
+function item(need: Exclude<NeedRow, { kind: 'warehouse' }>): {
   readonly label: string;
   readonly sublabel: string;
   readonly place: Place;
 } {
   switch (need.kind) {
-    case 'permission':
+    // The second place of this sentence: Setup's permissions-state.tsx has it
+    // for the page. Mirror every fix in both, and share it at a third place.
+    case 'permissions': {
+      const names = need.missing.map(({ permission }) =>
+        accessName(permission.permission),
+      );
       return {
-        label: permissionNames[need.permission.permission],
-        sublabel: 'Off',
+        label: 'Permissions',
+        sublabel: `${new Intl.ListFormat('en').format(names)} ${names.length === 1 ? 'is' : 'are'} off`,
         place: { kind: 'setup' },
       };
+    }
     case 'voice-notes':
       return {
         label: 'Voice notes',

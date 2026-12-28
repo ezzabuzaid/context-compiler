@@ -6,13 +6,12 @@ import { ConnectorState } from '../../components/connector-state.tsx';
 import { useImports, useKnownConnector } from '../../feed-store.ts';
 import { useConnectorSwitch } from '../connector-switch/connector-switch-context.ts';
 import { ConnectorSwitch } from '../connector-switch/connector-switch.tsx';
-import { TurningOn } from '../connector-switch/turning-on.tsx';
 import { SyncButton } from '../sync/sync-button.tsx';
 import { ConnectorFacts } from './connector-facts.tsx';
 
 export function ConnectorHeader({ connector }: { readonly connector: string }) {
   const known = useKnownConnector(connector);
-  const { asked } = useConnectorSwitch();
+  const turningOn = useConnectorSwitch(connector)?.asked === true;
   if (known === undefined) return <NoConnector name={connector} />;
   return (
     <div className="@container">
@@ -28,13 +27,9 @@ export function ConnectorHeader({ connector }: { readonly connector: string }) {
           <div className="hidden overflow-x-clip text-sm text-muted-foreground has-[span]:block">
             <div className="-ms-4 flex flex-wrap items-center">
               <div className="ps-4">
-                {asked === true ? (
-                  <TurningOn />
-                ) : (
-                  <ConnectorState connector={connector} />
-                )}
+                <ConnectorState connector={connector} />
               </div>
-              {asked !== true && <ConnectorFacts connector={connector} />}
+              {!turningOn && <ConnectorFacts connector={connector} />}
             </div>
           </div>
         </div>

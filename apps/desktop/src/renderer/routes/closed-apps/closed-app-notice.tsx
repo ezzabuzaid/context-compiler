@@ -1,9 +1,9 @@
 import { Alert, AlertTitle } from '@zukhruf/shadcn';
 
+import { AlertRow } from '../../components/alert-row.tsx';
 import { Moment } from '../../components/moment.tsx';
 import { OpenAppButton } from '../../components/open-app-button.tsx';
 import { useConnector, useSettledState } from '../../feed-store.ts';
-import { AlertRow } from '../failures/alert-row.tsx';
 import { closedApp } from './closed-app.ts';
 
 export function ClosedAppNotice({ connector }: { readonly connector: string }) {

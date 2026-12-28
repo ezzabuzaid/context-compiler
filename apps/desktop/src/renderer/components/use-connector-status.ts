@@ -5,14 +5,19 @@ import {
   useGoogleAccount,
   useKnownConnector,
 } from '../feed-store.ts';
+import { useConnectorSwitch } from '../routes/connector-switch/connector-switch-context.ts';
 
 type ConnectorStatus = { readonly status: Status; readonly text: string };
 
-// The one map from a connector's state to its mark and its words.
+// The one map from a connector's state to its mark and its words. The feed
+// calls a connector off until it is turned on, so its command says that it is
+// being turned on.
 export function useConnectorStatus(id: string): ConnectorStatus {
   const known = useKnownConnector(id);
   const connector = useConnector(id);
   const google = useGoogleAccount();
+  const turningOn = useConnectorSwitch(id)?.asked === true;
+  if (turningOn) return { status: 'in-progress', text: 'Turning on…' };
   if (known?.kind === 'off') return { status: 'off', text: 'Off' };
   if (connector?.kind !== 'on')
     return { status: 'unknown', text: 'Status unavailable' };

@@ -33,6 +33,8 @@ type PermissionNeed = {
 
 export type Need =
   | PermissionNeed
+  // No connector can sync, and nothing is known of the passes.
+  | { readonly kind: 'warehouse' }
   // The chosen speech model is gone, and a connector that is on has voice notes.
   | { readonly kind: 'voice-notes' }
   // waiting: the connectors whose newest pass lacked the sign-in.
@@ -60,12 +62,31 @@ export type Need =
       readonly state: PartlyFailed;
     };
 
-// What waits for the user, in the order it is listed. Overview, the sidebar
-// and the tray all count with it, so they cannot disagree.
+// As the user is told of it: the missing permissions together are one thing.
+export type NeedRow =
+  | Exclude<Need, PermissionNeed>
+  | {
+      readonly kind: 'permissions';
+      readonly missing: readonly [PermissionNeed, ...PermissionNeed[]];
+    };
+
+// The needs as Overview lists them. Overview, the sidebar, Setup and the tray
+// all count with it, so they cannot disagree.
+export function needRows(feed: OpenFeed): readonly NeedRow[] {
+  const all = needs(feed);
+  const others = all.filter((need) => need.kind !== 'permission');
+  const [first, ...rest] = all.filter((need) => need.kind === 'permission');
+  if (first === undefined) return others;
+  return [{ kind: 'permissions', missing: [first, ...rest] }, ...others];
+}
+
+// What waits for the user, in the order it is listed. Each missing permission
+// is by itself, because each has its own switch and its own notification.
 export function needs(feed: OpenFeed): readonly Need[] {
   const { imports, voiceNotes, google, instagram } = feed;
   const missing = missingPermissions(feed);
   const found: Need[] = [...missing];
+  if (imports.kind === 'unreachable') found.push({ kind: 'warehouse' });
   if (
     voiceNotes.kind === 'chosen-missing' &&
     imports.kind !== 'reading' &&

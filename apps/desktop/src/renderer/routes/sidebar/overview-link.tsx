@@ -2,11 +2,11 @@ import { Badge, SidebarMenuBadge, SidebarMenuItem } from '@zukhruf/shadcn';
 import { House } from 'lucide-react';
 import { useId } from 'react';
 
-import { useNeeds } from '../../feed-store.ts';
+import { useNeedRows } from '../../feed-store.ts';
 import { SidebarLink } from './sidebar-link.tsx';
 
 export function OverviewLink() {
-  const needs = useNeeds();
+  const needs = useNeedRows();
   const badgeId = useId();
   const counted = needs.length > 0;
   const count = (

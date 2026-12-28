@@ -4,7 +4,6 @@ import {
   ItemContent,
   ItemDescription,
   ItemMedia,
-  ItemSeparator,
   ItemTitle,
 } from '@zukhruf/shadcn';
 import { Fragment, useId } from 'react';
@@ -12,6 +11,10 @@ import { Link } from 'react-router';
 
 import { settled } from '../../../contract/settled.ts';
 import { ConnectorIcon } from '../../components/connector-icon.tsx';
+import {
+  GroupedList,
+  GroupedListSeparator,
+} from '../../components/grouped-list.tsx';
 import { Moment } from '../../components/moment.tsx';
 import { OpenAppButton } from '../../components/open-app-button.tsx';
 import { useImports } from '../../feed-store.ts';
@@ -35,15 +38,10 @@ export function ClosedApps() {
       <h3 id={headingId} className="ps-1 text-sm font-semibold">
         Closed apps
       </h3>
-      <div
-        role="list"
-        aria-labelledby={headingId}
-        className="flex flex-col rounded-lg border"
-      >
+      <GroupedList aria-labelledby={headingId}>
         {rows.map(({ connector: { connector, title }, closed }, index) => (
           <Fragment key={connector}>
-            {/* Hidden, because a list holds only its items for a screen reader. */}
-            {index > 0 && <ItemSeparator aria-hidden="true" className="my-0" />}
+            {index > 0 && <GroupedListSeparator />}
             <Item role="listitem" className="items-start">
               <ItemMedia>
                 <ConnectorIcon title={title} size="default" />
@@ -65,7 +63,7 @@ export function ClosedApps() {
             </Item>
           </Fragment>
         ))}
-      </div>
+      </GroupedList>
     </section>
   );
 }

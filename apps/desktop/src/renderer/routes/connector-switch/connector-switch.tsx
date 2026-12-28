@@ -6,8 +6,9 @@ import { useConnectorSwitch } from './connector-switch-context.ts';
 
 export function ConnectorSwitch({ connector }: { readonly connector: string }) {
   const known = useKnownConnector(connector);
-  const { answer, running, asked, run } = useConnectorSwitch();
-  if (known === undefined) return null;
+  const command = useConnectorSwitch(connector);
+  if (known === undefined || command === undefined) return null;
+  const { answer, running, asked, run } = command;
   return (
     <>
       <div className="max-w-xs empty:hidden">

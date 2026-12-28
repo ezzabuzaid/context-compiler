@@ -2,6 +2,7 @@ import { TheButton } from '@zukhruf/ui';
 import type { LucideIcon } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 
+import type { CommandButtonVariant } from '../../components/command-button.tsx';
 import { Refusal } from '../../components/refusal.tsx';
 import { useConnector } from '../../feed-store.ts';
 import { useSync } from './sync-context.ts';
@@ -11,9 +12,11 @@ import { useSync } from './sync-context.ts';
 // refusal is beside the one that was pressed.
 export function SyncButton({
   icon,
+  variant = 'outline',
   children,
 }: {
   readonly icon?: LucideIcon;
+  readonly variant?: CommandButtonVariant;
   readonly children: ReactNode;
 }) {
   const id = useId();
@@ -26,7 +29,7 @@ export function SyncButton({
         {pressed === id && <Refusal answer={answer} />}
       </div>
       <TheButton
-        variant="outline"
+        variant={variant}
         size="sm"
         icon={icon}
         loading={running}

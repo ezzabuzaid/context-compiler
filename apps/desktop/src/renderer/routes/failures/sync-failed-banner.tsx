@@ -13,7 +13,7 @@ export function SyncFailedBanner({
     <Banner
       variant="destructive"
       title={`${title} could not sync.`}
-      action={<SyncButton>Try Again</SyncButton>}
+      action={<SyncButton variant="default">Try Again</SyncButton>}
     >
       <BannerError error={error} />
     </Banner>

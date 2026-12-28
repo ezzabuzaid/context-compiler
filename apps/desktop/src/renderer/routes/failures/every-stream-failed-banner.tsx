@@ -7,7 +7,7 @@ export function EveryStreamFailedBanner({ error }: { readonly error: string }) {
     <Banner
       variant="destructive"
       title="Every stream failed."
-      action={<SyncButton>Try Again</SyncButton>}
+      action={<SyncButton variant="default">Try Again</SyncButton>}
     >
       <BannerError error={error} />
     </Banner>
