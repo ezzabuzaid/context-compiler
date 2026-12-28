@@ -15,13 +15,13 @@
     "@workspace/data-folder": "0.0.1",
     "@workspace/model-calls": "0.0.1",
     "@workspace/quote-grounding": "0.0.1",
-    "@zukhruf/async": "^0.8.852",
-    "@zukhruf/schema-drift": "^0.8.852",
-    "@zukhruf/shutdown": "^0.8.852",
-    "@zukhruf/sqlite-data-version": "^0.8.852",
-    "@zukhruf/sqlite-open": "^0.8.852",
-    "@zukhruf/sqlite-queue": "^0.8.852",
-    "@zukhruf/sqlite-transaction": "^0.8.852",
+    "@zukhruf/async": "^0.8.859",
+    "@zukhruf/schema-drift": "^0.8.859",
+    "@zukhruf/shutdown": "^0.8.859",
+    "@zukhruf/sqlite-data-version": "^0.8.859",
+    "@zukhruf/sqlite-open": "^0.8.859",
+    "@zukhruf/sqlite-queue": "^0.8.859",
+    "@zukhruf/sqlite-transaction": "^0.8.859",
     "ai": "^7.1.14",
     "diff": "9.0.0",
     "hono": "4.13.20",
@@ -30,9 +30,9 @@
   "devDependencies": {
     "@sdk-it/generic": "0.46.11",
     "@sdk-it/typescript": "0.46.11",
-    "@zukhruf/fs": "^0.8.852",
-    "@zukhruf/process": "^0.8.852",
-    "@zukhruf/testing": "^0.8.852",
+    "@zukhruf/fs": "^0.8.859",
+    "@zukhruf/process": "^0.8.859",
+    "@zukhruf/testing": "^0.8.859",
     "msw": "^3.0.3"
   }
 }

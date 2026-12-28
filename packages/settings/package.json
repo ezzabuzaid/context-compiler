@@ -12,14 +12,14 @@
   "dependencies": {
     "@eltjs/elt": "*",
     "@eltjs/source-apple-macos": "0.0.1",
-    "@zukhruf/async": "^0.8.852",
-    "@zukhruf/database": "^0.8.852",
-    "@zukhruf/schema-drift": "^0.8.852",
-    "@zukhruf/sqlite-notify": "^0.8.852",
-    "@zukhruf/sqlite-open": "^0.8.852"
+    "@zukhruf/async": "^0.8.859",
+    "@zukhruf/database": "^0.8.859",
+    "@zukhruf/schema-drift": "^0.8.859",
+    "@zukhruf/sqlite-notify": "^0.8.859",
+    "@zukhruf/sqlite-open": "^0.8.859"
   },
   "devDependencies": {
-    "@zukhruf/fs": "^0.8.852",
-    "@zukhruf/testing": "^0.8.852"
+    "@zukhruf/fs": "^0.8.859",
+    "@zukhruf/testing": "^0.8.859"
   }
 }
