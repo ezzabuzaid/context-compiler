@@ -5,6 +5,7 @@ import {
   dayBefore,
   lastSync,
   notNarrowed,
+  off,
   on,
 } from './connectors.ts';
 import { feed } from './feed.ts';
@@ -74,6 +75,12 @@ const chats: ChoiceList = {
   ].map((label, index) => ({ id: `${index}@s.whatsapp.net`, label })),
 };
 
+const noMessagesAccess: CommandAnswer = {
+  kind: 'refuses',
+  message:
+    'The database at "/Users/me/Library/Messages/chat.db" cannot be opened: the file is missing, or this process has no access to it.',
+};
+
 export const states: Readonly<Record<string, State>> = {
   'lists-loading': {
     ...mail(),
@@ -98,13 +105,21 @@ export const states: Readonly<Record<string, State>> = {
         missing: ['full-disk-access'],
       }),
     },
-    answers: {
-      'options messages': {
-        kind: 'refuses',
-        message:
-          'The database at "/Users/me/Library/Messages/chat.db" cannot be opened: the file is missing, or this process has no access to it.',
-      },
+    answers: { 'options messages': noMessagesAccess },
+    press: [],
+    shows: { role: 'status', name: 'Cannot list chats without access.' },
+  },
+  // It was set up before, so its page still reads its lists.
+  'lists-refused-off': {
+    route: '/connectors/messages',
+    feed: {
+      kind: 'follows',
+      lines: feed({
+        connectors: connectors(off('messages', { kind: 'data' })),
+        missing: ['full-disk-access'],
+      }),
     },
+    answers: { 'options messages': noMessagesAccess },
     press: [],
     shows: { role: 'status', name: 'Cannot list chats without access.' },
   },

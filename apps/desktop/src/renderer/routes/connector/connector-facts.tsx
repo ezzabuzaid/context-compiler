@@ -40,10 +40,10 @@ export function ConnectorFacts({ connector }: { readonly connector: string }) {
               Failing since <Moment at={settled.failingSince} />
             </span>
           </Fact>
-          {settled.loaded === null ? (
+          {settled.loaded !== null && <LastLoad loaded={settled.loaded} />}
+          {/* A partial pass did load data. */}
+          {settled.loaded === null && settled.kind === 'failed' && (
             <Fact>Never synced</Fact>
-          ) : (
-            <LastLoad loaded={settled.loaded} />
           )}
         </>
       );

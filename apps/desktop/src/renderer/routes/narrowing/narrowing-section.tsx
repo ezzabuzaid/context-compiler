@@ -3,14 +3,17 @@ import { type ReactNode, useId } from 'react';
 import { useNarrowing } from './narrowing-context.ts';
 
 // title: in lower case, as the connector names the list. action: what acts on
-// the whole section. children: the rows of its card.
+// the whole section. note: what is said below the card. children: the rows of
+// its card.
 export function NarrowingSection({
   title,
   action,
+  note,
   children,
 }: {
   readonly title: string;
   readonly action?: ReactNode;
+  readonly note?: ReactNode;
   readonly children: ReactNode;
 }) {
   const headingId = useId();
@@ -28,6 +31,8 @@ export function NarrowingSection({
         {action}
       </div>
       <div className="flex flex-col rounded-lg border">{children}</div>
+      {/* With the inset of the heading. */}
+      {note !== undefined && <div className="ps-1">{note}</div>}
     </section>
   );
 }

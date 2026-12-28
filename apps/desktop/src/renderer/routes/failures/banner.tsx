@@ -18,9 +18,8 @@ export function Banner({
   readonly children?: ReactNode;
 }) {
   return (
-    <Alert variant={variant} className="items-center *:[svg]:translate-y-0">
-      <TriangleAlert />
-      <AlertRow action={action}>
+    <Alert variant={variant}>
+      <AlertRow icon={TriangleAlert} action={action}>
         <AlertTitle>{title}</AlertTitle>
         {children}
       </AlertRow>

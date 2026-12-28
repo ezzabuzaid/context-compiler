@@ -81,7 +81,9 @@ export function StoredData({ connector }: { readonly connector: string }) {
         loading={deleting}
       >
         <AlertDialogContent initialFocus={cancelRef}>
-          <AlertDialogHeader>
+          {/* Or its columns share the space that a short text leaves, and the
+              text moves when the count comes. */}
+          <AlertDialogHeader className="sm:justify-start">
             <AlertDialogMedia>
               <ConnectorIcon title={known.title} size="lg" />
             </AlertDialogMedia>
@@ -89,12 +91,15 @@ export function StoredData({ connector }: { readonly connector: string }) {
             {count.answer?.kind !== 'refused' && (
               <AlertDialogDescription render={<div />}>
                 <div role="status">
-                  <Rows title={known.title} count={count.answer?.value} />
+                  <Rows
+                    title={known.title}
+                    count={count.answer?.value}
+                    withFiles={
+                      known.narrowable.storesFiles &&
+                      known.narrowing?.attachments === true
+                    }
+                  />
                 </div>
-                {known.narrowable.storesFiles &&
-                  known.narrowing?.attachments === true && (
-                    <p>The text read from its attachments goes too.</p>
-                  )}
               </AlertDialogDescription>
             )}
           </AlertDialogHeader>
@@ -123,13 +128,16 @@ export function StoredData({ connector }: { readonly connector: string }) {
   );
 }
 
-// count: undefined while the rows are counted.
+// count: undefined while the rows are counted. withFiles: whether the text read
+// from its attachments is among what is removed.
 function Rows({
   title,
   count,
+  withFiles,
 }: {
   readonly title: string;
   readonly count: number | undefined;
+  readonly withFiles: boolean;
 }) {
   if (count === undefined)
     return (
@@ -138,7 +146,9 @@ function Rows({
   return (
     <p>
       {count.toLocaleString('en')} {count === 1 ? 'row is' : 'rows are'} removed
-      from the warehouse. Turning {title} on imports them again.
+      from the warehouse.{' '}
+      {withFiles && 'The text read from its attachments goes too. '}
+      Turning {title} on imports them again.
     </p>
   );
 }

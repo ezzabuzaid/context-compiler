@@ -9,7 +9,10 @@ import { type Choices, useTicks } from './use-ticks.ts';
 export function ShortList({ list, options }: Choices) {
   const { ticked, refused, tick } = useTicks({ list, options });
   return (
-    <NarrowingSection title={list.title}>
+    <NarrowingSection
+      title={list.title}
+      note={refused ? <LastTickRefusal list={list.title} /> : undefined}
+    >
       {options.map(({ id, label }, index) => (
         <Fragment key={id}>
           {index > 0 && <Separator aria-hidden="true" />}
@@ -22,7 +25,6 @@ export function ShortList({ list, options }: Choices) {
           />
         </Fragment>
       ))}
-      {refused && <LastTickRefusal list={list.title} />}
     </NarrowingSection>
   );
 }

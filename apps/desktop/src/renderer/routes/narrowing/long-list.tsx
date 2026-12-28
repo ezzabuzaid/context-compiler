@@ -57,6 +57,7 @@ export function LongList({ list, options }: Choices) {
           {wanted === '' ? 'Select All' : 'Select Only These'}
         </Button>
       }
+      note={refused ? <LastTickRefusal list={list.title} /> : undefined}
     >
       <Item>
         <InputGroup data-disabled={disabled}>
@@ -105,7 +106,6 @@ export function LongList({ list, options }: Choices) {
           </Item>
         )}
       </div>
-      {refused && <LastTickRefusal list={list.title} />}
     </NarrowingSection>
   );
 }

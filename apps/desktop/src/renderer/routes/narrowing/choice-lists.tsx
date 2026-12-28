@@ -5,10 +5,8 @@ import { type ReactNode, Suspense, use, useState } from 'react';
 import type { KnownConnector } from '../../../contract/connectors.ts';
 import type { Answer } from '../../../contract/desktop.ts';
 import type { ChoiceList } from '../../../contract/narrowing.ts';
-import { settled } from '../../../contract/settled.ts';
-import { useConnector } from '../../feed-store.ts';
+import { usePermissions, useSettledState } from '../../feed-store.ts';
 import { LongList } from './long-list.tsx';
-import { useNarrowing } from './narrowing-context.ts';
 import { NarrowingSection } from './narrowing-section.tsx';
 import { ShortList } from './short-list.tsx';
 
@@ -17,7 +15,6 @@ type Read = Promise<Answer<readonly ChoiceList[]>>;
 // Reads the options from the connector's app each time the page opens.
 export function ChoiceLists({ known }: { readonly known: KnownConnector }) {
   const { connector, narrowable } = known;
-  const { disabled } = useNarrowing();
   const [read, setRead] = useState<Read>(() =>
     window.desktop.choices(connector),
   );
@@ -39,7 +36,6 @@ export function ChoiceLists({ known }: { readonly known: KnownConnector }) {
         <Button
           variant="outline"
           size="sm"
-          disabled={disabled}
           onClick={() => {
             setRead(window.desktop.choices(connector));
           }}
@@ -53,7 +49,7 @@ export function ChoiceLists({ known }: { readonly known: KnownConnector }) {
 
 // children: what reads them again after a refusal.
 function ReadLists({
-  known: { connector, title, narrowable },
+  known,
   read,
   children,
 }: {
@@ -61,8 +57,9 @@ function ReadLists({
   readonly read: Read;
   readonly children: ReactNode;
 }) {
+  const { title, narrowable } = known;
   const answer = use(read);
-  const withoutAccess = useWithoutAccess(connector);
+  const withoutAccess = useWithoutAccess(known);
   if (answer.kind === 'refused') {
     const titles = new Intl.ListFormat('en').format(
       narrowable.lists.map((list) => list.title),
@@ -107,10 +104,17 @@ function ReadLists({
   });
 }
 
-// Whether its newest pass that ended had no access, which the banner explains.
-function useWithoutAccess(connector: string): boolean {
-  const status = useConnector(connector);
-  if (status?.kind !== 'on') return false;
-  const state = settled(status.state);
-  return state.kind === 'failed' && state.cause.kind === 'no-access';
+// Of one that is on, whether its newest pass that ended had no access, which
+// the banner explains. One that is off has no pass, so its permissions say it.
+function useWithoutAccess({ kind, connector }: KnownConnector): boolean {
+  const state = useSettledState(connector);
+  const permissions = usePermissions();
+  if (kind === 'on')
+    return state?.kind === 'failed' && state.cause.kind === 'no-access';
+  return (
+    permissions.kind === 'read' &&
+    permissions.all.some(
+      ({ granted, connectors }) => !granted && connectors.includes(connector),
+    )
+  );
 }

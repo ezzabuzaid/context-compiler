@@ -3,17 +3,13 @@ import { Spinner } from '@zukhruf/shadcn';
 import type { Imports } from '../../../contract/feed.ts';
 import { settled } from '../../../contract/settled.ts';
 import { PageHeadline } from '../../components/page-headline.tsx';
-import {
-  useAllGood,
-  useFirstRun,
-  useImports,
-  useNeedRows,
-} from '../../feed-store.ts';
+import { useFirstRun, useImports, useNeedRows } from '../../feed-store.ts';
+import { useOverviewAllGood } from './use-overview-all-good.ts';
 
 export function OverviewHeadline() {
   const imports = useImports();
   const firstRun = useFirstRun();
-  const allGood = useAllGood();
+  const allGood = useOverviewAllGood();
   const { length } = useNeedRows();
   if (imports.kind === 'reading') return <Spinner />;
   if (imports.kind === 'ended') return null;
@@ -22,7 +18,8 @@ export function OverviewHeadline() {
   if (firstRun) headline = 'Welcome';
   else if (allGood) headline = 'All good';
   // Nothing needs the user, but that is not all good: background sync does not
-  // run, a connector waits for its first or its next sync, or a part is not known.
+  // run or was asked to change, a connector waits for its first or its next
+  // sync, or a part is not known.
   else if (length === 0) {
     const waiting = countPartlyLoaded(imports);
     return (

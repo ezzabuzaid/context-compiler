@@ -46,9 +46,15 @@ export function ClosedApps() {
               <ItemMedia>
                 <ConnectorIcon title={title} size="default" />
               </ItemMedia>
-              <ItemContent className="flex-initial">
+              <ItemContent className="relative flex-initial">
                 <ItemTitle>
-                  <Link to={`/connectors/${connector}`}>{title}</Link>
+                  {/* A press on the sentence opens the page too. */}
+                  <Link
+                    to={`/connectors/${connector}`}
+                    className="after:absolute after:inset-0"
+                  >
+                    {title}
+                  </Link>
                 </ItemTitle>
                 <ItemDescription>
                   {closed.app} is closed · Data from <Moment at={closed.at} />

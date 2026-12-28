@@ -18,15 +18,19 @@ export function OutcomeCard({
       <StatusIndicator
         status={status}
         role="status"
-        className="min-w-0 wrap-anywhere"
+        // The mark and the text are two columns, so each line of a long text
+        // starts under the title.
+        className="flex min-w-0 wrap-anywhere"
       >
-        <span className="font-semibold">{title}</span>
-        {children !== undefined && (
-          <>
-            {' '}
-            <span className="ms-1 text-muted-foreground">{children}</span>
-          </>
-        )}
+        <span className="min-w-0">
+          <span className="font-semibold">{title}</span>
+          {children !== undefined && (
+            <>
+              {' '}
+              <span className="ms-1 text-muted-foreground">{children}</span>
+            </>
+          )}
+        </span>
       </StatusIndicator>
     </Item>
   );

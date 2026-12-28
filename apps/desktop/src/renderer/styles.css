@@ -10,6 +10,14 @@
   app-region: no-drag;
 }
 
+/* The kit puts a popover, a menu or a dialog beside #root. Where one covers a
+   drag region, the press must reach it and not move the window. */
+@layer base {
+  body > :not(#root) {
+    app-region: no-drag;
+  }
+}
+
 /* Chromium paints the empty page once before main.tsx runs and followTheme
    puts the kit's class. Canvas follows macOS without it. */
 @layer base {

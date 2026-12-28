@@ -1,10 +1,10 @@
 import { Item, ItemContent, ItemTitle } from '@zukhruf/shadcn';
 import { StatusIndicator } from '@zukhruf/ui';
 
-import { useAllGood } from '../../feed-store.ts';
+import { useOverviewAllGood } from './use-overview-all-good.ts';
 
 export function AllGood() {
-  const allGood = useAllGood();
+  const allGood = useOverviewAllGood();
   if (!allGood) return null;
   return (
     <Item variant="outline">
