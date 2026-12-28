@@ -28,12 +28,12 @@ git push origin v1.2.3                 # starts the workflow
 
 `.github/workflows/release.yml` has four jobs. Each runs on a machine of its own, because an npm package can change whatever runs after it on its machine:
 
-| Job       | What it does                                                                                                | Right                                         | Runs npm |
-| --------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------- | -------- |
-| `build`   | Refuses a commit that is not on main, and builds the app without a signature.                               | none                                          | yes      |
-| `sign`    | Waits for the approval of the environment `release`. Signs, notarizes and packs the app, and never runs it. | the certificate and the App Store Connect key | no       |
-| `verify`  | Checks the app out of the download, and runs it with `cli:verify-app`.                                      | none                                          | yes      |
-| `publish` | Publishes the download as a GitHub release.                                                                 | writes to this repository                     | no       |
+| Job       | What it does                                                                                              | Right                                         | Runs npm |
+| --------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------- | -------- |
+| `build`   | Refuses a commit that is not on main, and builds the app without a signature.                             | none                                          | yes      |
+| `sign`    | Signs, notarizes and packs the app, and never runs it. Only a tag `v*` can use its environment `release`. | the certificate and the App Store Connect key | no       |
+| `verify`  | Checks the app out of the download, and runs it with `cli:verify-app`.                                    | none                                          | yes      |
+| `publish` | Publishes the download as a GitHub release.                                                               | writes to this repository                     | no       |
 
 The app goes from job to job as an artifact, and each job compares its SHA-256 with the one that the job before it gave. The jobs run these scripts of `scripts/`, which a person can also run from the workspace root:
 
@@ -55,7 +55,7 @@ gh run view <run id> --json jobs --jq '.jobs[] | {name, databaseId}'
 gh run rerun --job <databaseId>                               # one job
 ```
 
-`sign` asks for the approval again. `publish` deletes the draft of a run that failed, and refuses a tag that is already published.
+`publish` deletes the draft of a run that failed, and refuses a tag that is already published.
 
 Started by hand (`gh workflow run release.yml -f elt=<commit of elt>`), the workflow runs `build` alone and needs no secret.
 

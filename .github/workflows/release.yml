@@ -30,7 +30,7 @@ defaults:
     working-directory: context-compiler
 
 jobs:
-  # No secret. A tag passes it before the owner is asked to approve the signing.
+  # No secret. A tag passes it before the signing starts.
   build:
     runs-on: xcode-27
     timeout-minutes: 60

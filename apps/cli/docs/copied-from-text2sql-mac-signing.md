@@ -15,7 +15,7 @@ Both take the Developer ID certificate from a base64 `.p12` into a keychain that
 - The key id and the issuer id are options of `notarytool`; there is no profile in a keychain, since the run notarizes one time. text2sql's Forge notarizes, so it needs the profile.
 - `notarize.sh` reads the status of the submission and prints Apple's log for each submission: it names why Apple refuses an app, and it can hold warnings about one that Apple accepts.
 - The download is a zip and no `.dmg`: text2sql's `.dmg` step failed two times when it detached the image. The zip has no extended attributes, because `unzip` leaves them as `._` files, which break the signature.
-- The secrets are in the environment `release`, which only a tag `v*` can use and the owner approves. The actions are pinned to commits.
+- The secrets are in the environment `release`, which only a tag `v*` can use. Nobody approves a release by hand: the push of the tag is the whole release. The actions are pinned to commits.
 - There is no feed for an update inside the app, so there is no `latest-mac.yml`, no blockmap and no test of an update.
 - No step raises the limit of open files: the app has about 400 files, not 46,000.
 - The tag names the commit of elt, because the app bundles the packages of a second repository.
