@@ -71,6 +71,16 @@ class SettingsDeclaration {
   // rows: what a changed declaration does with what the user chose. The rows
   // that the next run makes again never keep a store from opening.
   apply(database: DatabaseSync, { rows }: { readonly rows: Rows }): void {
+    // settings.sqlite declares tables only. A view in it reads tables whose
+    // shape changes here, and one that no longer compiles fails the change.
+    // Another process that starts at the same time may drop it first.
+    const views = database
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'view'")
+      .all();
+    for (const { name } of views)
+      database.exec(
+        `DROP VIEW IF EXISTS "${String(name).replaceAll('"', '""')}"`,
+      );
     const store = new SqliteDatabase(database);
     store.provision(
       { name: chosenName, statements: chosenTables.statements },

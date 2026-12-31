@@ -382,6 +382,25 @@ test('an install keeps each selection of a store made before connectors could be
   });
 });
 
+test('the settings of a build that published a view for readers still open, with the selection kept', async () => {
+  await using scratch = await new TemporaryFiles().directory('store-');
+  using database = openSettingsDatabase(scratch.path);
+  database.exec(`CREATE TABLE selections (position INTEGER PRIMARY KEY, connector TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, include_attachments INTEGER NOT NULL, directory TEXT NOT NULL);
+    CREATE TABLE connection_failures (directory TEXT PRIMARY KEY, error TEXT NOT NULL, failure_type TEXT NOT NULL CHECK (failure_type IN ('config', 'system')), failed_at TEXT NOT NULL);
+    CREATE TABLE transcription (id INTEGER PRIMARY KEY CHECK (id = 1), model TEXT NOT NULL);
+    CREATE VIEW "selected_connectors" AS SELECT s."connector", s."scope", s."include_attachments", s."directory" || '/data.sqlite' AS "database", f."error" AS "connection_error", f."failure_type" AS "connection_failure_type", f."failed_at" AS "connection_failed_at" FROM "selections" s LEFT JOIN "connection_failures" f ON f."directory" = s."directory" ORDER BY s."position";
+    INSERT INTO selections VALUES (1, 'notes', '{}', 1, 'notes/0123456789abcdef')`);
+
+  Settings.declaration.apply(database, { rows: 'keep' });
+
+  Settings.declaration.check(database);
+  using store = new Settings(scratch.path);
+  assert.deepEqual(store.saved(), {
+    enabled: [{ connector: 'notes', scope: {}, includeAttachments: true }],
+    disabled: [],
+  });
+});
+
 test('turning a connector off stops its running import', async () => {
   await using scratch = await new TemporaryFiles().directory('store-');
   install(scratch.path);
